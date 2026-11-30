@@ -11,13 +11,21 @@ from test_triage_graph import POLICY_PACK, Harness
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
 from jobadvaisor.data.models import ImportMapping
+from jobadvaisor.data.writer import read_posting, update_posting
 from jobadvaisor.intake import imports as imports_module
 from jobadvaisor.intake import ladder as ladder_module
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.entries import Entry
-from jobadvaisor.intake.fetch import CLOSED_REDIRECT, CLOSED_TEXT, REFUSED_REDIRECT, FetchError
+from jobadvaisor.intake.fetch import (
+    CLOSED_REDIRECT,
+    CLOSED_TEXT,
+    REFUSED_REDIRECT,
+    FetchError,
+    fetch_plain,
+)
 from jobadvaisor.intake.imports import ImportBusyError, Imports, import_entry
 from jobadvaisor.intake.ladder import disputed, gone_disputed, is_gone
-from jobadvaisor.intake.postings import Intake
+from jobadvaisor.intake.postings import Intake, Submission, add_submission
 from jobadvaisor.settings import REPOSITORY_ROOT
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
@@ -476,7 +484,8 @@ def test_only_a_url_or_exact_text_duplicate_can_conflict(api, site, monkeypatch,
 
     def add_with_reason(intake, url, **options):
         posting_id, posting, found, attempts = real(intake, url, **options)
-        return posting_id, posting, found and reason, attempts  # only the stored one is a duplicate
+        # only the stored one is a duplicate
+        return posting_id, posting, found and found._replace(reason=reason), attempts
 
     monkeypatch.setattr(imports_module, "add_from_url", add_with_reason)
     state = import_text(http, list_with_status(site, "/static.html", "Bewerbung raus"))
@@ -497,7 +506,8 @@ def found_elsewhere(monkeypatch, posting_id: str):
     """Make every entry's link lead to the stored `posting_id` as a duplicate by URL, as when
     the intake loop picks that posting's page for a link that could not be read."""
     def add(intake, url, **_):
-        return posting_id, load(intake.root).postings[posting_id], "url", []
+        return posting_id, load(intake.root).postings[posting_id], Duplicate(
+            posting_id, "url", None), []
 
     monkeypatch.setattr(imports_module, "add_from_url", add)
 
@@ -533,3 +543,24 @@ def test_a_conflict_is_dropped_once_the_status_matches_the_list(api, site):
     assert len(state["conflicts"]) == 1
     http.patch(f"/postings/{stored}", json={"status": "applied"})
     assert http.get(f"/imports/{state['import_id']}").json()["conflicts"] == []
+
+
+@pytest.mark.parametrize(("extra", "named"), [("", True), (
+    " We also offer a company bike and free coffee for everyone in the team.", False)])
+def test_an_entry_whose_link_was_added_for_its_text_keeps_the_mark(tmp_path, site, extra, named):
+    """posting-intake → Scenarios: Posting found through another link, Added link imported
+    again. A same text names its discrepancy only on the upload that added the link."""
+    write_json(tmp_path / "profile.json", {"schema_version": "1", "summary": "Developer"})
+    write_json(tmp_path / "policy-pack.json", POLICY_PACK)
+    intake = Intake(tmp_path, FakeStructuredModel(FIELDS), ContentGuard(None, {}))
+    link = f"{site}/static.html"
+    posting_id = add_submission(intake, Submission(
+        fetch_plain(link).text + extra, "url", ["https://stored.example/job/1"]))[0]
+    mark = {"table": "Alt", "status": "Absage"}
+    update_posting(tmp_path, posting_id, {"origin": mark})
+    entry = Entry("Neu", "r", link, "Bewerbung raus", None)
+    first = import_entry(intake, entry, ImportMapping(**MAPPING))
+    assert first == ("duplicate", (posting_id, "applied") if named else None, None)
+    assert import_entry(intake, entry, ImportMapping(**MAPPING)) == ("duplicate", None, None)
+    posting = read_posting(tmp_path, posting_id)
+    assert posting.added_urls == [link] and posting.origin.model_dump(exclude_none=True) == mark

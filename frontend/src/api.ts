@@ -337,7 +337,8 @@ export type AlertPreview = {
 }
 
 /** One entry of an alert run: `state` is where it is; a stored or duplicate entry has its
- * `posting_id`, a duplicate its `duplicate_by`, a closed one (gone, and no other source holds the
+ * `posting_id`, a duplicate its `duplicate_by` and `similarity` (whole percent, null for a
+ * duplicate by link; a duplicate by text added its link to the posting), a closed one (gone, and no other source holds the
  * posting) its `attempts`, a failed one its `attempts` or an English `reason` (not shown).
  * A failed entry is `unclear` when its closed answer was disputed by refused requests. An entry
  * whose link an earlier entry already put through intake carries that entry's outcome and
@@ -348,6 +349,7 @@ export type AlertRunEntry = {
   state: 'waiting' | 'running' | 'stored' | 'duplicate' | 'closed' | 'failed'
   posting_id?: string
   duplicate_by?: 'url' | 'text' | 'similar_text'
+  similarity?: number | null
   attempts?: Attempt[]
   reason?: string
   unclear?: boolean
@@ -369,17 +371,24 @@ export type AlertRunState = {
 
 /** One entry of the `POST /postings/batch` answer, in the order the links were sent. A failed
  * link has `detail` (English, not shown) and, when fetching was tried, its `attempts`. A closed
- * link (gone, and no other source holds the posting) has them too. */
+ * link (gone, and no other source holds the posting) has them too. A duplicate says by what it
+ * matched (`duplicate_by`): a duplicate by text added its link to the stored posting. */
 export type BatchResult =
-  | { url: string; outcome: 'stored' | 'duplicate'; posting_id: string }
+  | { url: string; outcome: 'stored'; posting_id: string }
+  | { url: string; outcome: 'duplicate'; posting_id: string; duplicate_by: 'url' | 'text' | 'similar_text' }
   | { url: string; outcome: 'closed' | 'failed'; detail: string; attempts?: Attempt[] }
 
-/** `POST /postings` answer for a stored (201) or duplicate (200) posting. */
+/** `POST /postings` answer for a stored (201) or duplicate (200) posting. `similarity` is the whole
+ * percent of a duplicate by text, else null; `reopened` is true when the link a duplicate by text
+ * added turned a closed or unknown posting available. The form field `force` (with `url` only)
+ * stores a text duplicate as its own posting. */
 export type IntakeAnswer = {
   posting_id: string
   posting: Posting
   duplicate: boolean
   duplicate_by: 'url' | 'text' | 'similar_text' | null
+  similarity: number | null
+  reopened: boolean
   attempts: Attempt[] | null
   screening: boolean
 }

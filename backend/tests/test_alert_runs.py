@@ -27,8 +27,9 @@ from jobadvaisor.intake.alert_runs import (
     RunNotRunningError,
     add_entry,
 )
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.fetch import FetchError, fetch_plain, guarded_link, host_throttle
-from jobadvaisor.intake.postings import Intake, PostingNotFoundError
+from jobadvaisor.intake.postings import Intake, PostingNotFoundError, add_from_url
 from jobadvaisor.tools.guard import ContentGuard
 
 LINKS = [f"https://jobs.example.org/stelle/{n}" for n in (1, 2, 3)]
@@ -67,7 +68,8 @@ def fake_add(outcomes: dict, seen: list | None = None):
         posting_id, reason = outcome
         if reason == "text" and allow_text_duplicate:
             posting_id, reason = "neu", None
-        return posting_id, None, reason, [{"step": "plain", "url": url, "outcome": "ok"}]
+        duplicate = reason and Duplicate(posting_id, reason, 100 if reason == "text" else None)
+        return posting_id, None, duplicate, [{"step": "plain", "url": url, "outcome": "ok"}]
     return add
 
 
@@ -127,6 +129,25 @@ def test_an_expired_link_from_a_mail_is_closed_not_refused(tmp_path, closed_site
     assert outcome["state"] == "closed"
     assert [a["outcome"] for a in outcome["attempts"]] == ["closed page (redirect)"]
     assert closed_site.hits == ["/expired/1"]
+
+
+def test_a_forced_entry_stores_an_added_link_and_moves_it(tmp_path, clock, closed_site):
+    """posting-intake → Scenario: Stored anyway, from an alert run through the real intake
+    (`/open` and `/alt` serve the same text)."""
+    write_json(tmp_path / "profile.json", {"schema_version": "1", "summary": "Developer"})
+    write_json(tmp_path / "policy-pack.json", POLICY_PACK)
+    fields = {"title": "Engineer", "company": "Example GmbH", "location_raw": "Bremen"}
+    intake = Intake(tmp_path, FakeStructuredModel(*[fields] * 2), ContentGuard(None, {}))
+    stored_at, added = f"{closed_site.url}/open", f"{closed_site.url}/alt"
+    first = add_from_url(intake, stored_at)[0]
+    assert add_from_url(intake, added)[2].reason == "text"
+    runs = AlertRuns(intake, clock.throttle())
+    state = finished(runs, runs.start([RunEntry(added, "A", force=True)], source="paste"))
+    entry = state["entries"][0]
+    assert entry["state"] == "stored" and entry["posting_id"] != first
+    postings = intake.postings()
+    assert (postings[first].urls, postings[first].added_urls) == ([stored_at], None)
+    assert postings[entry["posting_id"]].urls == [added]
 
 
 def ladder_answering(monkeypatch, plain: str, rendered: str):

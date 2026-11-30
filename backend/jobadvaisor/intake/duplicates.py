@@ -3,7 +3,7 @@ then the share of word sequences two texts have in common."""
 
 import hashlib
 import re
-from typing import Literal
+from typing import Literal, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from jobadvaisor.data.models import Posting
@@ -18,6 +18,17 @@ TRACKING_PARAMETERS = re.compile(
     r"^(utm_.*|gclid|fbclid|msclkid|mc_cid|mc_eid|trk|trackingid|refid|ref|src|source)$")
 
 Reason = Literal["url", "text", "similar_text"]
+
+
+class Duplicate(NamedTuple):
+    """A stored posting a submission duplicates: its ID, the `reason`, the `similarity` of the
+    two texts in whole percent (`None` for `url`, 100 for `text`, 80 to 99 for
+    `similar_text`) and whether intake `reopened` the posting by adding a link to it."""
+
+    posting_id: str
+    reason: Reason
+    similarity: int | None
+    reopened: bool = False
 
 
 def normalize_url(url: str) -> str:
@@ -62,21 +73,22 @@ def overlap_of_longer(a: set, b: set) -> float:
 
 
 def duplicate_of(postings: dict[str, Posting], *, urls: list[str] = (),
-                 text: str | None = None) -> tuple[str, Reason] | None:
-    """The ID of a stored posting that `urls` or `text` duplicate and why, or `None`: a shared
-    normalized URL, the same text hash, or, for texts of at least `MIN_SHINGLES` shingles
-    each, a containment of at least `CONTAINMENT_THRESHOLD` and an overlap of the longer text
-    of at least `MIN_OVERLAP`."""
+                 text: str | None = None) -> Duplicate | None:
+    """The stored posting that `urls` or `text` duplicate (`Duplicate`), or `None`: a shared
+    normalized URL, the same text hash (similarity 100), or, for texts of at least
+    `MIN_SHINGLES` shingles each, a containment of at least `CONTAINMENT_THRESHOLD` and an
+    overlap of the longer text of at least `MIN_OVERLAP` (similarity: the containment in
+    percent, rounded down and at most 99)."""
     keys = {normalize_url(url) for url in urls}
     for posting_id, posting in postings.items():
         if keys & {normalize_url(url) for url in posting.urls}:
-            return posting_id, "url"
+            return Duplicate(posting_id, "url", None)
     if text is None:
         return None
     digest = text_hash(text)
     for posting_id, posting in postings.items():
         if text_hash(posting.text) == digest:
-            return posting_id, "text"
+            return Duplicate(posting_id, "text", 100)
     submitted = shingles(text)
     if len(submitted) < MIN_SHINGLES:
         return None
@@ -84,5 +96,7 @@ def duplicate_of(postings: dict[str, Posting], *, urls: list[str] = (),
         stored = shingles(posting.text)
         if len(stored) >= MIN_SHINGLES and containment(submitted, stored) >= \
                 CONTAINMENT_THRESHOLD and overlap_of_longer(submitted, stored) >= MIN_OVERLAP:
-            return posting_id, "similar_text"
+            # integer floor: `containment * 100` can land just below a whole number
+            percent = len(submitted & stored) * 100 // min(len(submitted), len(stored))
+            return Duplicate(posting_id, "similar_text", min(percent, 99))
     return None

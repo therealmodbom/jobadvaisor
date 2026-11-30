@@ -4,7 +4,9 @@ import { api, ApiError, type AlertRunEntry, type AlertRunState, type PostingPage
 import { AttemptList, type ShownAttempt } from '@/components/attempts'
 import { Notice, StartFailed } from '@/components/alert-pick'
 import { OriginalLink } from '@/components/posting'
+import { Similarity } from '@/components/similarity'
 import { ErrorWithRetry } from '@/components/states'
+import { StoreAsOwn } from '@/components/store-as-own'
 import { Button } from '@/components/ui/button'
 import { PANEL, PASTE_WORDS, ROW, ROW_BUTTON, type RunWords } from '@/lib/alert'
 import { OUTCOMES, outcomeOf, type AlertRun, type Outcome, type RunEntry, type RunRowRef } from '@/lib/alert-run'
@@ -82,6 +84,7 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
   const ended = (entry: AlertRunEntry) => ['stored', 'duplicate', 'closed', 'failed'].includes(entry.state)
   const [filter, setFilter] = useState<Outcome | null>(null) // null: „Alle“
   const [pinned, setPinned] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, listed under any filter until it changes
+  const [forcedRows, setForcedRows] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, for the run's whole view
   const finished = entries.filter(ended).length
   const own = entries.filter((entry) => entry.same_as === undefined) // a repeat of a link is no second posting
   const count = (state: AlertRunEntry['state']) => own.filter((entry) => entry.state === state).length
@@ -160,10 +163,11 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
         </p>
         <ul aria-label="Stand je Anzeige" className="flex flex-col gap-2.5">
           {listed.map(({ entry, index }) => (
-            <RunRow key={index} entry={entry} ended={status !== 'running'}
+            <RunRow key={index} entry={entry} ended={status !== 'running'} forced={forcedRows.has(index)}
                     onText={onText} onPdf={onPdf}
                     onForce={() => {
                       setPinned((rows) => new Set(rows).add(index))
+                      setForcedRows((rows) => new Set(rows).add(index))
                       return start([{ url: entry.url, title: entry.title, force: true }], { index, base: entries })
                     }} />
           ))}
@@ -284,17 +288,19 @@ export function AttemptDetails({ attempts }: { attempts: ShownAttempt[] }) {
   )
 }
 
-/** One row of a run: the entry's state and what follows from it. A text duplicate offers to be
- * stored anyway once the run is over (`ended`), after a confirmation that names the matching posting. */
-function RunRow({ entry, ended, onText, onPdf, onForce }: {
+/** One row of a run: the entry's state and what follows from it. A text duplicate says its link
+ * was added to the matching posting and shows how alike the texts are (`similarity`); once the
+ * run is over (`ended`) it offers to store the link as its own posting (`StoreAsOwn`), after a
+ * confirmation that names that posting. A row stored that way (`forced`) whose page then failed
+ * says the link stays with the stored posting, without the text and PDF options. */
+function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
   entry: AlertRunEntry
   ended: boolean
+  forced: boolean
   onText: () => void
   onPdf: () => void
   onForce: () => Promise<boolean>
 }) {
-  const [confirming, setConfirming] = useState(false)
-  const confirmId = useId()
   const byText = entry.state === 'duplicate' && entry.duplicate_by !== 'url'
   const match = useStoredPosting(byText ? entry.posting_id : undefined)
   const postingHref = `#/anzeigen/${encodeURIComponent(entry.posting_id ?? '')}`
@@ -326,31 +332,15 @@ function RunRow({ entry, ended, onText, onPdf, onForce }: {
           <>
             <p className="text-[15px]">
               Der Link ist neu, aber der Anzeigentext {entry.duplicate_by === 'text' ? 'gleicht' : 'ähnelt'}{' '}
-              <a href={postingHref} className="text-primary underline">{matchName}</a>. Es wurde nichts Neues angelegt.
+              <a href={postingHref} className="text-primary underline">{matchName}</a>. Der Link wurde dieser Anzeige hinzugefügt.
             </p>
-            {ended && !confirming && (
-              <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(true)}
-                      className={cn(ROW_BUTTON, 'sm:self-start')}>
-                Trotzdem als neue Anzeige speichern
-              </Button>
-            )}
-            {ended && confirming && (
-              <div role="group" aria-labelledby={confirmId}
-                   className="flex flex-col gap-2.5 rounded-[10px] border border-primary bg-positive-soft px-3.5 py-3">
-                <p id={confirmId}>
-                  <strong>Als neue Anzeige speichern?</strong> Der Text {entry.duplicate_by === 'text' ? 'gleicht' : 'ähnelt'} {matchName}.
-                  Die gespeicherte Anzeige bleibt, wie sie ist, und die Seite wird noch einmal abgerufen.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" className={ROW_BUTTON}
-                          onClick={() => {
-                            // once it started, the confirm and this button go away; the outcome line stays
+            {typeof entry.similarity === 'number' && <Similarity percent={entry.similarity} />}
+            {ended && (
+              <StoreAsOwn name={matchName} className="sm:self-start"
+                          onConfirm={() => {
+                            // once it started, the confirm and its button go away; the outcome line stays
                             void onForce().then((started) => { if (started) line.current?.focus() })
-                          }}>Ja, als neue Anzeige speichern</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(false)}
-                          className={ROW_BUTTON}>Abbrechen</Button>
-                </div>
-              </div>
+                          }} />
             )}
           </>
         )}
@@ -369,11 +359,15 @@ function RunRow({ entry, ended, onText, onPdf, onForce }: {
               </p>
             )}
             {!entry.attempts?.length && <p className="text-[15px]">Diese Anzeige konnte nicht gelesen werden.</p>}
-            <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" onClick={onText} className={ROW_BUTTON}>Text einfügen</Button>
-              <Button type="button" size="sm" variant="outline" onClick={onPdf} className={ROW_BUTTON}>PDF hochladen</Button>
-            </div>
+            {forced ? <p className="text-[15px]">Der Link bleibt bei der gespeicherten Anzeige.</p> : (
+              <>
+                <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={onText} className={ROW_BUTTON}>Text einfügen</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={onPdf} className={ROW_BUTTON}>PDF hochladen</Button>
+                </div>
+              </>
+            )}
             <AttemptDetails attempts={entry.attempts ?? []} />
           </>
         )}

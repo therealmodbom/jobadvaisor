@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import ValidationError
 
-from jobadvaisor.data.models import ImportMapping
+from jobadvaisor.data.models import ImportMapping, stored_with
 from jobadvaisor.data.writer import read_posting, update_posting, write_import_mapping
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.entries import Entry, mapped_status
@@ -32,10 +32,11 @@ def import_entry(intake: Intake, entry: Entry,
                  mapping: ImportMapping) -> tuple[str, tuple[str, str] | None, str | None]:
     """Put one list entry through the intake and return `(outcome, discrepancy, reason)`: the
     outcome is one of `OUTCOMES`; the discrepancy `(posting_id, list_status)` for a duplicate
-    by exact text, or by URL through the listed link itself (not a merely similar text, nor a
-    URL the intake found elsewhere), whose stored status differs from the (non-empty) list
-    status mapped by `mapping`, else `None`; the reason says why an entry was not imported
-    (`None` for imported and duplicate).
+    by exact text, or by URL through the listed link itself when the posting was stored with
+    it (`stored_with`; not a merely similar text, a URL the intake found elsewhere, nor a link
+    added for a text duplicate), whose stored status differs from the (non-empty) list status
+    mapped by `mapping`, else `None`; the reason says why an entry was not imported (`None`
+    for imported and duplicate).
 
     An entry whose status maps to skip is skipped without a fetch (reason: the status value),
     one answering 404/410 on the listed link is skipped as gone without looking for it
@@ -43,11 +44,11 @@ def import_entry(intake: Intake, entry: Entry,
     the last fetch outcome on the listed link, the error text of a `ValueError`, else the
     exception's type name, also for pydantic's `ValidationError`, whose text is multi-line).
     A new posting gets the origin mark and the mapped application status; a duplicate keeps
-    the user's status and gets the origin mark only when the listed link is one of its URLs or
-    it has no mark yet, so an entry never overwrites the mark of a posting found through
-    another link. If that write fails after `add_from_url` stored the posting, it stays stored
-    without its origin and counts as `failed`; a re-upload finds it as a duplicate and adds the
-    origin. Never raises.
+    the user's status and gets the origin mark only when the listed link is one it was stored
+    with or it has no mark yet, so an entry never overwrites the mark of a posting found
+    through another link, nor through its own link once added there for its text. If that
+    write fails after `add_from_url` stored the posting, it stays stored without its origin and
+    counts as `failed`; a re-upload finds it as a duplicate and adds the origin. Never raises.
     """
     status = mapped_status(mapping, entry.status)
     if status == "skip":
@@ -55,9 +56,9 @@ def import_entry(intake: Intake, entry: Entry,
     if entry.url is None:
         return "failed", None, "kein Link"
     try:
-        posting_id, posting, duplicate_by, _ = add_from_url(intake, entry.url,
-                                                            search_if_gone=False)
-        listed = normalize_url(entry.url) in {normalize_url(url) for url in posting.urls}
+        posting_id, posting, duplicate, _ = add_from_url(intake, entry.url, search_if_gone=False)
+        duplicate_by = duplicate and duplicate.reason
+        listed = normalize_url(entry.url) in {normalize_url(url) for url in stored_with(posting)}
         updates: dict[str, object] = {}
         if duplicate_by is None or listed or posting.origin is None:
             origin = {"table": entry.table, "fit": entry.assessment, "status": entry.status}

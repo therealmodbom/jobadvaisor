@@ -126,7 +126,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.\nVersions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without\nan origin. New postings are written as version 2. `status` is the user's application status.\n`urls` holds the submitted URL first when `source_type` is url. `guard` absent means never\nscreened; `availability` absent means never checked (it does not change the schema version);\n`legacy_decision` is written only by an exporter. Unresolved `title`, `company` or\n`location_raw` hold \"unknown\".",
+  "description": "`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.\nVersions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without\nan origin. New postings are written as version 2. `status` is the user's application status.\n`urls` holds the submitted URL first when `source_type` is url. `guard` absent means never\nscreened; `availability` absent means never checked (it does not change the schema version);\n`added_urls` names the links of `urls` (each by exact string) added for a duplicate by text\nafter the posting was stored, absent or null when there are none (no schema version change\neither); `legacy_decision` is written only by an exporter. Unresolved `title`, `company` or\n`location_raw` hold \"unknown\".",
   "if": {
     "properties": {
       "source_type": {
@@ -240,6 +240,21 @@
         }
       ],
       "default": null
+    },
+    "added_urls": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Added Urls"
     },
     "legacy_decision": {
       "anyOf": [

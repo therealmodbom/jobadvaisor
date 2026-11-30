@@ -230,7 +230,9 @@ class Posting(Entity):
     an origin. New postings are written as version 2. `status` is the user's application status.
     `urls` holds the submitted URL first when `source_type` is url. `guard` absent means never
     screened; `availability` absent means never checked (it does not change the schema version);
-    `legacy_decision` is written only by an exporter. Unresolved `title`, `company` or
+    `added_urls` names the links of `urls` (each by exact string) added for a duplicate by text
+    after the posting was stored, absent or null when there are none (no schema version change
+    either); `legacy_decision` is written only by an exporter. Unresolved `title`, `company` or
     `location_raw` hold "unknown"."""
 
     model_config = ConfigDict(json_schema_extra={
@@ -252,6 +254,7 @@ class Posting(Entity):
     origin: Origin | None = None
     guard: Guard | None = None
     availability: Availability | None = None
+    added_urls: list[str] | None = None
     legacy_decision: Literal["kept", "discarded"] | None = None
 
     @model_validator(mode="after")
@@ -260,6 +263,19 @@ class Posting(Entity):
         if self.source_type == "url" and not self.urls:
             raise ValueError("urls must hold the submitted URL when source_type is url")
         return self
+
+    @model_validator(mode="after")
+    def added_urls_among_urls(self) -> Self:
+        """Require each of `added_urls` to be one of `urls` by exact string."""
+        if outside := [url for url in self.added_urls or [] if url not in self.urls]:
+            raise ValueError(f"added_urls must be among urls: {', '.join(outside)}")
+        return self
+
+
+def stored_with(posting: Posting) -> list[str]:
+    """The links `posting` was stored with: its `urls` in order, without its `added_urls`."""
+    added = set(posting.added_urls or [])
+    return [url for url in posting.urls if url not in added]
 
 
 class Company(Entity):

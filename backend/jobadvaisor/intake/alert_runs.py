@@ -65,14 +65,17 @@ class RunEntry:
 def add_entry(intake: Intake, entry: RunEntry) -> dict:
     """Put one entry through `add_from_url` with `guarded_link` set to its link, and return
     its outcome: `{state: "stored", posting_id}`, `{state: "duplicate", posting_id,
-    duplicate_by}`, `{state: "closed", attempts}` when the link is gone and no other source
-    holds the posting, or `{state: "failed"}` with the ladder's `attempts` (and `unclear: true`
-    when the link answered 404 or 410 but another answer disputes it, `gone_disputed`) or a
-    `reason` (a `ValueError`'s text, else the exception's type name). Never raises."""
+    duplicate_by, similarity}` (`similarity` in whole percent, `null` for a duplicate by URL;
+    a duplicate by text got the link added, `add_submission`), `{state: "closed", attempts}`
+    when the link is gone and no other source holds the posting, or `{state: "failed"}` with
+    the ladder's `attempts` (and `unclear: true` when the link answered 404 or 410 but another
+    answer disputes it, `gone_disputed`) or a `reason` (a `ValueError`'s text, else the
+    exception's type name). With `entry.force`, a text duplicate is stored anyway and its link
+    moved out of the posting it was added to. Never raises."""
     token = guarded_link.set(entry.url)
     try:
-        posting_id, _, duplicate_by, _ = add_from_url(intake, entry.url,
-                                                     allow_text_duplicate=entry.force)
+        posting_id, _, duplicate, _ = add_from_url(intake, entry.url,
+                                                  allow_text_duplicate=entry.force)
     except PostingNotFoundError as error:
         outcome = {"state": "closed" if error.closed else "failed", "attempts": error.attempts}
         if gone_disputed(error.attempts, entry.url):
@@ -86,9 +89,10 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
         return {"state": "failed", "reason": type(error).__name__}
     finally:
         guarded_link.reset(token)
-    if duplicate_by is None:
+    if duplicate is None:
         return {"state": "stored", "posting_id": posting_id}
-    return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate_by}
+    return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate.reason,
+            "similarity": duplicate.similarity}
 
 
 def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:

@@ -467,18 +467,19 @@ test('a duplicate by link shows the stored posting and offers no way to store it
   const list = await screen.findByRole('list', { name: 'Stand je Anzeige' })
   expect(within(list).getByText('Schon gespeichert')).toBeVisible()
   expect(within(list).getByRole('link', { name: 'Gespeicherte Anzeige ansehen' })).toHaveAttribute('href', '#/anzeigen/p-9')
-  expect(screen.queryByRole('button', { name: 'Trotzdem als neue Anzeige speichern' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('meter')).not.toBeInTheDocument()
 })
 
 const TEXT_DUPLICATE = {
   'GET /postings/p-9': { body: { posting: { title: 'Lead Engineer Video', company: 'Musterdienst GmbH' } } },
   'GET /alert-mails/runs/r1': { body: run([
-    row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'text' }),
+    row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'text', similarity: 100 }),
     row(2, 'stored', { posting_id: 'p-2' }),
   ], { status: 'done' }) },
 }
 
-test('a duplicate by text names the matching posting and offers to store it anyway', async () => {
+test('a duplicate by text says its link was added to the matching posting, shows the meter and offers its own posting', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   stubApi(TEXT_DUPLICATE)
   view()
@@ -487,28 +488,45 @@ test('a duplicate by text names the matching posting and offers to store it anyw
   const link = await within(list).findByRole('link', { name: /Lead Engineer Video/ })
   expect(link).toHaveAttribute('href', '#/anzeigen/p-9')
   expect(link).toHaveTextContent('bei Musterdienst GmbH')
-  expect(within(list).getByRole('button', { name: 'Trotzdem als neue Anzeige speichern' })).toBeVisible()
+  const text = link.closest('p')!
+  expect(text).toHaveTextContent('Der Link ist neu, aber der Anzeigentext gleicht „Lead Engineer Video“ bei Musterdienst GmbH. Der Link wurde dieser Anzeige hinzugefügt.')
+  expect(text).not.toHaveTextContent('nichts Neues')
+  const meter = within(list).getByRole('meter', { name: 'Textähnlichkeit' })
+  expect(meter).toHaveAttribute('aria-valuenow', '100')
+  expect(within(list).getByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeVisible()
 })
 
-test('a duplicate by similar text says "ähnelt"', async () => {
+test('a duplicate by similar text says "ähnelt" and shows its similarity', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   stubApi({ ...TEXT_DUPLICATE, 'GET /alert-mails/runs/r1': { body: run([
-    row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'similar_text' })], { status: 'done' }) } })
+    row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'similar_text', similarity: 87 })], { status: 'done' }) } })
   view()
   expect(await screen.findByText('Ähnlicher Text wie eine gespeicherte Anzeige')).toBeVisible()
+  expect(screen.getByText(/der Anzeigentext ähnelt/)).toBeVisible()
+  expect(screen.getByRole('meter', { name: 'Textähnlichkeit' })).toHaveAttribute('aria-valuetext', '87 %')
 })
 
-test('store anyway asks first, naming the posting, and cancelling stores nothing', async () => {
+test('a duplicate by text without a similarity shows no meter', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ ...TEXT_DUPLICATE, 'GET /alert-mails/runs/r1': { body: run([
+    row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'similar_text', similarity: null })], { status: 'done' }) } })
+  view()
+  expect(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeVisible()
+  expect(screen.queryByRole('meter')).not.toBeInTheDocument()
+})
+
+test('storing it as its own posting asks first, naming the posting, and cancelling stores nothing', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   const calls = stubApi(TEXT_DUPLICATE)
   view()
-  await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))
-  const confirm = await screen.findByRole('group', { name: /Als neue Anzeige speichern\?/ })
-  expect(confirm).toHaveTextContent('Lead Engineer Video')
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  const confirm = await screen.findByRole('group', { name: /Als eigene Anzeige speichern\?/ })
+  expect(confirm).toHaveTextContent('Der Link wird von „Lead Engineer Video“ bei Musterdienst GmbH gelöst und als eigene Anzeige gespeichert. Die Seite wird dafür noch einmal abgerufen.')
+  expect(within(confirm).getByRole('button', { name: 'Ja, als eigene Anzeige speichern' })).toHaveFocus()
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
   await userEvent.click(within(confirm).getByRole('button', { name: 'Abbrechen' }))
-  expect(screen.queryByRole('group', { name: /Als neue Anzeige speichern\?/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Trotzdem als neue Anzeige speichern' })).toBeVisible()
+  expect(screen.queryByRole('group', { name: /Als eigene Anzeige speichern\?/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Als eigene Anzeige speichern' })).toHaveFocus()
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
 })
 
@@ -522,8 +540,8 @@ test('confirmed, it starts a run of that entry with force and its row shows it a
                                              { run_id: 'r2', status: 'done' }) },
   })
   view()
-  await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Ja, als neue Anzeige speichern' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
   const start = calls.find((call) => call.method === 'POST')!
   expect(start.body).toEqual({ entries: [{ url: entry(1).url, title: 'Stelle 1', force: true }] })
   const rows = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
@@ -545,8 +563,8 @@ test('after a reload the forced row sits in its original report again', async ()
   }
   stubApi(routes)
   const first = view()
-  await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Ja, als neue Anzeige speichern' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
   await screen.findByRole('list', { name: 'Stand je Anzeige' })
   first.unmount()
   stubApi(routes)
@@ -575,8 +593,8 @@ test('after a second stored-anyway run and a reload the report still comes from 
   stubApi(routes)
   const first = view()
   for (let round = 0; round < 2; round++) {
-    await userEvent.click((await screen.findAllByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))[0])
-    await userEvent.click(await screen.findByRole('button', { name: 'Ja, als neue Anzeige speichern' }))
+    await userEvent.click((await screen.findAllByRole('button', { name: 'Als eigene Anzeige speichern' }))[0])
+    await userEvent.click(await screen.findByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
     await waitFor(() => expect(screen.getAllByText('Hinzugefügt').length).toBeGreaterThan(round + 1))
   }
   first.unmount()
@@ -608,10 +626,10 @@ test('two open confirmations do not share an id', async () => {
     ], { status: 'done' }) },
   })
   view()
-  for (const button of await screen.findAllByRole('button', { name: 'Trotzdem als neue Anzeige speichern' })) {
+  for (const button of await screen.findAllByRole('button', { name: 'Als eigene Anzeige speichern' })) {
     await userEvent.click(button)
   }
-  const ids = screen.getAllByRole('group', { name: /Als neue Anzeige speichern\?/ })
+  const ids = screen.getAllByRole('group', { name: /Als eigene Anzeige speichern\?/ })
     .map((group) => group.getAttribute('aria-labelledby'))
   expect(new Set(ids).size).toBe(2)
 })
@@ -629,7 +647,7 @@ test('the store-anyway action waits while the run still computes', async () => {
     row(1, 'duplicate', { posting_id: 'p-9', duplicate_by: 'text' }), row(2, 'running')]) } })
   view()
   await screen.findByRole('list', { name: 'Stand je Anzeige' })
-  expect(screen.queryByRole('button', { name: 'Trotzdem als neue Anzeige speichern' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).not.toBeInTheDocument()
 })
 
 // ---- 7.2: run refused, lost, crashed, resumed ----
@@ -1216,8 +1234,9 @@ const TEXT_DUP = (n: number) => row(n, 'duplicate', { posting_id: 'p-9', duplica
 
 /** A finished run r1 of `rows` whose text duplicates can be stored anyway. `forced` maps the ID of each
  * stored-anyway run (r2, r3, in the order they start) to the number of the row it stores; such a run
- * reports `running` until `finish(id)`, then stored. */
-function forceable(rows: AlertRunState['entries'], forced: Record<string, number>) {
+ * reports `running` until `finish(id)`, then `ends(n)`, stored by default. */
+function forceable(rows: AlertRunState['entries'], forced: Record<string, number>,
+                   ends = (n: number) => row(n, 'stored', { posting_id: `p-1${n}` })) {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   sessionStorage.setItem(RUN_KEY, 'r1')
   const finished = new Set<string>()
@@ -1229,7 +1248,7 @@ function forceable(rows: AlertRunState['entries'], forced: Record<string, number
   }
   for (const [id, n] of Object.entries(forced)) {
     routes[`GET /alert-mails/runs/${id}`] = () => ({ body: finished.has(id)
-      ? run([row(n, 'stored', { posting_id: `p-1${n}` })], { run_id: id, status: 'done' })
+      ? run([ends(n)], { run_id: id, status: 'done' })
       : run([row(n, 'running')], { run_id: id }) })
   }
   const calls = stubApi(routes)
@@ -1241,8 +1260,8 @@ const rowOf = (n: number) => rowsOf(screen.getByRole('list', { name: 'Stand je A
 
 /** Stores the text duplicate of row `n` anyway, confirming with the keyboard. */
 async function storeAnyway(n: number) {
-  await userEvent.click(within(rowOf(n)).getByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))
-  const yes = await screen.findByRole('button', { name: 'Ja, als neue Anzeige speichern' })
+  await userEvent.click(within(rowOf(n)).getByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  const yes = await screen.findByRole('button', { name: 'Ja, als eigene Anzeige speichern' })
   yes.focus()
   await userEvent.keyboard('{Enter}')
 }
@@ -1265,6 +1284,19 @@ test('a text duplicate stored anyway under "schon gespeichert" stays in the list
   expect(filterNames()).toEqual(['Alle (3)', '2 hinzugefügt', '1 schon gespeichert'])
   expect(filterButton('1 schon gespeichert')).toHaveAttribute('aria-pressed', 'true')
   expect(statusLine()).toHaveTextContent('Zeigt 2 von 3 Anzeigen: schon gespeichert')
+})
+
+test('a text duplicate stored anyway whose page is no longer read keeps its link on the stored posting and offers no text or PDF', async () => {
+  const forced = forceable([TEXT_DUP(1), UNREAD(2)], { r2: 1 }, UNREAD)
+  view()
+  await screen.findByRole('group', { name: 'Filter' })
+  await storeAnyway(1)
+  await screen.findByText('wird abgerufen…')
+  await forced.finish('r2')
+  expect(rowOf(1)).toHaveTextContent('Der Link bleibt bei der gespeicherten Anzeige.')
+  expect(within(rowOf(1)).queryByRole('button', { name: 'Text einfügen' })).toBeNull()
+  expect(within(rowOf(1)).queryByRole('button', { name: 'PDF hochladen' })).toBeNull()
+  expect(within(rowOf(2)).getByRole('button', { name: 'Text einfügen' })).toBeVisible()
 })
 
 test('the last entry of the active filter stored anyway leaves "0 schon gespeichert" pressed with its row, until another filter is chosen', async () => {
@@ -1295,7 +1327,7 @@ test.each([
   if (filter) await userEvent.click(filterButton(filter))
   await storeAnyway(1)
   const line = await screen.findByText('wird abgerufen…')
-  expect(screen.queryByRole('group', { name: /Als neue Anzeige speichern\?/ })).toBeNull()
+  expect(screen.queryByRole('group', { name: /Als eigene Anzeige speichern\?/ })).toBeNull()
   expect(document.activeElement).toBe(line)
   expect(line).toHaveAttribute('tabindex', '-1')
   await forced.finish('r2')
@@ -1381,11 +1413,11 @@ test('a store-anyway start that fails keeps the focus on the confirm button', as
     'POST /alert-mails/runs': { status: 422, body: { error: 'invalid request', detail: 'x' } },
   })
   view()
-  await userEvent.click(await screen.findByRole('button', { name: 'Trotzdem als neue Anzeige speichern' }))
-  const yes = await screen.findByRole('button', { name: 'Ja, als neue Anzeige speichern' })
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  const yes = await screen.findByRole('button', { name: 'Ja, als eigene Anzeige speichern' })
   yes.focus()
   await userEvent.keyboard('{Enter}')
   expect(await screen.findByRole('alert')).toHaveTextContent('Der Lauf konnte nicht gestartet werden')
-  expect(screen.getByRole('button', { name: 'Ja, als neue Anzeige speichern' })).toBe(yes)
+  expect(screen.getByRole('button', { name: 'Ja, als eigene Anzeige speichern' })).toBe(yes)
   expect(document.activeElement).toBe(yes)
 })

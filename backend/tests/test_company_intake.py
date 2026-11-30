@@ -62,8 +62,8 @@ def test_a_duplicate_url_makes_no_request(intake, pages):
     served["https://jobs.example/1"] = page("https://jobs.example/1")
     add_from_url(intake, "https://jobs.example/1")
     web.requests.clear()
-    _, _, duplicate_by, _ = add_from_url(intake, "https://jobs.example/1")
-    assert duplicate_by == "url"
+    _, _, duplicate, _ = add_from_url(intake, "https://jobs.example/1")
+    assert duplicate.reason == "url"
     assert web.requests == []
 
 

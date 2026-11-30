@@ -283,7 +283,7 @@ The UI SHALL offer the import as the source "Liste" of the view for adding posti
 - **THEN** the report lists that posting with "App: offen · Liste: beworben", and taking the list's status stores "beworben" while keeping the app's changes nothing
 
 ### Requirement: Several links at once
-The intake view SHALL accept several URLs at once, one per line, and SHALL show the outcome of each: stored, duplicate of a stored posting, closed with its attempts, or failed with its attempts. A failed or closed URL SHALL NOT stop the others.
+The intake view SHALL accept several URLs at once, one per line, and SHALL show the outcome of each: stored, duplicate of a stored posting, closed with its attempts, or failed with its attempts. A duplicate by text SHALL read „Schon gespeichert, Link übernommen“, since its link was added to the stored posting. A failed or closed URL SHALL NOT stop the others.
 
 #### Scenario: Three links
 - **WHEN** the user submits three URLs and the second cannot be read
@@ -292,6 +292,10 @@ The intake view SHALL accept several URLs at once, one per line, and SHALL show 
 #### Scenario: A closed link among several
 - **WHEN** the user submits two URLs and the first ends closed
 - **THEN** the view lists the first as „Stelle geschlossen“ with its attempts, and the second with its own outcome
+
+#### Scenario: A link added among several
+- **WHEN** the user submits two URLs and the page of the first holds a text similar to a stored posting
+- **THEN** the view lists the first as „Schon gespeichert, Link übernommen“ with a link to that posting, and the second with its own outcome
 
 ### Requirement: Version and backend shown
 The UI SHALL show, on every view, the version of the loaded frontend, the version the backend reports, and the origin the page's requests go to. A page from a release image SHALL show the release tag as both versions; a local or CI build SHALL show `dev`. The display SHALL name no host or address beyond the origin the browser already uses.
@@ -500,19 +504,23 @@ While the chosen entries are added, the view SHALL show for each entry whether i
 - **THEN** the view shows it as „Stelle geschlossen“ with its attempts behind „Details“, and counts it as done
 
 ### Requirement: Alert mail duplicate by text
-An entry the run reports as a duplicate by link SHALL show the stored posting with a link to it, and offer no way to store it again. An entry reported as a duplicate by text SHALL show the stored posting it matches and offer "Trotzdem als neue Anzeige speichern", which SHALL ask for confirmation, naming that posting, before it stores anything.
+An entry the run reports as a duplicate by link SHALL show the stored posting with a link to it, and offer no way to store it again. An entry reported as a duplicate by text SHALL say that its link is new, that its text equals or resembles the stored posting, linked by its name, and that the link was added to that posting, SHALL show the similarity meter, and SHALL offer „Als eigene Anzeige speichern“, which asks for confirmation before it stores anything.
 
 #### Scenario: Duplicate by text
 - **WHEN** the run reports an entry as a duplicate by text
-- **THEN** the view shows the matching stored posting with a link, and offers to store the entry anyway
+- **THEN** the row says that the link was added to the matching stored posting, links that posting, shows the meter and offers „Als eigene Anzeige speichern“
 
 #### Scenario: Confirmed
-- **WHEN** the user chooses to store it anyway and confirms
-- **THEN** the entry is added as a new posting, and its row shows it as stored
+- **WHEN** the user chooses „Als eigene Anzeige speichern“ and confirms
+- **THEN** the entry is added as a new posting, the link leaves the posting it was added to, and its row shows it as stored
 
 #### Scenario: Not confirmed
-- **WHEN** the user chooses to store it anyway and cancels the confirmation
+- **WHEN** the user chooses „Als eigene Anzeige speichern“ and cancels the confirmation
 - **THEN** nothing is stored, and the row still shows the duplicate
+
+#### Scenario: Page not read again
+- **WHEN** the user confirms „Als eigene Anzeige speichern“ and no attempt reads the page
+- **THEN** the row shows it as not read, says that the link stays with the stored posting, and offers no text or PDF option
 
 #### Scenario: Duplicate by link
 - **WHEN** the run reports an entry as a duplicate by link
@@ -1210,3 +1218,48 @@ Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the li
 #### Scenario: Phone
 - **WHEN** the user opens „Offene Links“ at a phone's width
 - **THEN** „Alle erneut versuchen“ spans the width below the head text, and each row's „Erneut versuchen“ and „Entfernen“ stack below its text at full width
+
+### Requirement: Text similarity meter
+Where a link was added to a stored posting for a duplicate by text, in an alert run row and in a single-add result, the UI SHALL show a meter labelled „Textähnlichkeit“ on a scale from 80 to 100 %, with both ends labelled, a bar running from orange at 80 to green at 100, a marker at the value, the value as a number beside it, and the hint „Ab 80 % gilt ein Text als ähnlich, 100 % ist derselbe Text.“ Screen readers SHALL hear the label and the value; colour SHALL never be the only cue.
+
+#### Scenario: Similar text
+- **WHEN** an alert run reports an entry as a duplicate by text with the similarity 87
+- **THEN** its row shows the meter with the marker at 35 % of the bar's width and „87 %“ beside it
+
+#### Scenario: Pasted text duplicate
+- **WHEN** a single add of pasted text ends as a duplicate by text
+- **THEN** the result shows no meter
+
+#### Scenario: Same text
+- **WHEN** a single add reports a duplicate by text with the similarity 100
+- **THEN** the result shows the meter with the marker at the green end and „100 %“ beside it
+
+### Requirement: Link added after a single add
+When a single add of a link ends as a duplicate by text, the result SHALL say that the link is new, that the text equals or resembles the stored posting, and that the link was added to it, and, when the add turned that posting available, that it is marked available again. It SHALL show the similarity meter and offer „Als eigene Anzeige speichern“, which asks for confirmation before it stores anything, then shows the outcome of that add.
+
+#### Scenario: Link added
+- **WHEN** a single add of a link ends as a duplicate by similar text
+- **THEN** the result says the link was added to the stored posting, shows the meter and offers „Als eigene Anzeige speichern“
+
+#### Scenario: Confirmed
+- **WHEN** the user chooses „Als eigene Anzeige speichern“ and confirms
+- **THEN** the link is stored as a new posting, and the result shows that posting as added
+
+#### Scenario: Not confirmed
+- **WHEN** the user chooses „Als eigene Anzeige speichern“ and cancels the confirmation
+- **THEN** nothing is stored, and the result still shows the duplicate
+
+#### Scenario: Page not read again
+- **WHEN** the user confirms „Als eigene Anzeige speichern“ and no attempt reads the page
+- **THEN** the view lists the attempts, says that the link stays with the stored posting, and offers to try the link again but no text or PDF option
+
+#### Scenario: Duplicate by link
+- **WHEN** a single add ends as a duplicate by link
+- **THEN** the result shows no meter and offers no way to store the link again
+
+### Requirement: Confirmation before a link is stored as its own posting
+„Als eigene Anzeige speichern“, in an alert run row and in a single-add result, SHALL ask before it stores anything, with the question „Als eigene Anzeige speichern?“, the explanation „Der Link wird von „<Titel>“ bei <Firma> gelöst und als eigene Anzeige gespeichert. Die Seite wird dafür noch einmal abgerufen.“ and the buttons „Ja, als eigene Anzeige speichern“ and „Abbrechen“.
+
+#### Scenario: Question names the stored posting
+- **WHEN** the user chooses „Als eigene Anzeige speichern“ for a link added to the stored posting „Data Engineer“ at „Beispiel GmbH“
+- **THEN** the question explains that the link is detached from „Data Engineer“ at Beispiel GmbH, stored as its own posting, and that the page is fetched again

@@ -2,6 +2,7 @@
 release (`design.md` → Intake, Content guard)."""
 
 import io
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,11 +16,11 @@ from pydantic import BaseModel, Field, create_model
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
-from jobadvaisor.data.loader import load
-from jobadvaisor.data.models import Availability, PolicyPack, Posting, slug
+from jobadvaisor.data.loader import load, write_gate
+from jobadvaisor.data.models import Availability, PolicyPack, Posting, slug, stored_with
 from jobadvaisor.data.writer import create_posting, read_posting, update_posting
 from jobadvaisor.intake.company_facts import look_up
-from jobadvaisor.intake.duplicates import Reason, duplicate_of, normalize_url
+from jobadvaisor.intake.duplicates import Duplicate, duplicate_of, normalize_url
 from jobadvaisor.intake.ladder import (
     LadderResult,
     closed_rules_of,
@@ -40,7 +41,9 @@ FIELDS = {
 INSTRUCTIONS = ("You read one job posting and name the fields below exactly as the posting "
                 "states them. Answer \"unknown\" for a field the posting does not state. "
                 + DATA_RULE.format(tag="posting"))
+# ponytail: one process; a second app process would need a file lock
 _STORE_LOCK = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 class NoPostingTextError(ValueError):
@@ -129,23 +132,26 @@ class PostingNotFoundError(Exception):
 def add_from_url(
     intake: Intake, url: str, supplied: dict[str, str] | None = None, *,
     search_if_gone: bool = True, allow_text_duplicate: bool = False,
-) -> tuple[str, Posting, Reason | None, list]:
+) -> tuple[str, Posting, Duplicate | None, list]:
     """Store the posting behind `url` (an http(s) address) unless a stored one has that URL.
 
-    Returns `(posting_id, posting, duplicate_by, attempts)`: `duplicate_by` names why a stored
-    posting was returned instead (`None` for a new one), `attempts` are the fetch ladder's steps
-    as dicts (empty when the URL was already stored, so nothing was fetched). A new posting
-    whose company has no record gets its facts looked up (`look_up`, best effort). Without
-    `search_if_gone`, a gone `url` is not looked for elsewhere (`find_posting`). With
-    `allow_text_duplicate`, a stored posting with the same or a similar text is no duplicate
-    (`add_submission`). A page that shows a closed rule's text marker beside its posting text
-    is stored closed (`Submission.closed`). Raises `PostingNotFoundError` when no attempt
-    yielded the posting (with `closed` when `url` is gone), `NoPostingTextError` for empty
-    posting text.
+    Returns `(posting_id, posting, duplicate, attempts)`: `duplicate` names why a stored
+    posting was returned instead and how alike its text is (`None` for a new one), `attempts`
+    are the fetch ladder's steps as dicts (empty when the URL was already stored, so nothing
+    was fetched). A duplicate by text gets the link added and may be reopened
+    (`add_submission`). A new posting whose company has no record gets its facts looked up
+    (`look_up`, best effort). Without `search_if_gone`, a gone `url` is not looked for elsewhere
+    (`find_posting`). With `allow_text_duplicate`, a stored posting with the same or a similar
+    text is no duplicate, and only a URL a posting was stored with (`stored_with`) is found
+    without a fetch: an added link is fetched again, stored as a new posting and leaves the
+    posting it was added to (`add_submission`). A page that shows a closed rule's text marker
+    beside its posting text is stored closed (`Submission.closed`). Raises
+    `PostingNotFoundError` when no attempt yielded the posting (with `closed` when `url` is
+    gone), `NoPostingTextError` for empty posting text.
     """
     supplied = supplied or {}
-    if found := duplicate_of(intake.postings(), urls=[url]):
-        return found[0], read_posting(intake.root, found[0]), found[1], []
+    if found := duplicate_of(_compared(intake.postings(), allow_text_duplicate), urls=[url]):
+        return found.posting_id, read_posting(intake.root, found.posting_id), found, []
     result = find_posting(intake, url, supplied, search_if_gone=search_if_gone)
     attempts = [vars(attempt) for attempt in result.attempts]
     if result.page is None:
@@ -168,21 +174,97 @@ def posting_urls(submitted: str, page_url: str) -> list[str]:
 
 
 def add_submission(intake: Intake, submission: Submission, *,
-                   allow_text_duplicate: bool = False) -> tuple[str, Posting, Reason | None]:
-    """The stored posting `submission` duplicates (`duplicate_of`) with the reason, or the
-    newly stored one (`store_posting`) with `None`. Duplicates are checked again right before
-    the write, under a lock, so concurrent identical submissions store one posting. With
-    `allow_text_duplicate` (the user's explicit request), only a shared URL is a duplicate."""
+                   allow_text_duplicate: bool = False) -> tuple[str, Posting, Duplicate | None]:
+    """The stored posting `submission` duplicates with its `Duplicate` (`duplicate_of`), or the
+    newly stored one (`store_posting`) with `None`; a returned posting is as the file holds it.
+
+    A duplicate by text of a submission with `urls` gets each of them it does not have (by
+    `normalize_url`) in `urls` and `added_urls` and, unless `submission.closed`, the
+    availability available set by a check now, in one write; `reopened` is true when that
+    changed a closed or unknown state. Each such add and the store re-read the repository and
+    run the duplicate check again under `_STORE_LOCK` and `write_gate`, so concurrent
+    submissions store one posting, keep each other's links and never add a link to a posting
+    deleted meanwhile (that link is stored new). With `allow_text_duplicate` (the user's
+    explicit request), only a URL a posting was stored with (`stored_with`) is a duplicate;
+    the new posting's URLs then leave every posting they were added to, whose availability
+    stays; when that fails, the failure is logged and the new posting is still returned, its
+    links left on both (`_detach`)."""
     text = None if allow_text_duplicate else submission.text
     postings = intake.postings()
-    if found := duplicate_of(postings, urls=submission.urls, text=text):
-        return found[0], postings[found[0]], found[1]
+    found = duplicate_of(_compared(postings, allow_text_duplicate), urls=submission.urls,
+                         text=text)
+    if found and (found.reason == "url" or not submission.urls):
+        return found.posting_id, postings[found.posting_id], found
+    if found:
+        with _STORE_LOCK, write_gate:
+            if added := _recheck(intake, submission, allow_text_duplicate):
+                return added
     posting, base_id = _prepare(intake, submission)
-    with _STORE_LOCK:  # ponytail: one process; a second app process would need a file lock
-        postings = intake.postings()
-        if found := duplicate_of(postings, urls=submission.urls, text=text):
-            return found[0], postings[found[0]], found[1]
-        return create_posting(intake.root, base_id, posting), posting, None
+    with _STORE_LOCK, write_gate:
+        if added := _recheck(intake, submission, allow_text_duplicate):
+            return added
+        posting_id = create_posting(intake.root, base_id, posting)
+        if allow_text_duplicate:
+            _detach(intake, posting_id, posting.urls)
+        return posting_id, posting, None
+
+
+def _compared(postings: dict[str, Posting], stored_only: bool) -> dict[str, Posting]:
+    """`postings` as the duplicate check compares them: with `stored_only`, each with only the
+    URLs it was stored with (`stored_with`)."""
+    if not stored_only:
+        return postings
+    return {posting_id: posting.model_copy(update={"urls": stored_with(posting)})
+            for posting_id, posting in postings.items()}
+
+
+def _recheck(intake: Intake, submission: Submission,
+             stored_only: bool) -> tuple[str, Posting, Duplicate] | None:
+    """The duplicate check run again on the repository as it is now (caller holds
+    `_STORE_LOCK` and `write_gate`): a duplicate by URL or of a submission without URLs as it
+    stands, a duplicate by text with the submission's new URLs added (`add_submission`), or
+    `None` when there is none."""
+    postings = intake.postings()
+    found = duplicate_of(_compared(postings, stored_only), urls=submission.urls,
+                         text=None if stored_only else submission.text)
+    if found is None:
+        return None
+    posting = postings[found.posting_id]
+    have = {normalize_url(url) for url in posting.urls}
+    new = [url for url in submission.urls if normalize_url(url) not in have]
+    if found.reason == "url" or not new:
+        return found.posting_id, posting, found
+    updates: dict[str, object] = {"urls": posting.urls + new,
+                                  "added_urls": (posting.added_urls or []) + new}
+    reopened = False
+    if not submission.closed:
+        reopened = posting.availability is not None and posting.availability.state != "available"
+        updates["availability"] = Availability(
+            state="available", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")
+    written = update_posting(intake.root, found.posting_id, updates)
+    return found.posting_id, written, found._replace(reopened=reopened)
+
+
+def _detach(intake: Intake, new_id: str, urls: list[str]) -> None:
+    """Remove `urls` (by `normalize_url`) of the new posting `new_id` from `urls` and
+    `added_urls` of every stored posting they were added to, one write per posting; its
+    availability stays. Never raises: a failed read or write is logged (its type, `new_id` and
+    the posting it stopped at, no link) and leaves the links not yet detached on both postings
+    (`design.md` D5)."""
+    keys = {normalize_url(url) for url in urls}
+    at = "reading the postings"
+    try:
+        for posting_id, posting in intake.postings().items():
+            moved = [url for url in posting.added_urls or [] if normalize_url(url) in keys]
+            if moved:
+                at = posting_id
+                kept = [url for url in posting.added_urls if url not in moved]
+                update_posting(intake.root, posting_id, {
+                    "urls": [url for url in posting.urls if url not in moved],
+                    "added_urls": kept or None})
+    except Exception as failure:  # the new posting is stored; the add must answer it
+        log.warning("posting %s is stored, but detaching its links stopped at %s (%s)",
+                    new_id, at, type(failure).__name__)
 
 
 def _prepare(intake: Intake, submission: Submission,

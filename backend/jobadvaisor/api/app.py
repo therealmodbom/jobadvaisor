@@ -72,6 +72,7 @@ from jobadvaisor.intake.alert_runs import (
     RunEntry,
     RunNotRunningError,
 )
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.entries import parse_entries, preview, tables_left_out
 from jobadvaisor.intake.imports import ImportBusyError, Imports
 from jobadvaisor.intake.ladder import login_wall_hosts
@@ -679,19 +680,25 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                     file: Annotated[UploadFile | None, File()] = None,
                     title: Annotated[str | None, Form()] = None,
                     company: Annotated[str | None, Form()] = None,
-                    location_raw: Annotated[str | None, Form()] = None) -> dict:
+                    location_raw: Annotated[str | None, Form()] = None,
+                    force: Annotated[bool, Form()] = False) -> dict:
         """Store a posting from pasted `text`, a `url` or an uploaded PDF `file` (form-encoded,
-        exactly one), with optional fields the user supplies. Answers the ID, the stored
-        posting, whether screening is on and, for a URL, the ladder's attempts. 422 when no
-        posting text results; for a URL, with the attempts, so the user can paste or upload, and
-        `closed` true when the link is gone (404, 410, a closed redirect or notice) and no other
-        source holds the posting. A page that shows a closed notice beside its posting text is
-        stored with the availability closed."""
+        exactly one), with optional fields the user supplies. Answers as `stored_answer`, with
+        the ladder's attempts for a URL. A link whose page duplicates a stored posting by text
+        is added to it (`add_submission`). `force` (only with `url`, else 422) stores a text
+        duplicate anyway and moves the link out of a posting it was added to; a link a posting
+        was stored with stays a duplicate. 422 when no posting text results; for a URL, with
+        the attempts, so the user can paste or upload, and `closed` true when the link is gone
+        (404, 410, a closed redirect or notice) and no other source holds the posting. A page
+        that shows a closed notice beside its posting text is stored with the availability
+        closed."""
         given = [value for value in (text and text.strip(), url and url.strip(), file) if value]
         if len(given) != 1:
             return problem(422, "invalid request", "submit exactly one of text, url or file")
         if url and not HTTP_URL.fullmatch(url.strip()):
             return problem(422, "invalid request", "url must be an http or https address")
+        if force and not url:
+            return problem(422, "invalid request", "force needs a url")
         supplied = {name: value for name, value in
                     (("title", title), ("company", company), ("location_raw", location_raw))
                     if value and value.strip()}
@@ -699,7 +706,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         try:
             if url:
                 posting_id, posting, duplicate, attempts = add_from_url(
-                    intake, url.strip(), supplied)
+                    intake, url.strip(), supplied, allow_text_duplicate=force)
             else:
                 submission = (Submission(text, "text", supplied=supplied) if file is None else
                               Submission(pdf_text(file.file.read()), "pdf", supplied=supplied))
@@ -715,18 +722,23 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     @app.post("/postings/batch")
     def add_postings(body: BatchBody) -> dict:
         """Store the posting behind each of several URLs, one after the other. Answers 200 with
-        `results`, one per URL in order: `{"url", "outcome": "stored" | "duplicate",
-        "posting_id"}` for the first two, `{"url", "outcome": "closed" | "failed", "detail",
-        "attempts"?}` for the others (`closed`: the link is gone and no other source holds the
-        posting), which never stop the rest. 422 for an empty list or a non-string."""
+        `results`, one per URL in order:
+        `{"url", "outcome": "stored" | "duplicate", "posting_id"}` for the first two, a
+        duplicate with `duplicate_by` ("url", "text" or "similar_text"; a text duplicate got
+        its link added),
+        `{"url", "outcome": "closed" | "failed", "detail", "attempts"?}` for the others
+        (`closed`: the link is gone and no other source holds the posting), which never stop
+        the rest. 422 for an empty list or a non-string."""
         results = []
         for url in (entry.strip() for entry in body.urls):
             try:
                 if not HTTP_URL.fullmatch(url):
                     raise ValueError("url must be an http or https address")
                 posting_id, _, duplicate, _ = add_from_url(intake, url)
-                results.append({"url": url, "posting_id": posting_id,
-                                "outcome": "stored" if duplicate is None else "duplicate"})
+                result = {"url": url, "posting_id": posting_id, "outcome": "stored"}
+                if duplicate is not None:
+                    result |= {"outcome": "duplicate", "duplicate_by": duplicate.reason}
+                results.append(result)
             except PostingNotFoundError as error:
                 results.append({"url": url, "outcome": "closed" if error.closed else "failed",
                                 "detail": NOT_FOUND_DETAIL, "attempts": error.attempts})
@@ -864,8 +876,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     @app.get("/alert-mails/runs/{run_id}")
     def read_alert_run(run_id: str) -> dict:
         """A run's state (`AlertRuns.read`): `{run_id, status, error, cancel_requested, total,
-        done, entries: [{url, title, state, posting_id?, duplicate_by?, attempts?, unclear?,
-        reason?, same_as?}]}`; `status` is running, done, cancelled or failed. 404 for an
+        done, entries: [{url, title, state, posting_id?, duplicate_by?, similarity?, attempts?,
+        unclear?, reason?, same_as?}]}`; `status` is running, done, cancelled or failed. 404 for an
         unknown run (state is in memory, a restart forgets it)."""
         return alert_runs.read(run_id) or problem(404, "not found", f"no alert run {run_id}")
 
@@ -1073,15 +1085,21 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         except DataRepositoryError as error:
             return unsettled_unreadable(error)
 
-    def stored_answer(posting_id: str, posting: Posting, duplicate_by: str | None,
+    def stored_answer(posting_id: str, posting: Posting, duplicate: Duplicate | None,
                       attempts: list | None) -> JSONResponse:
-        """201 with a new posting; 200 with the stored posting a submission duplicates, and
-        `duplicate_by` naming the match ("url", "text" or "similar_text")."""
+        """201 with a new posting; 200 with the stored posting a submission duplicates, as
+        written (with a link added for a text duplicate), `duplicate_by` naming the match
+        ("url", "text" or "similar_text"), `similarity` (whole percent, `null` unless a
+        duplicate by text) and `reopened` (the added link made a closed or unknown posting
+        available). Also `posting_id`, `duplicate`, `attempts` and `screening`."""
         return JSONResponse({"posting_id": posting_id, "posting": posting.model_dump(mode="json"),
-                             "duplicate": duplicate_by is not None, "duplicate_by": duplicate_by,
+                             "duplicate": duplicate is not None,
+                             "duplicate_by": duplicate and duplicate.reason,
+                             "similarity": duplicate and duplicate.similarity,
+                             "reopened": bool(duplicate and duplicate.reopened),
                              "attempts": attempts,
                              "screening": intake.guard.classifier is not None},
-                            status_code=201 if duplicate_by is None else 200)
+                            status_code=201 if duplicate is None else 200)
 
     @app.patch("/postings/{posting_id}")
     def amend(posting_id: str, body: PostingPatch) -> dict:
