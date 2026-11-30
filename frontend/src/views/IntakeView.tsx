@@ -1,9 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, CircleAlert, CircleSlash, LoaderCircle, ShieldAlert, ShieldCheck, ShieldOff, Upload, X } from 'lucide-react'
 import { api, ApiError, type Attempt, type BatchResult, type IntakeAnswer, type Posting } from '@/api'
 import { AttemptList } from '@/components/attempts'
 import { CountBadge } from '@/components/count-badge'
 import { PostingFields } from '@/components/posting'
+import { Similarity } from '@/components/similarity'
+import { StoreAsOwn } from '@/components/store-as-own'
 import { AlertMailView } from '@/views/AlertMailView'
 import { MailboxView } from '@/views/MailboxView'
 import { ImportView } from '@/views/ImportView'
@@ -22,7 +24,7 @@ type Status =
   | { kind: 'failed'; attempts: Attempt[] }
   | { kind: 'closed'; attempts: Attempt[] }
   | { kind: 'error'; message: string }
-  | { kind: 'done'; answer: IntakeAnswer }
+  | { kind: 'done'; answer: IntakeAnswer; link: string | null; forced: boolean }
   | { kind: 'batch'; results: BatchResult[] }
 
 const SOURCES: [Source, string][] = [['url', 'Link(s)'], ['text', 'Text einfügen'], ['pdf', 'PDF'], ['mail', 'Alert-Mail'], ['mailbox', 'Postfach']]
@@ -55,10 +57,36 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
   const [file, setFile] = useState<File | null>(null)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const running = status.kind === 'running'
+  const forced = useRef<FormData | null>(null) // the add of a link as its own posting, kept for its retry
+
+  /** Posts one posting (`POST /postings`) and shows its answer or why it failed. `form` holds a
+   * `url`, `text` or `file`; a link stored as its own posting adds `force`. */
+  async function send(form: FormData) {
+    setStatus({ kind: 'running' })
+    try {
+      const answer = await api<IntakeAnswer>('/postings', { method: 'POST', form })
+      setStatus({ kind: 'done', answer, link: form.get('url') as string | null, forced: form.has('force') })
+    } catch (error) {
+      setStatus(error instanceof ApiError && error.error === 'posting not found'
+        ? { kind: error.body.closed === true ? 'closed' : 'failed', attempts: (error.body.attempts as Attempt[]) ?? [] }
+        : { kind: 'error', message: intakeError(error) })
+    }
+  }
+
+  /** Stores `link`, a duplicate by text that was added to a stored posting, as its own posting. */
+  function storeAsOwn(link: string) {
+    if (running) return
+    const form = new FormData()
+    form.set('url', link)
+    form.set('force', 'true')
+    forced.current = form
+    void send(form)
+  }
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
     if (running) return
+    forced.current = null
     const links = url.split('\n').map((line) => line.trim()).filter(Boolean)
     const form = new FormData()
     if (source === 'url' && links.length > 1) {
@@ -76,15 +104,11 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
     else if (source === 'text' && text.trim()) form.set('text', text)
     else if (source === 'pdf' && file) form.set('file', file)
     else return
-    setStatus({ kind: 'running' })
-    try {
-      setStatus({ kind: 'done', answer: await api<IntakeAnswer>('/postings', { method: 'POST', form }) })
-    } catch (error) {
-      setStatus(error instanceof ApiError && error.error === 'posting not found'
-        ? { kind: error.body.closed === true ? 'closed' : 'failed', attempts: (error.body.attempts as Attempt[]) ?? [] }
-        : { kind: 'error', message: intakeError(error) })
-    }
+    await send(form)
   }
+
+  /** The retry of a failed add: a link stored as its own posting goes out forced again, anything else is submitted anew. */
+  const retry = () => forced.current ? void send(forced.current) : void submit()
 
   function switchTo(next: Source) {
     if (list || open) window.location.assign('#/hinzufuegen')
@@ -181,15 +205,16 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
 
         {status.kind === 'failed' && (
           <FailedLink attempts={status.attempts} onText={() => switchTo('text')}
-                      onPdf={() => switchTo('pdf')} onRetry={() => submit()} />
+                      onPdf={() => switchTo('pdf')} onRetry={retry} />
         )}
         {status.kind === 'closed' && <ClosedLink attempts={status.attempts} />}
         {status.kind === 'error' && (
           <ErrorWithRetry title="Anzeige konnte nicht hinzugefügt werden" detail={status.message}
-                          onRetry={() => submit()} />
+                          onRetry={retry} />
         )}
         {status.kind === 'done' && (
-          <IntakeResult key={status.answer.posting_id} answer={status.answer} />
+          <IntakeResult key={status.answer.posting_id} answer={status.answer} focus={status.forced}
+                        onOwn={status.link ? () => storeAsOwn(status.link!) : undefined} />
         )}
         {status.kind === 'batch' && (
           <BatchResults results={status.results} onText={() => switchTo('text')}
@@ -255,6 +280,12 @@ function FailedLink({ attempts, onText, onPdf, onRetry }: {
 
 const OUTCOMES = { stored: 'Hinzugefügt', duplicate: 'Schon gespeichert', closed: 'Stelle geschlossen', failed: 'Nicht gelesen' }
 
+/** The outcome word of a batch result: a duplicate by text added its link to the stored posting. */
+function outcomeWord(result: BatchResult): string {
+  return result.outcome === 'duplicate' && result.duplicate_by !== 'url'
+    ? 'Schon gespeichert, Link übernommen' : OUTCOMES[result.outcome]
+}
+
 /** The outcome of each link of a batch: stored or duplicate with a link to the posting's page,
  * closed with the attempts made (no text or PDF option: the posting is gone), failed with the
  * attempts and the text and PDF options. A closed or failed link never hides the rest. */
@@ -292,7 +323,7 @@ function BatchResults({ results, onText, onPdf }: {
                   : result.outcome === 'closed'
                     ? <CircleSlash className="size-4 text-muted-foreground" aria-hidden="true" />
                     : <Check className="size-4 text-success" strokeWidth={3} aria-hidden="true" />}
-                {OUTCOMES[result.outcome]}
+                {outcomeWord(result)}
               </strong>
               <span className="min-w-0 break-all font-mono text-sm">{result.url}</span>
               {'posting_id' in result && (
@@ -330,10 +361,16 @@ function BatchResults({ results, onText, onPdf }: {
 }
 
 /** A stored posting: its screening state, a release action when flagged, and its title,
- * company and location for correction (`PostingFields`). */
-function IntakeResult({ answer }: { answer: IntakeAnswer }) {
+ * company and location for correction (`PostingFields`). A duplicate by text of a submitted link
+ * (`onOwn` set, since only a link add runs it) says the link was added to the stored posting, with
+ * the similarity meter and „Als eigene Anzeige speichern“, which calls `onOwn` once confirmed.
+ * `focus` moves the focus to the heading, for a result that replaces the one the user acted on. */
+function IntakeResult({ answer, focus, onOwn }: { answer: IntakeAnswer; focus: boolean; onOwn?: () => void }) {
   const [posting, setPosting] = useState<Posting>(answer.posting)
   const [releaseError, setReleaseError] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (focus) heading.current?.focus() }, [focus])
+  const added = onOwn !== undefined && answer.duplicate && answer.duplicate_by !== null && answer.duplicate_by !== 'url'
 
   async function patch(body: object): Promise<Posting> {
     const updated = await api<{ posting: Posting }>(`/postings/${answer.posting_id}`,
@@ -359,16 +396,26 @@ function IntakeResult({ answer }: { answer: IntakeAnswer }) {
           <Check className="size-4" strokeWidth={3} aria-hidden="true" />
         </span>
         <div>
-          <h2 id="result-title" className="text-lg font-bold">
+          <h2 id="result-title" ref={heading} tabIndex={-1} className="text-lg font-bold">
             {answer.duplicate ? 'Schon gespeichert' : 'Anzeige hinzugefügt'}
           </h2>
           <p className="mt-0.5 text-muted-foreground">
-            {answer.duplicate
-              ? 'Diese Anzeige wurde schon einmal hinzugefügt, es wurde nichts Neues gespeichert. Das sind die gespeicherten Felder.'
-              : 'Prüfe diese drei Felder. Ausschlussregeln lesen sie, eine falsche Firma kann eine Anzeige also verstecken. Das nächste Scoren nimmt sie mit.'}
+            {added
+              ? `Der Link ist neu, aber der Anzeigentext ${answer.duplicate_by === 'text' ? 'gleicht' : 'ähnelt'} dieser gespeicherten Anzeige. `
+                + `Der Link wurde ihr hinzugefügt${answer.reopened ? ', sie ist wieder als verfügbar markiert' : ''}. Das sind die gespeicherten Felder.`
+              : answer.duplicate
+                ? 'Diese Anzeige wurde schon einmal hinzugefügt, es wurde nichts Neues gespeichert. Das sind die gespeicherten Felder.'
+                : 'Prüfe diese drei Felder. Ausschlussregeln lesen sie, eine falsche Firma kann eine Anzeige also verstecken. Das nächste Scoren nimmt sie mit.'}
           </p>
         </div>
       </div>
+
+      {added && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-muted px-3.5 py-3">
+          {typeof answer.similarity === 'number' && <Similarity percent={answer.similarity} />}
+          <StoreAsOwn name={`„${posting.title}“ bei ${posting.company}`} onConfirm={onOwn} />
+        </div>
+      )}
 
       {!answer.screening && !guard ? (
         <div className="flex items-start gap-2.5 rounded-[10px] bg-muted px-3.5 py-3 text-[15px]">

@@ -16,7 +16,8 @@ const POSTING = {
 
 function stored(posting: object = {}, screening = true) {
   return { status: 201, body: { posting_id: 'p-1', posting: { ...POSTING, ...posting },
-                                duplicate: false, duplicate_by: null, attempts: [], screening } }
+                                duplicate: false, duplicate_by: null, similarity: null, reopened: false,
+                                attempts: [], screening } }
 }
 
 async function submitUrl() {
@@ -72,7 +73,7 @@ const BATCH = { 'POST /postings/batch': { body: { results: [
   { url: URL_B, outcome: 'failed', detail: 'no attempt yielded the posting',
     attempts: [{ step: 'plain', url: URL_B, outcome: 'http 404' },
                { step: 'rendered', url: URL_B, outcome: 'http 404' }] },
-  { url: URL_C, outcome: 'duplicate', posting_id: 'p-2' },
+  { url: URL_C, outcome: 'duplicate', posting_id: 'p-2', duplicate_by: 'url' },
 ] } } }
 
 async function submitLines(...lines: string[]) {
@@ -107,6 +108,22 @@ test('each link shows its outcome, and a failed one the attempts with the text a
   expect(screen.getByLabelText('Anzeigentext')).toBeVisible()
 })
 
+test.each(['text', 'similar_text'] as const)(
+  'a link of a batch added to a stored posting for a %s duplicate reads "Schon gespeichert, Link übernommen"', async (by) => {
+    stubApi({ ...HOSTS, 'POST /postings/batch': { body: { results: [
+      { url: URL, outcome: 'duplicate', posting_id: 'p-4', duplicate_by: by },
+      { url: URL_C, outcome: 'duplicate', posting_id: 'p-2', duplicate_by: 'url' },
+    ] } } })
+    render(<IntakeView />)
+    await submitLines(URL, URL_C)
+    const list = await screen.findByRole('list', { name: 'Ergebnis je Link' })
+    const items = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)
+    expect(within(items[0]).getByText('Schon gespeichert, Link übernommen')).toBeVisible()
+    expect(within(items[0]).getByRole('link', { name: 'Anzeige ansehen' })).toHaveAttribute('href', '#/anzeigen/p-4')
+    expect(within(items[1]).getByText('Schon gespeichert')).toBeVisible()
+    expect(within(items[1]).queryByText(/Link übernommen/)).toBeNull()
+  })
+
 test('a running batch shows progress and takes no second submission', async () => {
   const calls = stubApi({ ...HOSTS, 'POST /postings/batch': pending })
   render(<IntakeView />)
@@ -140,6 +157,107 @@ test('a posting that was already stored links the stored page it matched', async
   await submitUrl()
   expect(await screen.findByRole('heading', { name: 'Schon gespeichert' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'Anzeige ansehen' })).toHaveAttribute('href', '#/anzeigen/p-7')
+  expect(screen.getByText(/es wurde nichts Neues gespeichert/)).toBeVisible()
+  expect(screen.queryByRole('meter')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeNull()
+})
+
+function byText(over: object = {}) {
+  return { status: 200, body: { ...stored().body, posting_id: 'p-7', duplicate: true, duplicate_by: 'similar_text',
+                                similarity: 87, reopened: false, ...over } }
+}
+
+test('a link added to a stored posting for a similar text says so, shows the meter and offers its own posting', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': byText() })
+  render(<IntakeView />)
+  await submitUrl()
+  expect(await screen.findByRole('heading', { name: 'Schon gespeichert' })).toBeVisible()
+  expect(screen.getByText('Der Link ist neu, aber der Anzeigentext ähnelt dieser gespeicherten Anzeige. '
+    + 'Der Link wurde ihr hinzugefügt. Das sind die gespeicherten Felder.')).toBeVisible()
+  expect(screen.getByRole('meter', { name: 'Textähnlichkeit' })).toHaveAttribute('aria-valuetext', '87 %')
+  expect(screen.getByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Anzeige ansehen' })).toHaveAttribute('href', '#/anzeigen/p-7')
+})
+
+test('the same text says "gleicht" and the meter stands at its green end', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': byText({ duplicate_by: 'text', similarity: 100 }) })
+  render(<IntakeView />)
+  await submitUrl()
+  expect(await screen.findByText(/der Anzeigentext gleicht dieser gespeicherten Anzeige/)).toBeVisible()
+  const meter = screen.getByRole('meter', { name: 'Textähnlichkeit' })
+  expect(meter).toHaveAttribute('aria-valuenow', '100')
+  expect((meter.firstElementChild as HTMLElement).style.left).toBe('100%')
+})
+
+test('the availability is mentioned only when the added link turned the posting available', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': byText({ reopened: true }) })
+  render(<IntakeView />)
+  await submitUrl()
+  expect(await screen.findByText('Der Link ist neu, aber der Anzeigentext ähnelt dieser gespeicherten Anzeige. '
+    + 'Der Link wurde ihr hinzugefügt, sie ist wieder als verfügbar markiert. Das sind die gespeicherten Felder.')).toBeVisible()
+})
+
+test('a pasted text that is a duplicate by text shows no meter and no way to store it as its own posting', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': byText({ similarity: 95 }) })
+  render(<IntakeView />)
+  await userEvent.click(screen.getByRole('button', { name: 'Text einfügen' }))
+  await userEvent.type(screen.getByLabelText('Anzeigentext'), 'Wir suchen …')
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+  expect(await screen.findByRole('heading', { name: 'Schon gespeichert' })).toBeVisible()
+  expect(screen.getByText(/es wurde nichts Neues gespeichert/)).toBeVisible()
+  expect(screen.queryByText(/Der Link/)).toBeNull()
+  expect(screen.queryByRole('meter')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeNull()
+})
+
+test('storing a link as its own posting asks first, naming the stored posting, and cancelling stores nothing', async () => {
+  const calls = stubApi({ ...HOSTS, 'POST /postings': byText() })
+  const { container } = render(<IntakeView />)
+  await submitUrl()
+  await screen.findByRole('meter')
+  expect(await axe(container)).toHaveNoViolations()
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  const confirm = screen.getByRole('group', { name: /Als eigene Anzeige speichern\?/ })
+  expect(await axe(container)).toHaveNoViolations()
+  expect(confirm).toHaveTextContent('Der Link wird von „Data Analyst (m/w/d)“ bei Grünwerk Solar gelöst und als '
+    + 'eigene Anzeige gespeichert. Die Seite wird dafür noch einmal abgerufen.')
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+  await userEvent.click(within(confirm).getByRole('button', { name: 'Abbrechen' }))
+  expect(screen.queryByRole('group', { name: /Als eigene Anzeige speichern\?/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Schon gespeichert' })).toBeVisible()
+  expect(calls.filter((call) => call.method === 'POST')).toHaveLength(1)
+})
+
+test('confirmed, the link goes out again with force and the new posting replaces the duplicate', async () => {
+  const answers = [byText(), { status: 201, body: { ...stored().body, posting_id: 'p-8' } }]
+  const calls = stubApi({ ...HOSTS, 'POST /postings': () => answers.shift()! })
+  render(<IntakeView />)
+  await submitUrl()
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
+  expect(await screen.findByRole('heading', { name: 'Anzeige hinzugefügt' })).toBeVisible()
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body))
+    .toEqual([{ url: URL }, { url: URL, force: 'true' }])
+  expect(screen.getByRole('link', { name: 'Anzeige ansehen' })).toHaveAttribute('href', '#/anzeigen/p-8')
+  expect(screen.queryByRole('meter')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeNull()
+  expect(screen.getByRole('heading', { name: 'Anzeige hinzugefügt' })).toHaveFocus()
+})
+
+test('a forced add that fails says so and its retry sends it forced again', async () => {
+  const answers = [byText(), { status: 500, body: { error: 'internal error' } },
+                   { status: 201, body: { ...stored().body, posting_id: 'p-8' } }]
+  const calls = stubApi({ ...HOSTS, 'POST /postings': () => answers.shift()! })
+  render(<IntakeView />)
+  await submitUrl()
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Anzeige konnte nicht hinzugefügt werden')
+  await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+  expect(await screen.findByRole('heading', { name: 'Anzeige hinzugefügt' })).toBeVisible()
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body))
+    .toEqual([{ url: URL }, { url: URL, force: 'true' }, { url: URL, force: 'true' }])
 })
 
 test('a corrected field is saved through PATCH', async () => {
