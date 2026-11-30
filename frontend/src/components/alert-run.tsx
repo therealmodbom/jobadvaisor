@@ -4,7 +4,9 @@ import { api, ApiError, type AlertRunEntry, type AlertRunState, type PostingPage
 import { AttemptList, type ShownAttempt } from '@/components/attempts'
 import { Notice, StartFailed } from '@/components/alert-pick'
 import { OriginalLink } from '@/components/posting'
+import { Similarity } from '@/components/similarity'
 import { ErrorWithRetry } from '@/components/states'
+import { StoreAsOwn } from '@/components/store-as-own'
 import { Button } from '@/components/ui/button'
 import { PANEL, PASTE_WORDS, ROW, ROW_BUTTON, type RunWords } from '@/lib/alert'
 import { OUTCOMES, outcomeOf, type AlertRun, type Outcome, type RunEntry, type RunRowRef } from '@/lib/alert-run'
@@ -284,8 +286,10 @@ export function AttemptDetails({ attempts }: { attempts: ShownAttempt[] }) {
   )
 }
 
-/** One row of a run: the entry's state and what follows from it. A text duplicate offers to be
- * stored anyway once the run is over (`ended`), after a confirmation that names the matching posting. */
+/** One row of a run: the entry's state and what follows from it. A text duplicate says its link
+ * was added to the matching posting and shows how alike the texts are (`similarity`); once the
+ * run is over (`ended`) it offers to store the link as its own posting (`StoreAsOwn`), after a
+ * confirmation that names that posting. */
 function RunRow({ entry, ended, onText, onPdf, onForce }: {
   entry: AlertRunEntry
   ended: boolean
@@ -293,8 +297,6 @@ function RunRow({ entry, ended, onText, onPdf, onForce }: {
   onPdf: () => void
   onForce: () => Promise<boolean>
 }) {
-  const [confirming, setConfirming] = useState(false)
-  const confirmId = useId()
   const byText = entry.state === 'duplicate' && entry.duplicate_by !== 'url'
   const match = useStoredPosting(byText ? entry.posting_id : undefined)
   const postingHref = `#/anzeigen/${encodeURIComponent(entry.posting_id ?? '')}`
@@ -326,31 +328,15 @@ function RunRow({ entry, ended, onText, onPdf, onForce }: {
           <>
             <p className="text-[15px]">
               Der Link ist neu, aber der Anzeigentext {entry.duplicate_by === 'text' ? 'gleicht' : 'ähnelt'}{' '}
-              <a href={postingHref} className="text-primary underline">{matchName}</a>. Es wurde nichts Neues angelegt.
+              <a href={postingHref} className="text-primary underline">{matchName}</a>. Der Link wurde dieser Anzeige hinzugefügt.
             </p>
-            {ended && !confirming && (
-              <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(true)}
-                      className={cn(ROW_BUTTON, 'sm:self-start')}>
-                Trotzdem als neue Anzeige speichern
-              </Button>
-            )}
-            {ended && confirming && (
-              <div role="group" aria-labelledby={confirmId}
-                   className="flex flex-col gap-2.5 rounded-[10px] border border-primary bg-positive-soft px-3.5 py-3">
-                <p id={confirmId}>
-                  <strong>Als neue Anzeige speichern?</strong> Der Text {entry.duplicate_by === 'text' ? 'gleicht' : 'ähnelt'} {matchName}.
-                  Die gespeicherte Anzeige bleibt, wie sie ist, und die Seite wird noch einmal abgerufen.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" className={ROW_BUTTON}
-                          onClick={() => {
-                            // once it started, the confirm and this button go away; the outcome line stays
+            {typeof entry.similarity === 'number' && <Similarity percent={entry.similarity} />}
+            {ended && (
+              <StoreAsOwn name={matchName} className="sm:self-start"
+                          onConfirm={() => {
+                            // once it started, the confirm and its button go away; the outcome line stays
                             void onForce().then((started) => { if (started) line.current?.focus() })
-                          }}>Ja, als neue Anzeige speichern</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setConfirming(false)}
-                          className={ROW_BUTTON}>Abbrechen</Button>
-                </div>
-              </div>
+                          }} />
             )}
           </>
         )}
