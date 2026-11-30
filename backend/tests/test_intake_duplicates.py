@@ -524,3 +524,51 @@ def test_a_forced_add_of_a_link_a_posting_was_stored_with_stays_a_duplicate(inta
     assert add_from_url(intake, stored_at, allow_text_duplicate=True)[2:] == (
         Duplicate(first, "url", None, False), [])
     assert closed_site.hits == hits and stored(intake.root) == [first]
+
+
+def answer_of(response) -> tuple:
+    body = response.json()
+    return (response.status_code, body["duplicate_by"], body["similarity"], body["reopened"])
+
+
+def test_the_single_add_answers_the_similarity_and_whether_it_reopened(api, closed_site):
+    """D7: the answer carries the posting as written, `similarity` and `reopened`."""
+    client, root = api
+    first = client.post(url=f"{closed_site.url}/open")
+    assert answer_of(first) == (201, None, None, False)
+    posting_id = first.json()["posting_id"]
+    client.http.patch(f"/postings/{posting_id}", json={"availability": "closed"})
+    added = client.post(url=f"{closed_site.url}/alt")
+    assert answer_of(added) == (200, "text", 100, True)
+    assert added.json()["posting"]["added_urls"] == [f"{closed_site.url}/alt"]
+    assert added.json()["posting"]["availability"]["state"] == "available"
+    assert answer_of(client.post(url=f"{closed_site.url}/alt")) == (200, "url", None, False)
+    pasted = client.post(text=load(root).postings[posting_id].text)
+    assert answer_of(pasted) == (200, "text", 100, False)
+
+
+def test_force_stores_an_added_link_as_its_own_posting(api, closed_site):
+    """posting-intake → Scenario: Stored anyway from a single add."""
+    client, root = api
+    first = client.post(url=f"{closed_site.url}/open").json()["posting_id"]
+    client.post(url=f"{closed_site.url}/alt")
+    forced = client.post(url=f"{closed_site.url}/alt", force="true")
+    assert forced.status_code == 201 and forced.json()["posting_id"] != first
+    assert load(root).postings[first].urls == [f"{closed_site.url}/open"]
+    assert answer_of(client.post(url=f"{closed_site.url}/open", force="true"))[:2] == (
+        200, "url")
+
+
+@pytest.mark.parametrize("form", [{"text": TEXT, "force": "true"}, {"force": "true"}])
+def test_force_needs_a_url(api, form):
+    response = api[0].post(**form)
+    assert response.status_code == 422 and response.json()["error"] == "invalid request"
+
+
+def test_a_duplicate_in_several_links_names_its_reason(api, closed_site):
+    client, _ = api
+    client.post(url=f"{closed_site.url}/open")
+    results = client.http.post("/postings/batch", json={"urls": [
+        f"{closed_site.url}/alt", f"{closed_site.url}/open"]}).json()["results"]
+    assert [(r["outcome"], r.get("duplicate_by")) for r in results] == [
+        ("duplicate", "text"), ("duplicate", "url")]

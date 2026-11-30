@@ -152,8 +152,8 @@ def test_a_run_is_started_and_polled_to_done(tmp_path, root, monkeypatch):
     assert answer.status_code == 202
     state = settled(http, answer.json()["run_id"])
     assert state["status"] == "done" and state["done"] == state["total"] == 2
-    assert [(e["state"], e.get("duplicate_by")) for e in state["entries"]] == [
-        ("stored", None), ("duplicate", "url")]
+    assert [(e["state"], e.get("duplicate_by"), e.get("similarity"))
+            for e in state["entries"]] == [("stored", None, None), ("duplicate", "url", None)]
 
 
 def test_force_stores_a_text_duplicate_and_defaults_to_false(tmp_path, root, monkeypatch):
@@ -163,7 +163,8 @@ def test_force_stores_a_text_duplicate_and_defaults_to_false(tmp_path, root, mon
         "entries": [{"url": A, "title": "A"}]}).json()["run_id"])
     forced = settled(http, http.post("/alert-mails/runs", json={
         "entries": [{"url": A, "title": "A", "force": True}]}).json()["run_id"])
-    assert plain["entries"][0]["duplicate_by"] == "text"
+    assert (plain["entries"][0]["duplicate_by"], plain["entries"][0]["similarity"]) == (
+        "text", 100)
     assert (forced["entries"][0]["state"], forced["entries"][0]["posting_id"]) == ("stored", "neu")
 
 
