@@ -27,7 +27,8 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** Text on surface: 4.5:1. */
+/** Text on surface: 4.5:1. `muted-foreground` on `muted` is the similarity meter's hint and end
+ * labels on the grey box of a single-add result (`subtle-foreground` falls below 4.5:1 there). */
 const TEXT: [string, string][] = [
   ['foreground', 'background'], ['foreground', 'card'], ['foreground', 'muted'],
   ['foreground', 'positive-soft'], ['muted-foreground', 'background'],
