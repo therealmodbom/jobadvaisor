@@ -348,13 +348,15 @@ def file_of(intake, posting_id: str) -> bytes:
     return (intake.root / "postings" / f"{posting_id}.json").read_bytes()
 
 
-def test_a_link_for_a_stored_posting_is_added_to_it(intake):
-    """posting-intake → Scenario: Second link for a stored posting; an available posting is
-    not reopened."""
-    first = stored_from(intake, A)
+@pytest.mark.parametrize("urls", [[A], []], ids=["from a link", "pasted"])
+def test_a_link_for_a_stored_posting_is_added_to_it(intake, urls):
+    """posting-intake → Scenario: Second link for a stored posting; neither an available nor
+    a never checked (pasted) posting is reopened, and both become available by a check."""
+    first = add_submission(intake, Submission(TEXT, "url" if urls else "text", urls))[0]
     posting_id, posting, duplicate = add_submission(intake, Submission(SIMILAR, "url", [B]))
     assert (posting_id, duplicate) == (first, Duplicate(first, "similar_text", 93, False))
-    assert (posting.urls, posting.added_urls) == ([A, B], [B])
+    assert (posting.urls, posting.added_urls) == (urls + [B], [B])
+    assert (posting.availability.state, posting.availability.set_by) == ("available", "check")
     assert posting == on_disk(intake, first) and len(stored(intake.root)) == 1
 
 
@@ -522,6 +524,24 @@ def test_a_forced_add_keeps_the_other_added_links(intake):
                    allow_text_duplicate=True)
     after = on_disk(intake, first)
     assert (after.urls, after.added_urls) == ([A, other], [other])
+
+
+def test_a_failed_detach_still_answers_the_stored_posting(intake, monkeypatch, caplog):
+    """D5: the new posting is stored, so the add answers it; the link stays on both and the
+    failure is logged with its type and the posting IDs, without the link."""
+    first = stored_from(intake, A)
+    add_submission(intake, Submission(TEXT, "url", [B]))
+
+    def broken(*args, **kwargs):
+        raise OSError("disk full")
+    monkeypatch.setattr(postings_module, "update_posting", broken)
+    new, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B]),
+                                             allow_text_duplicate=True)
+    assert duplicate is None and new != first and posting.urls == [B]
+    assert stored(intake.root) == sorted([first, new])
+    assert on_disk(intake, first).added_urls == [B]
+    assert f"posting {new} is stored" in caplog.text
+    assert f"stopped at {first} (OSError)" in caplog.text and B not in caplog.text
 
 
 def test_a_forced_add_of_a_link_a_posting_was_stored_with_stays_a_duplicate(intake, closed_site):

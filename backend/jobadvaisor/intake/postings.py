@@ -2,6 +2,7 @@
 release (`design.md` → Intake, Content guard)."""
 
 import io
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -40,7 +41,9 @@ FIELDS = {
 INSTRUCTIONS = ("You read one job posting and name the fields below exactly as the posting "
                 "states them. Answer \"unknown\" for a field the posting does not state. "
                 + DATA_RULE.format(tag="posting"))
+# ponytail: one process; a second app process would need a file lock
 _STORE_LOCK = threading.Lock()
+log = logging.getLogger(__name__)
 
 
 class NoPostingTextError(ValueError):
@@ -184,7 +187,8 @@ def add_submission(intake: Intake, submission: Submission, *,
     deleted meanwhile (that link is stored new). With `allow_text_duplicate` (the user's
     explicit request), only a URL a posting was stored with (`stored_with`) is a duplicate;
     the new posting's URLs then leave every posting they were added to, whose availability
-    stays."""
+    stays; when that fails, the failure is logged and the new posting is still returned, its
+    links left on both (`_detach`)."""
     text = None if allow_text_duplicate else submission.text
     postings = intake.postings()
     found = duplicate_of(_compared(postings, allow_text_duplicate), urls=submission.urls,
@@ -196,13 +200,12 @@ def add_submission(intake: Intake, submission: Submission, *,
             if added := _recheck(intake, submission, allow_text_duplicate):
                 return added
     posting, base_id = _prepare(intake, submission)
-    # ponytail: one process; a second app process would need a file lock
     with _STORE_LOCK, write_gate:
         if added := _recheck(intake, submission, allow_text_duplicate):
             return added
         posting_id = create_posting(intake.root, base_id, posting)
         if allow_text_duplicate:
-            _detach(intake.root, intake.postings(), posting.urls)
+            _detach(intake, posting_id, posting.urls)
         return posting_id, posting, None
 
 
@@ -242,17 +245,26 @@ def _recheck(intake: Intake, submission: Submission,
     return found.posting_id, written, found._replace(reopened=reopened)
 
 
-def _detach(root: Path, postings: dict[str, Posting], urls: list[str]) -> None:
-    """Remove `urls` (by `normalize_url`) from `urls` and `added_urls` of every posting in
-    `postings` they were added to, one write per posting; its availability stays."""
+def _detach(intake: Intake, new_id: str, urls: list[str]) -> None:
+    """Remove `urls` (by `normalize_url`) of the new posting `new_id` from `urls` and
+    `added_urls` of every stored posting they were added to, one write per posting; its
+    availability stays. Never raises: a failed read or write is logged (its type, `new_id` and
+    the posting it stopped at, no link) and leaves the links not yet detached on both postings
+    (`design.md` D5)."""
     keys = {normalize_url(url) for url in urls}
-    for posting_id, posting in postings.items():
-        moved = [url for url in posting.added_urls or [] if normalize_url(url) in keys]
-        if moved:
-            kept = [url for url in posting.added_urls if url not in moved]
-            update_posting(root, posting_id, {
-                "urls": [url for url in posting.urls if url not in moved],
-                "added_urls": kept or None})
+    at = "reading the postings"
+    try:
+        for posting_id, posting in intake.postings().items():
+            moved = [url for url in posting.added_urls or [] if normalize_url(url) in keys]
+            if moved:
+                at = posting_id
+                kept = [url for url in posting.added_urls if url not in moved]
+                update_posting(intake.root, posting_id, {
+                    "urls": [url for url in posting.urls if url not in moved],
+                    "added_urls": kept or None})
+    except Exception as failure:  # the new posting is stored; the add must answer it
+        log.warning("posting %s is stored, but detaching its links stopped at %s (%s)",
+                    new_id, at, type(failure).__name__)
 
 
 def _prepare(intake: Intake, submission: Submission,

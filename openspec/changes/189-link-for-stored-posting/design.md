@@ -48,7 +48,7 @@ A duplicate by `url` (the submitted link, or the address the text came from) cha
 1. The early URL check stops only when the URL is one of `stored_with` of the posting that has it; an added link is fetched again.
 2. `add_submission(..., allow_text_duplicate=True)` compares URLs against `stored_with` of each posting (the text is not compared, as today). Under `_STORE_LOCK` and `write_gate`, after the re-check, it calls `create_posting`, then removes each URL of the new posting (by `normalize_url`) from `urls` and `added_urls` of every posting whose `added_urls` hold it, one `update_posting` per such posting. Their availability stays.
 
-Order: create first, then detach. A failed detach leaves the link on both postings, which a check reads harmlessly (it can keep the old posting available); the reverse order could lose the link from both, the defect this change fixes.
+Order: create first, then detach. A failed detach is logged (its type and the posting IDs, no link) and the add still answers the new posting, so the single add shows it and the alert run settles the entry as stored. The link then stays on both postings, which a check reads harmlessly (it can keep the old posting available); the reverse order could lose the link from both, the defect this change fixes.
 
 `POST /postings` takes a boolean form field `force` (default false), accepted only with `url` (422 otherwise), and passes it as `allow_text_duplicate`. The alert run keeps `RunEntry.force`.
 

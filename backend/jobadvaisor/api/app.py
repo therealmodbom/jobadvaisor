@@ -722,12 +722,13 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     @app.post("/postings/batch")
     def add_postings(body: BatchBody) -> dict:
         """Store the posting behind each of several URLs, one after the other. Answers 200 with
-        `results`, one per URL in order: `{"url", "outcome": "stored" | "duplicate",
-        "posting_id"}` for the first two, a duplicate with `duplicate_by` ("url", "text" or
-        "similar_text"; a text duplicate got its link added), `{"url", "outcome": "closed" |
-        "failed", "detail",
-        "attempts"?}` for the others (`closed`: the link is gone and no other source holds the
-        posting), which never stop the rest. 422 for an empty list or a non-string."""
+        `results`, one per URL in order:
+        `{"url", "outcome": "stored" | "duplicate", "posting_id"}` for the first two, a
+        duplicate with `duplicate_by` ("url", "text" or "similar_text"; a text duplicate got
+        its link added),
+        `{"url", "outcome": "closed" | "failed", "detail", "attempts"?}` for the others
+        (`closed`: the link is gone and no other source holds the posting), which never stop
+        the rest. 422 for an empty list or a non-string."""
         results = []
         for url in (entry.strip() for entry in body.urls):
             try:
