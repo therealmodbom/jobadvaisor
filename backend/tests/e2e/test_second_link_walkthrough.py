@@ -152,7 +152,6 @@ def test_a_second_link_is_added_to_the_stored_posting_and_reopens_it(
     assert fetched == [EMPLOYER_URL]
 
 
-
 def test_cancelling_the_confirmation_by_keyboard_stores_nothing(page, data_root, fetched):
     press(page, "Als eigene Anzeige speichern")  # the result of the add above is still shown
     question = page.get_by_role("group", name="Als eigene Anzeige speichern? Der Link wird von "
@@ -161,12 +160,14 @@ def test_cancelling_the_confirmation_by_keyboard_stores_nothing(page, data_root,
     expect(question).to_be_visible()
     expect(page.get_by_role("button", name="Als eigene Anzeige speichern", exact=True)
            ).to_have_count(0)  # the question replaces the button
-    press(page, "Abbrechen")
+    expect(page.get_by_role("button", name="Ja, als eigene Anzeige speichern")).to_be_focused()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")  # „Abbrechen“, reached from where the focus went
     expect(question).to_have_count(0)
     expect(page.get_by_role("heading", name="Schon gespeichert")).to_be_visible()
     expect(page.get_by_role("meter", name="Textähnlichkeit")).to_be_visible()
     expect(page.get_by_role("button", name="Als eigene Anzeige speichern", exact=True)
-           ).to_be_visible()
+           ).to_be_focused()  # the button is back where the user left it
     postings = load(data_root).postings
     assert list(postings) == ["p1"]
     assert postings["p1"].urls == [BOARD_URL, EMPLOYER_URL]
@@ -209,7 +210,7 @@ def test_the_same_link_again_is_a_duplicate_by_link_without_a_way_to_store_it(
     expect(page.get_by_text("Diese Anzeige wurde schon einmal hinzugefügt")).to_be_visible()
     expect(page.get_by_role("meter")).to_have_count(0)
     expect(page.get_by_role("button", name="Als eigene Anzeige speichern")).to_have_count(0)
-    assert len(fetched) == 2  # nothing was fetched
+    assert len(fetched) == 2  # no further fetch happened
     assert len(load(data_root).postings) == 2
 
 

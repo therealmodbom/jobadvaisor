@@ -522,11 +522,11 @@ test('storing it as its own posting asks first, naming the posting, and cancelli
   await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
   const confirm = await screen.findByRole('group', { name: /Als eigene Anzeige speichern\?/ })
   expect(confirm).toHaveTextContent('Der Link wird von „Lead Engineer Video“ bei Musterdienst GmbH gelöst und als eigene Anzeige gespeichert. Die Seite wird dafür noch einmal abgerufen.')
-  expect(within(confirm).getByRole('button', { name: 'Ja, als eigene Anzeige speichern' })).toBeVisible()
+  expect(within(confirm).getByRole('button', { name: 'Ja, als eigene Anzeige speichern' })).toHaveFocus()
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
   await userEvent.click(within(confirm).getByRole('button', { name: 'Abbrechen' }))
   expect(screen.queryByRole('group', { name: /Als eigene Anzeige speichern\?/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Als eigene Anzeige speichern' })).toHaveFocus()
   expect(calls.filter((call) => call.method === 'POST')).toHaveLength(0)
 })
 
