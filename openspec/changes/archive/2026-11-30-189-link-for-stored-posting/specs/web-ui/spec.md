@@ -32,6 +32,10 @@ When a single add of a link ends as a duplicate by text, the result SHALL say th
 - **WHEN** the user chooses „Als eigene Anzeige speichern“ and cancels the confirmation
 - **THEN** nothing is stored, and the result still shows the duplicate
 
+#### Scenario: Page not read again
+- **WHEN** the user confirms „Als eigene Anzeige speichern“ and no attempt reads the page
+- **THEN** the view lists the attempts, says that the link stays with the stored posting, and offers to try the link again but no text or PDF option
+
 #### Scenario: Duplicate by link
 - **WHEN** a single add ends as a duplicate by link
 - **THEN** the result shows no meter and offers no way to store the link again
@@ -59,6 +63,10 @@ An entry the run reports as a duplicate by link SHALL show the stored posting wi
 #### Scenario: Not confirmed
 - **WHEN** the user chooses „Als eigene Anzeige speichern“ and cancels the confirmation
 - **THEN** nothing is stored, and the row still shows the duplicate
+
+#### Scenario: Page not read again
+- **WHEN** the user confirms „Als eigene Anzeige speichern“ and no attempt reads the page
+- **THEN** the row shows it as not read, says that the link stays with the stored posting, and offers no text or PDF option
 
 #### Scenario: Duplicate by link
 - **WHEN** the run reports an entry as a duplicate by link

@@ -21,7 +21,7 @@ type Source = 'url' | 'text' | 'pdf' | 'mail' | 'mailbox'
 type Status =
   | { kind: 'idle' }
   | { kind: 'running' }
-  | { kind: 'failed'; attempts: Attempt[] }
+  | { kind: 'failed'; attempts: Attempt[]; forced: boolean }
   | { kind: 'closed'; attempts: Attempt[] }
   | { kind: 'error'; message: string }
   | { kind: 'done'; answer: IntakeAnswer; link: string | null; forced: boolean }
@@ -67,9 +67,13 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
       const answer = await api<IntakeAnswer>('/postings', { method: 'POST', form })
       setStatus({ kind: 'done', answer, link: form.get('url') as string | null, forced: form.has('force') })
     } catch (error) {
-      setStatus(error instanceof ApiError && error.error === 'posting not found'
-        ? { kind: error.body.closed === true ? 'closed' : 'failed', attempts: (error.body.attempts as Attempt[]) ?? [] }
-        : { kind: 'error', message: intakeError(error) })
+      if (!(error instanceof ApiError && error.error === 'posting not found')) {
+        setStatus({ kind: 'error', message: intakeError(error) })
+        return
+      }
+      const attempts = (error.body.attempts as Attempt[]) ?? []
+      setStatus(error.body.closed === true ? { kind: 'closed', attempts }
+        : { kind: 'failed', attempts, forced: form.has('force') })
     }
   }
 
@@ -204,8 +208,8 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
         </form>
 
         {status.kind === 'failed' && (
-          <FailedLink attempts={status.attempts} onText={() => switchTo('text')}
-                      onPdf={() => switchTo('pdf')} onRetry={retry} />
+          <FailedLink attempts={status.attempts} onRetry={retry}
+                      {...(!status.forced && { onText: () => switchTo('text'), onPdf: () => switchTo('pdf') })} />
         )}
         {status.kind === 'closed' && <ClosedLink attempts={status.attempts} />}
         {status.kind === 'error' && (
@@ -248,11 +252,13 @@ function ClosedLink({ attempts }: { attempts: Attempt[] }) {
   )
 }
 
-/** The failure of a link no attempt could read: the attempts, and the text and PDF options. */
+/** The failure of a link no attempt could read: the attempts, and the text and PDF options. Without
+ * `onText` and `onPdf` (a link stored as its own posting, whose text is already stored) it says the
+ * link stays with the stored posting and offers only the retry. */
 function FailedLink({ attempts, onText, onPdf, onRetry }: {
   attempts: Attempt[]
-  onText: () => void
-  onPdf: () => void
+  onText?: () => void
+  onPdf?: () => void
   onRetry: () => void
 }) {
   const walled = attempts.some((attempt) => attempt.step === 'login_wall')
@@ -268,10 +274,12 @@ function FailedLink({ attempts, onText, onPdf, onRetry }: {
         </div>
       </div>
       <AttemptList attempts={attempts} className="ml-8" />
-      <p className="ml-8">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
+      <p className="ml-8">
+        {onText ? 'Füge stattdessen den Text ein oder lade ein PDF hoch.' : 'Der Link bleibt bei der gespeicherten Anzeige.'}
+      </p>
       <div className="ml-8 flex flex-wrap gap-2">
-        <Button type="button" onClick={onText}>Text einfügen</Button>
-        <Button type="button" variant="outline" onClick={onPdf}>PDF hochladen</Button>
+        {onText && <Button type="button" onClick={onText}>Text einfügen</Button>}
+        {onPdf && <Button type="button" variant="outline" onClick={onPdf}>PDF hochladen</Button>}
         <Button type="button" variant="outline" onClick={onRetry}>Link erneut versuchen</Button>
       </div>
     </section>

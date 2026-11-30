@@ -1234,8 +1234,9 @@ const TEXT_DUP = (n: number) => row(n, 'duplicate', { posting_id: 'p-9', duplica
 
 /** A finished run r1 of `rows` whose text duplicates can be stored anyway. `forced` maps the ID of each
  * stored-anyway run (r2, r3, in the order they start) to the number of the row it stores; such a run
- * reports `running` until `finish(id)`, then stored. */
-function forceable(rows: AlertRunState['entries'], forced: Record<string, number>) {
+ * reports `running` until `finish(id)`, then `ends(n)`, stored by default. */
+function forceable(rows: AlertRunState['entries'], forced: Record<string, number>,
+                   ends = (n: number) => row(n, 'stored', { posting_id: `p-1${n}` })) {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   sessionStorage.setItem(RUN_KEY, 'r1')
   const finished = new Set<string>()
@@ -1247,7 +1248,7 @@ function forceable(rows: AlertRunState['entries'], forced: Record<string, number
   }
   for (const [id, n] of Object.entries(forced)) {
     routes[`GET /alert-mails/runs/${id}`] = () => ({ body: finished.has(id)
-      ? run([row(n, 'stored', { posting_id: `p-1${n}` })], { run_id: id, status: 'done' })
+      ? run([ends(n)], { run_id: id, status: 'done' })
       : run([row(n, 'running')], { run_id: id }) })
   }
   const calls = stubApi(routes)
@@ -1283,6 +1284,19 @@ test('a text duplicate stored anyway under "schon gespeichert" stays in the list
   expect(filterNames()).toEqual(['Alle (3)', '2 hinzugefügt', '1 schon gespeichert'])
   expect(filterButton('1 schon gespeichert')).toHaveAttribute('aria-pressed', 'true')
   expect(statusLine()).toHaveTextContent('Zeigt 2 von 3 Anzeigen: schon gespeichert')
+})
+
+test('a text duplicate stored anyway whose page is no longer read keeps its link on the stored posting and offers no text or PDF', async () => {
+  const forced = forceable([TEXT_DUP(1), UNREAD(2)], { r2: 1 }, UNREAD)
+  view()
+  await screen.findByRole('group', { name: 'Filter' })
+  await storeAnyway(1)
+  await screen.findByText('wird abgerufen…')
+  await forced.finish('r2')
+  expect(rowOf(1)).toHaveTextContent('Der Link bleibt bei der gespeicherten Anzeige.')
+  expect(within(rowOf(1)).queryByRole('button', { name: 'Text einfügen' })).toBeNull()
+  expect(within(rowOf(1)).queryByRole('button', { name: 'PDF hochladen' })).toBeNull()
+  expect(within(rowOf(2)).getByRole('button', { name: 'Text einfügen' })).toBeVisible()
 })
 
 test('the last entry of the active filter stored anyway leaves "0 schon gespeichert" pressed with its row, until another filter is chosen', async () => {

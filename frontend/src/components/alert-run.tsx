@@ -84,6 +84,7 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
   const ended = (entry: AlertRunEntry) => ['stored', 'duplicate', 'closed', 'failed'].includes(entry.state)
   const [filter, setFilter] = useState<Outcome | null>(null) // null: „Alle“
   const [pinned, setPinned] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, listed under any filter until it changes
+  const [forcedRows, setForcedRows] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, for the run's whole view
   const finished = entries.filter(ended).length
   const own = entries.filter((entry) => entry.same_as === undefined) // a repeat of a link is no second posting
   const count = (state: AlertRunEntry['state']) => own.filter((entry) => entry.state === state).length
@@ -162,10 +163,11 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
         </p>
         <ul aria-label="Stand je Anzeige" className="flex flex-col gap-2.5">
           {listed.map(({ entry, index }) => (
-            <RunRow key={index} entry={entry} ended={status !== 'running'}
+            <RunRow key={index} entry={entry} ended={status !== 'running'} forced={forcedRows.has(index)}
                     onText={onText} onPdf={onPdf}
                     onForce={() => {
                       setPinned((rows) => new Set(rows).add(index))
+                      setForcedRows((rows) => new Set(rows).add(index))
                       return start([{ url: entry.url, title: entry.title, force: true }], { index, base: entries })
                     }} />
           ))}
@@ -289,10 +291,12 @@ export function AttemptDetails({ attempts }: { attempts: ShownAttempt[] }) {
 /** One row of a run: the entry's state and what follows from it. A text duplicate says its link
  * was added to the matching posting and shows how alike the texts are (`similarity`); once the
  * run is over (`ended`) it offers to store the link as its own posting (`StoreAsOwn`), after a
- * confirmation that names that posting. */
-function RunRow({ entry, ended, onText, onPdf, onForce }: {
+ * confirmation that names that posting. A row stored that way (`forced`) whose page then failed
+ * says the link stays with the stored posting, without the text and PDF options. */
+function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
   entry: AlertRunEntry
   ended: boolean
+  forced: boolean
   onText: () => void
   onPdf: () => void
   onForce: () => Promise<boolean>
@@ -355,11 +359,15 @@ function RunRow({ entry, ended, onText, onPdf, onForce }: {
               </p>
             )}
             {!entry.attempts?.length && <p className="text-[15px]">Diese Anzeige konnte nicht gelesen werden.</p>}
-            <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" onClick={onText} className={ROW_BUTTON}>Text einfügen</Button>
-              <Button type="button" size="sm" variant="outline" onClick={onPdf} className={ROW_BUTTON}>PDF hochladen</Button>
-            </div>
+            {forced ? <p className="text-[15px]">Der Link bleibt bei der gespeicherten Anzeige.</p> : (
+              <>
+                <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={onText} className={ROW_BUTTON}>Text einfügen</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={onPdf} className={ROW_BUTTON}>PDF hochladen</Button>
+                </div>
+              </>
+            )}
             <AttemptDetails attempts={entry.attempts ?? []} />
           </>
         )}

@@ -261,6 +261,25 @@ test('a forced add that fails says so and its retry sends it forced again', asyn
     .toEqual([{ url: URL }, { url: URL, force: 'true' }, { url: URL, force: 'true' }])
 })
 
+test('a forced add whose page is no longer read keeps the link on the stored posting and offers no text or PDF', async () => {
+  const notFound = { status: 422, body: { error: 'posting not found', detail: 'no attempt yielded the posting',
+                                          attempts: [{ step: 'plain', url: URL, outcome: 'status 404' }] } }
+  const answers = [byText(), notFound, notFound]
+  const calls = stubApi({ ...HOSTS, 'POST /postings': () => answers.shift()! })
+  render(<IntakeView />)
+  await submitUrl()
+  await userEvent.click(await screen.findByRole('button', { name: 'Als eigene Anzeige speichern' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Ja, als eigene Anzeige speichern' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Der Link bleibt bei der gespeicherten Anzeige.')
+  expect(within(alert).queryByRole('button', { name: 'Text einfügen' })).toBeNull()
+  expect(within(alert).queryByRole('button', { name: 'PDF hochladen' })).toBeNull()
+  await userEvent.click(within(alert).getByRole('button', { name: 'Link erneut versuchen' }))
+  await screen.findByRole('alert')
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body))
+    .toEqual([{ url: URL }, { url: URL, force: 'true' }, { url: URL, force: 'true' }])
+})
+
 test('a corrected field is saved through PATCH', async () => {
   const calls = stubApi({ ...HOSTS, 'POST /postings': stored(),
     'PATCH /postings/p-1': ({ body }) => ({ body: { posting_id: 'p-1',
