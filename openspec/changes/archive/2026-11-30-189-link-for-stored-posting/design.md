@@ -4,7 +4,7 @@
 
 See proposal.md (Why). Today `add_from_url` (`intake/postings.py`) returns a stored posting at once when one has the submitted URL (no fetch), else fetches and calls `add_submission`, which returns a text duplicate unchanged; the new `submission.urls` are lost. `duplicate_of` (`intake/duplicates.py`) computes `containment` and `overlap_of_longer` but returns only `(posting_id, reason)`. A forced add (`RunEntry.force` → `allow_text_duplicate=True`) only skips the text comparison; a URL a stored posting has still wins. `import_entry` (`intake/imports.py`) decides the origin mark and the status discrepancy by `listed`, the entry's link among the returned posting's `urls`. Posting writes go through `update_posting` under `write_gate` (an `RLock` in `data/loader.py`, also held by `load`, `delete_posting`, `write_availability` and the backup).
 
-Why the added links are kept in `urls` and named again in `added_urls`: [ADR 0021](../../../docs/decisions/0021-links-added-for-a-text-duplicate-recorded-apart.md).
+Why the added links are kept in `urls` and named again in `added_urls`: [ADR 0021](../../../../docs/decisions/0021-links-added-for-a-text-duplicate-recorded-apart.md).
 
 The approved UI is the canvas [Duplikat: Link übernehmen und Ähnlichkeit (#189)](https://claude.ai/artifact/TXLKHv2DK9RxfSBaYW5Byt), version „Skala 80–100 % beschriftet“, approved 2026-11-30. The prototype that produced its screenshots is kept out of the tree (`tmp/prototype/` in the worktree, git-ignored); the implementation starts from failing tests, not from it.
 
