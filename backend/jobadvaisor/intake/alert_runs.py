@@ -71,8 +71,8 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
     `reason` (a `ValueError`'s text, else the exception's type name). Never raises."""
     token = guarded_link.set(entry.url)
     try:
-        posting_id, _, duplicate_by, _ = add_from_url(intake, entry.url,
-                                                     allow_text_duplicate=entry.force)
+        posting_id, _, duplicate, _ = add_from_url(intake, entry.url,
+                                                  allow_text_duplicate=entry.force)
     except PostingNotFoundError as error:
         outcome = {"state": "closed" if error.closed else "failed", "attempts": error.attempts}
         if gone_disputed(error.attempts, entry.url):
@@ -86,9 +86,9 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
         return {"state": "failed", "reason": type(error).__name__}
     finally:
         guarded_link.reset(token)
-    if duplicate_by is None:
+    if duplicate is None:
         return {"state": "stored", "posting_id": posting_id}
-    return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate_by}
+    return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate.reason}
 
 
 def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:

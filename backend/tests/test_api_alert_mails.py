@@ -15,6 +15,7 @@ from test_triage_graph import POLICY_PACK, Harness, add_posting
 
 import jobadvaisor.intake.alert_runs as runs_module
 from jobadvaisor.api.app import create_app
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.postings import Intake
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
@@ -127,7 +128,8 @@ def fake_add(outcomes):
         posting_id, reason = outcomes[url]
         if reason == "text" and allow_text_duplicate:
             return "neu", None, None, []
-        return posting_id, None, reason, []
+        return posting_id, None, reason and Duplicate(
+            posting_id, reason, 100 if reason == "text" else None), []
     return add
 
 

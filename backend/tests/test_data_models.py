@@ -9,7 +9,9 @@ from jobadvaisor.data.models import (
     Posting,
     Profile,
     Score,
+    stored_with,
 )
+from jobadvaisor.data.writer import create_posting, read_posting, update_posting
 
 AT = "2026-01-05T09:00:00Z"
 
@@ -268,6 +270,38 @@ def test_policy_pack_holds_closed_rules_with_one_marker_each():
     pack = PolicyPack.model_validate(with_(POLICY_PACK, closed_rules=rules))
     assert [(rule.host, rule.redirect_marker, rule.text_marker) for rule in pack.closed_rules] == [
         ("linkedin.com", "trk=gone", None), ("jobs.example.com", None, "position filled")]
+
+
+BOARD, EMPLOYER = "https://jobs.example.com/1", "https://employer.example.org/careers/1"
+
+
+def test_a_posting_without_added_links_was_stored_with_every_link():
+    """data-repository → Scenario: Posting file without added links."""
+    for version in ("1", "2"):
+        posting = Posting.model_validate(with_(POSTING, schema_version=version,
+                                               urls=[BOARD, EMPLOYER]))
+        assert posting.added_urls is None and stored_with(posting) == [BOARD, EMPLOYER]
+
+
+def test_an_added_link_round_trips_and_is_not_one_it_was_stored_with(tmp_path):
+    """data-repository → Scenario: Link added; a posting with none is written without the key,
+    and `null` (what emptying the list writes) loads like an absent field."""
+    plain = create_posting(tmp_path, "plain", Posting.model_validate(POSTING))
+    assert "added_urls" not in (tmp_path / "postings" / f"{plain}.json").read_text()
+    posting = Posting.model_validate(with_(POSTING, urls=[BOARD, EMPLOYER], added_urls=[EMPLOYER]))
+    posting_id = create_posting(tmp_path, "added", posting)
+    assert read_posting(tmp_path, posting_id) == posting
+    assert stored_with(posting) == [BOARD]
+    emptied = update_posting(tmp_path, posting_id, {"added_urls": None})
+    assert emptied.added_urls is None and stored_with(emptied) == [BOARD, EMPLOYER]
+    assert read_posting(tmp_path, posting_id) == emptied
+
+
+@pytest.mark.parametrize("added", [["https://elsewhere.example.net/1"], [f"{BOARD}/"]])
+def test_an_added_link_outside_the_links_is_invalid(added):
+    """data-repository → Scenario: Added link not among the links (by exact string)."""
+    with pytest.raises(ValidationError, match="added_urls"):
+        Posting.model_validate(with_(POSTING, added_urls=added))
 
 
 @pytest.mark.parametrize("rule", [

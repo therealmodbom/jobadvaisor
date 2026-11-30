@@ -27,6 +27,7 @@ from jobadvaisor.intake.alert_runs import (
     RunNotRunningError,
     add_entry,
 )
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.fetch import FetchError, fetch_plain, guarded_link, host_throttle
 from jobadvaisor.intake.postings import Intake, PostingNotFoundError
 from jobadvaisor.tools.guard import ContentGuard
@@ -67,7 +68,8 @@ def fake_add(outcomes: dict, seen: list | None = None):
         posting_id, reason = outcome
         if reason == "text" and allow_text_duplicate:
             posting_id, reason = "neu", None
-        return posting_id, None, reason, [{"step": "plain", "url": url, "outcome": "ok"}]
+        duplicate = reason and Duplicate(posting_id, reason, 100 if reason == "text" else None)
+        return posting_id, None, duplicate, [{"step": "plain", "url": url, "outcome": "ok"}]
     return add
 
 

@@ -13,6 +13,7 @@ from jobadvaisor.data.loader import load
 from jobadvaisor.data.models import ImportMapping
 from jobadvaisor.intake import imports as imports_module
 from jobadvaisor.intake import ladder as ladder_module
+from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.entries import Entry
 from jobadvaisor.intake.fetch import CLOSED_REDIRECT, CLOSED_TEXT, REFUSED_REDIRECT, FetchError
 from jobadvaisor.intake.imports import ImportBusyError, Imports, import_entry
@@ -476,7 +477,8 @@ def test_only_a_url_or_exact_text_duplicate_can_conflict(api, site, monkeypatch,
 
     def add_with_reason(intake, url, **options):
         posting_id, posting, found, attempts = real(intake, url, **options)
-        return posting_id, posting, found and reason, attempts  # only the stored one is a duplicate
+        # only the stored one is a duplicate
+        return posting_id, posting, found and found._replace(reason=reason), attempts
 
     monkeypatch.setattr(imports_module, "add_from_url", add_with_reason)
     state = import_text(http, list_with_status(site, "/static.html", "Bewerbung raus"))
@@ -497,7 +499,8 @@ def found_elsewhere(monkeypatch, posting_id: str):
     """Make every entry's link lead to the stored `posting_id` as a duplicate by URL, as when
     the intake loop picks that posting's page for a link that could not be read."""
     def add(intake, url, **_):
-        return posting_id, load(intake.root).postings[posting_id], "url", []
+        return posting_id, load(intake.root).postings[posting_id], Duplicate(
+            posting_id, "url", None), []
 
     monkeypatch.setattr(imports_module, "add_from_url", add)
 

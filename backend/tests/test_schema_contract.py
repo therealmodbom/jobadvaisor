@@ -74,6 +74,9 @@ ACCEPTED = [
     ("label", {"schema_version": "1", "kind": "imported_not_preference", "verdict": None,
                "rated_at": AT}),
     ("posting", {**POSTING, "source_type": "url", "urls": ["https://jobs.example.com/1"]}),
+    ("posting", {**POSTING, "source_type": "url", "added_urls": ["https://b.example.org/1"],
+                 "urls": ["https://jobs.example.com/1", "https://b.example.org/1"]}),
+    ("posting", {**POSTING, "added_urls": None}),
     ("policy-pack", {**POLICY_PACK, "feature_set": [
         FEATURE, {**FEATURE, "id": "g", "options": None}, {**FEATURE, "id": "h", "type": "text"}]}),
     ("policy-pack", {**POLICY_PACK, "exclusion_rules": [

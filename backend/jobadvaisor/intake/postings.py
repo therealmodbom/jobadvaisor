@@ -19,7 +19,7 @@ from jobadvaisor.data.loader import load
 from jobadvaisor.data.models import Availability, PolicyPack, Posting, slug
 from jobadvaisor.data.writer import create_posting, read_posting, update_posting
 from jobadvaisor.intake.company_facts import look_up
-from jobadvaisor.intake.duplicates import Reason, duplicate_of, normalize_url
+from jobadvaisor.intake.duplicates import Duplicate, duplicate_of, normalize_url
 from jobadvaisor.intake.ladder import (
     LadderResult,
     closed_rules_of,
@@ -129,12 +129,13 @@ class PostingNotFoundError(Exception):
 def add_from_url(
     intake: Intake, url: str, supplied: dict[str, str] | None = None, *,
     search_if_gone: bool = True, allow_text_duplicate: bool = False,
-) -> tuple[str, Posting, Reason | None, list]:
+) -> tuple[str, Posting, Duplicate | None, list]:
     """Store the posting behind `url` (an http(s) address) unless a stored one has that URL.
 
-    Returns `(posting_id, posting, duplicate_by, attempts)`: `duplicate_by` names why a stored
-    posting was returned instead (`None` for a new one), `attempts` are the fetch ladder's steps
-    as dicts (empty when the URL was already stored, so nothing was fetched). A new posting
+    Returns `(posting_id, posting, duplicate, attempts)`: `duplicate` names why a stored
+    posting was returned instead and how alike its text is (`None` for a new one), `attempts`
+    are the fetch ladder's steps as dicts (empty when the URL was already stored, so nothing
+    was fetched). A new posting
     whose company has no record gets its facts looked up (`look_up`, best effort). Without
     `search_if_gone`, a gone `url` is not looked for elsewhere (`find_posting`). With
     `allow_text_duplicate`, a stored posting with the same or a similar text is no duplicate
@@ -145,7 +146,7 @@ def add_from_url(
     """
     supplied = supplied or {}
     if found := duplicate_of(intake.postings(), urls=[url]):
-        return found[0], read_posting(intake.root, found[0]), found[1], []
+        return found.posting_id, read_posting(intake.root, found.posting_id), found, []
     result = find_posting(intake, url, supplied, search_if_gone=search_if_gone)
     attempts = [vars(attempt) for attempt in result.attempts]
     if result.page is None:
@@ -168,20 +169,20 @@ def posting_urls(submitted: str, page_url: str) -> list[str]:
 
 
 def add_submission(intake: Intake, submission: Submission, *,
-                   allow_text_duplicate: bool = False) -> tuple[str, Posting, Reason | None]:
-    """The stored posting `submission` duplicates (`duplicate_of`) with the reason, or the
+                   allow_text_duplicate: bool = False) -> tuple[str, Posting, Duplicate | None]:
+    """The stored posting `submission` duplicates with its `Duplicate` (`duplicate_of`), or the
     newly stored one (`store_posting`) with `None`. Duplicates are checked again right before
     the write, under a lock, so concurrent identical submissions store one posting. With
     `allow_text_duplicate` (the user's explicit request), only a shared URL is a duplicate."""
     text = None if allow_text_duplicate else submission.text
     postings = intake.postings()
     if found := duplicate_of(postings, urls=submission.urls, text=text):
-        return found[0], postings[found[0]], found[1]
+        return found.posting_id, postings[found.posting_id], found
     posting, base_id = _prepare(intake, submission)
     with _STORE_LOCK:  # ponytail: one process; a second app process would need a file lock
         postings = intake.postings()
         if found := duplicate_of(postings, urls=submission.urls, text=text):
-            return found[0], postings[found[0]], found[1]
+            return found.posting_id, postings[found.posting_id], found
         return create_posting(intake.root, base_id, posting), posting, None
 
 

@@ -15,6 +15,7 @@ from jobadvaisor.data.models import Posting
 from jobadvaisor.data.writer import create_posting
 from jobadvaisor.intake.duplicates import (
     CONTAINMENT_THRESHOLD,
+    Duplicate,
     containment,
     duplicate_of,
     normalize_url,
@@ -176,7 +177,7 @@ def intake(tmp_path):
 def test_a_text_duplicate_is_stored_on_request(intake):
     first, _, _ = add_submission(intake, Submission(TEXT, "url", ["https://a.example/job/1"]))
     again = Submission(TEXT, "url", ["https://b.example/job/2"])
-    assert add_submission(intake, again)[0::2] == (first, "text")
+    assert add_submission(intake, again)[2] == Duplicate(first, "text", 100, False)
     second, _, duplicate = add_submission(intake, again, allow_text_duplicate=True)
     assert duplicate is None and second != first and len(stored(intake.root)) == 2
 
@@ -184,16 +185,36 @@ def test_a_text_duplicate_is_stored_on_request(intake):
 def test_a_url_duplicate_is_never_stored_on_request(intake):
     first, _, _ = add_submission(intake, Submission(TEXT, "url", ["https://a.example/job/1"]))
     again = Submission(OTHER, "url", ["https://a.example/job/1?utm_source=x"])
-    assert add_submission(intake, again, allow_text_duplicate=True)[0::2] == (first, "url")
+    assert add_submission(intake, again, allow_text_duplicate=True)[2] == Duplicate(
+        first, "url", None, False)
     assert len(stored(intake.root)) == 1
 
 
 def test_add_from_url_passes_the_request_on(intake, site):
     page = f"{site}/static.html"
     first, _, _ = add_submission(intake, Submission(fetch_plain(page).text, "text"))
-    assert add_from_url(intake, page)[0::2] == (first, "text")
+    assert add_from_url(intake, page)[2] == Duplicate(first, "text", 100, False)
     new, _, duplicate, _ = add_from_url(intake, page, allow_text_duplicate=True)
     assert duplicate is None and new != first
+    assert add_from_url(intake, page)[2] == Duplicate(new, "url", None, False)  # not fetched
+
+
+@pytest.mark.parametrize(("submitted", "expected"), [
+    (Submission(OTHER, "url", ["https://a.example/job/1?utm_source=x"]), ("url", None)),
+    (Submission(TEXT.upper().replace(". ", ".\n\n"), "text"), ("text", 100)),
+    # 152 of the variant's 162 shingles are in TEXT: containment 0.938, floored
+    (Submission(TEXT.replace(SENTENCES[8], "Our office is in Hamburg, and we work fully remote"),
+                "text"), ("similar_text", 93)),
+    # containment 1.0, but not the same text, so below 100
+    (Submission(f"Posted 3 days ago · 120 applicants\n{TEXT}\nApply now. Report this job.",
+                "text"), ("similar_text", 99)),
+])
+def test_a_duplicate_carries_the_similarity_of_its_text(intake, submitted, expected):
+    """posting-intake → Similarity of a text duplicate: none by URL, 100 for the same text,
+    else the floored containment, at most 99."""
+    first, _, _ = add_submission(intake, Submission(TEXT, "url", ["https://a.example/job/1"]))
+    assert add_submission(intake, submitted)[2] == Duplicate(first, *expected, False)
+    assert len(stored(intake.root)) == 1
 
 
 def test_another_linkedin_form_of_the_job_is_not_stored_twice():

@@ -710,7 +710,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                 "attempts": error.attempts, "closed": error.closed}, status_code=422)
         except NoPostingTextError as error:
             return problem(422, "no posting text", str(error))
-        return stored_answer(posting_id, posting, duplicate, attempts)
+        return stored_answer(posting_id, posting, duplicate and duplicate.reason, attempts)
 
     @app.post("/postings/batch")
     def add_postings(body: BatchBody) -> dict:

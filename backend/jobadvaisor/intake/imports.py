@@ -55,8 +55,8 @@ def import_entry(intake: Intake, entry: Entry,
     if entry.url is None:
         return "failed", None, "kein Link"
     try:
-        posting_id, posting, duplicate_by, _ = add_from_url(intake, entry.url,
-                                                            search_if_gone=False)
+        posting_id, posting, duplicate, _ = add_from_url(intake, entry.url, search_if_gone=False)
+        duplicate_by = duplicate and duplicate.reason
         listed = normalize_url(entry.url) in {normalize_url(url) for url in posting.urls}
         updates: dict[str, object] = {}
         if duplicate_by is None or listed or posting.origin is None:
