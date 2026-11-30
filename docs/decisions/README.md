@@ -28,3 +28,4 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0018 | [A link counts as closed only on undisputed evidence](0018-closed-only-on-undisputed-evidence.md) | Accepted |
 | 0019 | [A mail counts as handled by the outcome of its entries](0019-a-mail-counts-as-handled-by-the-outcome-of-its-entries.md) | Accepted, marking by outcome superseded by 0020 |
 | 0020 | [Unsettled links kept apart from their mail](0020-unsettled-links-kept-apart-from-their-mail.md) | Accepted |
+| 0021 | [Links added for a text duplicate, recorded apart](0021-links-added-for-a-text-duplicate-recorded-apart.md) | Accepted |

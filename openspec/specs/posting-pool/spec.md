@@ -592,7 +592,7 @@ When a check finds a closed posting unknown, the posting SHALL stay closed, with
 - **THEN** the posting stays closed with its earlier record, the report counts it as unknown, and the pool still lists it only under „Stelle geschlossen“
 
 ### Requirement: A hand setting lasts until the next check
-A hand setting SHALL NOT take a posting out of later checks. The next check that reaches the posting SHALL replace the hand setting with its own result, as for any other posting, except that an unknown result keeps a closed posting closed. A check SHALL NOT replace an availability the user set after that check started.
+A hand setting SHALL NOT take a posting out of later checks. The next check that reaches the posting SHALL replace the hand setting with its own result, as for any other posting, except that an unknown result keeps a closed posting closed. An intake that adds a live link to the posting SHALL replace it too. A check SHALL NOT replace an availability the user or an intake set after that check started.
 
 #### Scenario: Wrongly closed posting reopened
 - **WHEN** a check closed a posting the employer still lists, the user sets it to available, and the user starts another check whose fetch of the link answers HTTP 404 again
@@ -605,6 +605,10 @@ A hand setting SHALL NOT take a posting out of later checks. The next check that
 #### Scenario: Set by hand during a check
 - **WHEN** a check runs, the user sets a posting it covers to available before the check reaches it, and the posting's link answers HTTP 404
 - **THEN** the posting stays available, set by the user, and the next check covers it again
+
+#### Scenario: Hand-closed posting gets a live link
+- **WHEN** the user closes a posting by hand, and then adds a second link for it whose page shows the posting
+- **THEN** the posting is available, set by a check, and the next check covers both links
 
 ### Requirement: Delete a posting
 The user SHALL be able to delete a stored posting permanently. A delete SHALL remove the posting, its rating, its score and its hand-settled feature values from the data repository, with no trash step. Deleting a posting that does not exist SHALL answer „not found“ and change nothing. A page read, a rating, an edit or a single score of a posting deleted meanwhile SHALL answer „not found“, never a server error.
