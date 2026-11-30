@@ -3,7 +3,7 @@
 ## 1. Approval
 
 - [x] 1.1 Design approved on the canvas [Duplikat: Link übernehmen und Ähnlichkeit (#189)](https://claude.ai/artifact/TXLKHv2DK9RxfSBaYW5Byt), version „Skala 80–100 % beschriftet“ (2026-11-30), including the single-add button and the bar's own colours
-- [ ] 1.2 Spec approved on the PR, including what the canvas does not show: `added_urls` (ADR 0021), the row of several links („Schon gespeichert, Link übernommen“), the list import rule (D6) and the undo offered only in the result that added the link
+- [x] 1.2 Spec approved (2026-11-30), including what the canvas does not show: `added_urls` (ADR 0021), the row of several links („Schon gespeichert, Link übernommen“), the list import rule (D6) and the undo offered only in the result that added the link
 
 ## 2. Data model (backend unit, Opus)
 
