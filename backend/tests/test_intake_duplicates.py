@@ -358,16 +358,16 @@ def test_a_link_for_a_stored_posting_is_added_to_it(intake):
     assert posting == on_disk(intake, first) and len(stored(intake.root)) == 1
 
 
-@pytest.mark.parametrize("setter", ["check", "user"])
-def test_a_closed_posting_is_reopened_by_an_added_link(intake, setter):
+@pytest.mark.parametrize("state", ["closed", "unknown", "closed by hand"])
+def test_a_closed_posting_is_reopened_by_an_added_link(intake, state):
     """posting-intake → Scenarios: Closed posting still open elsewhere, Hand setting
-    replaced."""
+    replaced; an unknown state is replaced too."""
     first = stored_from(intake, A)
-    if setter == "check":
-        update_posting(intake.root, first, {"availability": Availability(
-            state="closed", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")})
-    else:
+    if state == "closed by hand":
         amend_posting(intake.root, first, {}, False, availability="closed")
+    else:
+        update_posting(intake.root, first, {"availability": Availability(
+            state=state, set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")})
     before = datetime.now(UTC)
     _, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B]))
     assert duplicate == Duplicate(first, "text", 100, True)
@@ -375,6 +375,15 @@ def test_a_closed_posting_is_reopened_by_an_added_link(intake, setter):
     assert (availability.state, availability.set_by) == ("available", "check")
     assert before <= availability.set_at <= datetime.now(UTC)
     assert posting.availability == availability
+
+
+def test_every_new_address_the_text_came_from_is_added(intake):
+    """The submitted link and the address the text came from, each by `normalize_url`."""
+    first = stored_from(intake, A)
+    redirect = "https://c.example/job/3"
+    _, posting, _ = add_submission(intake, Submission(TEXT, "url", [B, redirect]))
+    assert (posting.urls, posting.added_urls) == ([A, B, redirect], [B, redirect])
+    assert on_disk(intake, first) == posting
 
 
 def test_an_added_link_sets_an_available_posting_available_again_without_reopening(intake):

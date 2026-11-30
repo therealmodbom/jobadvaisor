@@ -875,8 +875,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     @app.get("/alert-mails/runs/{run_id}")
     def read_alert_run(run_id: str) -> dict:
         """A run's state (`AlertRuns.read`): `{run_id, status, error, cancel_requested, total,
-        done, entries: [{url, title, state, posting_id?, duplicate_by?, attempts?, unclear?,
-        reason?, same_as?}]}`; `status` is running, done, cancelled or failed. 404 for an
+        done, entries: [{url, title, state, posting_id?, duplicate_by?, similarity?, attempts?,
+        unclear?, reason?, same_as?}]}`; `status` is running, done, cancelled or failed. 404 for an
         unknown run (state is in memory, a restart forgets it)."""
         return alert_runs.read(run_id) or problem(404, "not found", f"no alert run {run_id}")
 
