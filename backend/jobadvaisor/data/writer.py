@@ -359,7 +359,8 @@ def update_posting(root: Path, posting_id: str, updates: dict[str, object]) -> P
     """Replace the top-level keys in `updates` (JSON values) of `postings/<posting_id>.json`
     under `root` in one write, keeping every other key as the file on disk holds it, and
     return the updated posting. Writing a version 2 field (`status`, `origin`) sets
-    `schema_version` to `"2"`; `availability` keeps the version. Raises like `write_guard`."""
+    `schema_version` to `"2"`; `availability` and `added_urls` keep the version. Raises like
+    `write_guard`."""
     if updates.keys() & {"status", "origin"}:
         updates = updates | {"schema_version": "2"}
     return _update_json(_posting_path(root, posting_id), updates, Posting)

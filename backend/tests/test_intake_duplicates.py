@@ -1,4 +1,5 @@
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -11,8 +12,15 @@ from test_triage_graph import POLICY_PACK, Harness
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.demo_persona import FIXTURE_DIRECTORY
 from jobadvaisor.data.loader import load
-from jobadvaisor.data.models import Posting
-from jobadvaisor.data.writer import create_posting
+from jobadvaisor.data.models import Availability, Posting
+from jobadvaisor.data.writer import (
+    create_posting,
+    delete_posting,
+    read_posting,
+    update_posting,
+    write_availability,
+)
+from jobadvaisor.intake import postings as postings_module
 from jobadvaisor.intake.duplicates import (
     CONTAINMENT_THRESHOLD,
     Duplicate,
@@ -28,6 +36,7 @@ from jobadvaisor.intake.postings import (
     Submission,
     add_from_url,
     add_submission,
+    amend_posting,
     posting_urls,
 )
 from jobadvaisor.tools.guard import ContentGuard
@@ -320,3 +329,198 @@ def test_a_short_text_is_compared_by_hash_only(api):
     client.post(text=TEXT)
     teaser = ". ".join(SENTENCES[:2]) + "."
     assert client.post(text=teaser).status_code == 201
+
+
+A, B = "https://a.example/job/1", "https://b.example/job/2"
+SIMILAR = TEXT.replace(SENTENCES[8], "Our office is in Hamburg, and we work fully remote")
+
+
+def stored_from(intake, *urls: str) -> str:
+    """A posting stored from a link with TEXT, available as of its intake."""
+    return add_submission(intake, Submission(TEXT, "url", list(urls)))[0]
+
+
+def on_disk(intake, posting_id: str) -> Posting:
+    return read_posting(intake.root, posting_id)
+
+
+def file_of(intake, posting_id: str) -> bytes:
+    return (intake.root / "postings" / f"{posting_id}.json").read_bytes()
+
+
+def test_a_link_for_a_stored_posting_is_added_to_it(intake):
+    """posting-intake → Scenario: Second link for a stored posting; an available posting is
+    not reopened."""
+    first = stored_from(intake, A)
+    posting_id, posting, duplicate = add_submission(intake, Submission(SIMILAR, "url", [B]))
+    assert (posting_id, duplicate) == (first, Duplicate(first, "similar_text", 93, False))
+    assert (posting.urls, posting.added_urls) == ([A, B], [B])
+    assert posting == on_disk(intake, first) and len(stored(intake.root)) == 1
+
+
+@pytest.mark.parametrize("setter", ["check", "user"])
+def test_a_closed_posting_is_reopened_by_an_added_link(intake, setter):
+    """posting-intake → Scenarios: Closed posting still open elsewhere, Hand setting
+    replaced."""
+    first = stored_from(intake, A)
+    if setter == "check":
+        update_posting(intake.root, first, {"availability": Availability(
+            state="closed", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")})
+    else:
+        amend_posting(intake.root, first, {}, False, availability="closed")
+    before = datetime.now(UTC)
+    _, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B]))
+    assert duplicate == Duplicate(first, "text", 100, True)
+    availability = on_disk(intake, first).availability
+    assert (availability.state, availability.set_by) == ("available", "check")
+    assert before <= availability.set_at <= datetime.now(UTC)
+    assert posting.availability == availability
+
+
+def test_an_added_link_sets_an_available_posting_available_again_without_reopening(intake):
+    first = stored_from(intake, A)
+    earlier = on_disk(intake, first).availability
+    _, _, duplicate = add_submission(intake, Submission(TEXT, "url", [B]))
+    later = on_disk(intake, first).availability
+    assert not duplicate.reopened and later.state == "available" and later.set_at > earlier.set_at
+
+
+def test_a_page_with_a_closed_notice_adds_its_link_and_keeps_the_availability(intake):
+    """posting-intake → Scenario: Added page shows a closed notice."""
+    first = stored_from(intake, A)
+    earlier = on_disk(intake, first).availability
+    _, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B], closed=True))
+    assert duplicate == Duplicate(first, "text", 100, False)
+    assert posting.urls == [A, B] and on_disk(intake, first).availability == earlier
+
+
+def test_a_link_the_posting_has_changes_nothing(intake):
+    """posting-intake → Scenario: Link already stored (nothing fetched, nothing written)."""
+    first = stored_from(intake, A)
+    before = file_of(intake, first)
+    assert add_from_url(intake, f"{A}?utm_source=mail")[2:] == (
+        Duplicate(first, "url", None, False), [])
+    assert file_of(intake, first) == before
+
+
+@pytest.mark.parametrize("submission", [
+    Submission(TEXT, "url", ["https://new.example/unreadable", A]),  # text found at a stored URL
+    Submission(TEXT, "text"),
+])
+def test_a_duplicate_by_url_or_of_pasted_text_changes_nothing(intake, submission):
+    """posting-intake → Scenario: Text found through a stored address; pasted text adds no
+    link."""
+    first = stored_from(intake, A)
+    before = file_of(intake, first)
+    _, _, duplicate = add_submission(intake, submission)
+    assert duplicate.reason == ("url" if submission.urls else "text")
+    assert file_of(intake, first) == before
+
+
+def test_a_link_for_a_posting_deleted_before_the_write_is_stored_new(intake, monkeypatch):
+    """posting-intake → Scenario: Posting deleted before the link is added."""
+    first = stored_from(intake, A)
+    real, calls = postings_module.duplicate_of, []
+
+    def found_then_deleted(*args, **kwargs):
+        found = real(*args, **kwargs)
+        if not calls:
+            delete_posting(intake.root, first)
+        calls.append(found)
+        return found
+    monkeypatch.setattr(postings_module, "duplicate_of", found_then_deleted)
+    posting_id, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B]))
+    assert calls[0] == Duplicate(first, "text", 100) and duplicate is None
+    assert stored(intake.root) == [posting_id] and posting.urls == [B]
+    assert posting.added_urls is None
+
+
+def test_two_adds_of_different_links_for_one_posting_keep_both(intake, monkeypatch):
+    """Both adds read the repository before either writes; the re-read keeps both links."""
+    first = stored_from(intake, A)
+    both_read = threading.Barrier(2, timeout=5)
+    real, reads = Intake.postings, []
+
+    def read_together(self):
+        postings = real(self)
+        if len(reads) < 2:
+            reads.append(1)
+            both_read.wait()
+        return postings
+    monkeypatch.setattr(Intake, "postings", read_together)
+    links = ["https://c.example/job/3", "https://d.example/job/4"]
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda link: add_submission(
+            intake, Submission(TEXT, "url", [link])), links))
+    assert [duplicate.reason for _, _, duplicate in results] == ["text", "text"]
+    posting = on_disk(intake, first)
+    assert posting.urls[0] == A and sorted(posting.urls[1:]) == sorted(posting.added_urls) == links
+
+
+def test_a_text_stored_by_a_concurrent_add_during_prepare_gets_the_link(intake, monkeypatch):
+    """The re-check after `_prepare` adds the link too, so no text duplicate of a link add is
+    returned without it."""
+    real, other = postings_module._prepare, []
+
+    def prepare_while_another_stores(intake_, submission, now=None):
+        prepared = real(intake_, submission, now)
+        if submission.urls == [B]:  # `_prepare` runs outside the lock
+            other.append(stored_from(intake, A))
+        return prepared
+    monkeypatch.setattr(postings_module, "_prepare", prepare_while_another_stores)
+    posting_id, posting, duplicate = add_submission(intake, Submission(TEXT, "url", [B]))
+    assert (posting_id, duplicate) == (other[0], Duplicate(other[0], "text", 100, False))
+    assert stored(intake.root) == other
+    assert (posting.urls, posting.added_urls) == ([A, B], [B])
+
+
+def test_a_check_started_before_an_add_keeps_the_availability_the_add_set(intake):
+    """posting-intake → Scenario: Link added while a check runs, at the level of the record a
+    check started from (`write_availability`)."""
+    first = stored_from(intake, A)
+    seen_by_check = on_disk(intake, first).availability  # available, as a check read it
+    add_submission(intake, Submission(TEXT, "url", [B]))
+    added = on_disk(intake, first).availability
+    result = Availability(state="closed", set_at=datetime.now(UTC), set_by="check")
+    assert write_availability(intake.root, first, result, seen_by_check) is False
+    assert on_disk(intake, first).availability == added
+
+
+def test_a_forced_add_fetches_an_added_link_again_and_moves_it(intake, closed_site):
+    """posting-intake → Scenario: Stored anyway (`/open` and `/alt` serve the same text)."""
+    stored_at, added = f"{closed_site.url}/open", f"{closed_site.url}/alt"
+    first = add_from_url(intake, stored_at)[0]
+    assert add_from_url(intake, added)[2] == Duplicate(first, "text", 100, False)
+    closed = Availability(state="closed", set_at=datetime.now(UTC), set_by="user")
+    update_posting(intake.root, first, {"availability": closed.model_dump(mode="json")})
+    before = on_disk(intake, first)
+    new, posting, duplicate, attempts = add_from_url(intake, added, allow_text_duplicate=True)
+    assert duplicate is None and new != first and attempts  # fetched again
+    assert closed_site.hits.count("/alt") == 2 and posting.urls == [added]
+    after = on_disk(intake, first)
+    assert (after.urls, after.added_urls) == ([stored_at], None)
+    assert after.model_dump(exclude={"urls", "added_urls"}) == before.model_dump(
+        exclude={"urls", "added_urls"})  # availability, fields and text stay
+    assert add_from_url(intake, added)[2] == Duplicate(new, "url", None, False)
+
+
+def test_a_forced_add_keeps_the_other_added_links(intake):
+    first = stored_from(intake, A)
+    other = "https://c.example/job/3"
+    for link in (B, other):
+        add_submission(intake, Submission(TEXT, "url", [link]))
+    add_submission(intake, Submission(TEXT, "url", [f"{B}?utm_source=x"]),
+                   allow_text_duplicate=True)
+    after = on_disk(intake, first)
+    assert (after.urls, after.added_urls) == ([A, other], [other])
+
+
+def test_a_forced_add_of_a_link_a_posting_was_stored_with_stays_a_duplicate(intake, closed_site):
+    """posting-intake → Scenario: Link duplicate cannot be forced (nothing fetched)."""
+    stored_at = f"{closed_site.url}/open"
+    first = add_from_url(intake, stored_at)[0]
+    add_from_url(intake, f"{closed_site.url}/alt")
+    hits = list(closed_site.hits)
+    assert add_from_url(intake, stored_at, allow_text_duplicate=True)[2:] == (
+        Duplicate(first, "url", None, False), [])
+    assert closed_site.hits == hits and stored(intake.root) == [first]
