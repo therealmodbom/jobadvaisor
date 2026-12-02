@@ -1,0 +1,63 @@
+{
+  "schema_version": "1",
+  "links": [
+    {
+      "url": "https://jobs.example.com/alerts/201",
+      "title": "Android Developer · Demo Co. Alder",
+      "source": "mailbox",
+      "state": "unread",
+      "tries": 1,
+      "added_at": "2026-05-26T08:00:00Z",
+      "last_tried_at": "2026-05-26T08:00:00Z",
+      "attempts": [
+        {
+          "step": "plain",
+          "outcome": "HTTP 429"
+        },
+        {
+          "step": "rendered",
+          "outcome": "timeout"
+        }
+      ]
+    },
+    {
+      "url": "https://careers.example.org/birch/202",
+      "title": "Flutter Developer · Demo Co. Birch",
+      "source": "paste",
+      "state": "unclear",
+      "tries": 2,
+      "added_at": "2026-05-24T08:00:00Z",
+      "last_tried_at": "2026-05-26T08:00:00Z",
+      "attempts": [],
+      "reason": "Seite ohne Anzeigentext"
+    },
+    {
+      "url": "https://jobs.example.com/alerts/203",
+      "title": "iOS Developer · Demo Co. Cedar",
+      "source": "mailbox",
+      "state": "not_reached",
+      "tries": 0,
+      "added_at": "2026-05-26T08:00:00Z",
+      "attempts": []
+    },
+    {
+      "url": "https://jobs.example.com/alerts/204",
+      "title": "Senior Android Developer · Demo Co. Fir",
+      "source": "mailbox",
+      "state": "unread",
+      "tries": 1,
+      "added_at": "2026-05-21T08:00:00Z",
+      "last_tried_at": "2026-05-21T08:00:00Z",
+      "attempts": [
+        {
+          "step": "plain",
+          "outcome": "HTTP 404"
+        }
+      ],
+      "settled": {
+        "outcome": "closed",
+        "at": "2026-05-26T08:00:00Z"
+      }
+    }
+  ]
+}

@@ -12,6 +12,7 @@ from jobadvaisor.data.demo_persona import (
 )
 from jobadvaisor.data.loader import load
 from jobadvaisor.data.models import company_id
+from jobadvaisor.data.writer import read_unsettled_links
 
 HELD_OUT = 15
 TRAINING_MINIMUM = 100  # the logistic-regression competitor's default (match-evaluation spec)
@@ -138,6 +139,16 @@ def test_texts_use_the_right_article(demo):
 def test_urls_use_reserved_example_domains(demo):
     hosts = {urlparse(url).hostname for posting in demo.postings.values() for url in posting.urls}
     assert hosts and all(host.endswith((".example.com", ".example.org")) for host in hosts)
+
+
+def test_open_links_cover_each_state_and_one_hand_outcome():
+    """„Offene Links“ has rows to retry and to settle by hand, and one to undo."""
+    links = read_unsettled_links(FIXTURE_DIRECTORY).links
+    open_rows = [link for link in links if link.settled is None]
+    assert {link.state for link in open_rows} == {"unread", "unclear", "not_reached"}
+    assert [link.settled.outcome for link in links if link.settled] == ["closed"]
+    assert all(urlparse(link.url).hostname.endswith((".example.com", ".example.org"))
+               for link in links)
 
 
 def test_companies_follow_the_fictional_pattern(demo):

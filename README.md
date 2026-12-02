@@ -51,7 +51,7 @@ On macOS you can keep the key out of any file. Put the non-secret settings into 
 security add-generic-password -U -s jobadvaisor -a llm-api-key -w
 ```
 
-`fixtures/demo-persona` is a fictional data repository with 150 postings, most of them already rated. Never point `DATA_REPOSITORY` at it directly. Work on a copy:
+`fixtures/demo-persona` is a fictional data repository with 150 postings, most of them already rated, and four links in „Offene Links“: three open ones and one set to closed by hand. Their hosts do not resolve. A retry therefore runs the intake loop with the model, which costs a model call per link. Never point `DATA_REPOSITORY` at it directly. Work on a copy:
 
 ```bash
 mkdir -p ~/.jobadvaisor
