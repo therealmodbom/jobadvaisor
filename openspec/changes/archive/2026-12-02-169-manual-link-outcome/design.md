@@ -6,7 +6,7 @@ See proposal.md (Why). The list of unsettled links lives in `unsettled-links.jso
 
 Both pick lists build their entries in `alert_mail.preview`: the paste route calls it, and `MailboxChecks` uses it as its finder, for each mail and for an oversized mail read on request. `MailboxChecks` reports a mail as failed („finder failed“) when the finder raises anything other than `FinderError`. `MailboxChecks.finish` refuses links that the check did not offer, but not locked ones. A pick list shows the state at the time the app read the mail.
 
-Why the outcome lives on the row and not in a posting: [ADR 0022](../../../docs/decisions/0022-hand-outcome-kept-on-the-unsettled-link-row.md).
+Why the outcome lives on the row and not in a posting: [ADR 0022](../../../../docs/decisions/0022-hand-outcome-kept-on-the-unsettled-link-row.md).
 
 ## Goals / Non-Goals
 
