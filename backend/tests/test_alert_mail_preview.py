@@ -11,7 +11,9 @@ from test_alert_mail_model import Broken
 from test_guard import THRESHOLDS
 from test_triage_graph import POLICY_PACK
 
-from jobadvaisor.data.models import Posting
+from jobadvaisor.data.models import Posting, UnsettledLink, UnsettledLinks
+from jobadvaisor.data.writer import update_unsettled_links
+from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import FinderError, preview
 from jobadvaisor.intake.postings import Intake
 from jobadvaisor.tools.guard import ContentGuard
@@ -56,6 +58,61 @@ def test_a_login_walled_host_is_marked(intake, tmp_path):
             '<a href="https://careers.example.com/job/A/2000000001/?refid=TOKEN-2">A - Ort, DE</a>')
     answer = preview(intake, html, "", tmp_path / "alert-mails.jsonl")
     assert [entry["login_walled"] for entry in answer["entries"]] == [True, False]
+
+
+# --- the hand-settled mark (design 169 D4) -------------------------------------------------------
+
+
+RECORD = "alert-mails.jsonl"
+
+
+def settle(root, *links: tuple[str, str]) -> None:
+    """Write the unsettled links list under `root` with one row settled by hand per
+    `(url, outcome)`."""
+    rows = [UnsettledLink.model_validate({
+        "url": url, "title": "Old title", "source": "mailbox", "state": "unread", "tries": 1,
+        "added_at": datetime(2026, 11, 20, tzinfo=UTC),
+        "settled": {"outcome": outcome, "at": datetime(2026, 11, 30, tzinfo=UTC)}})
+        for url, outcome in links]
+    update_unsettled_links(root, lambda current: UnsettledLinks(schema_version="1", links=rows))
+
+
+def test_a_settled_link_is_marked_with_its_outcome_and_the_others_with_null(intake, tmp_path):
+    """posting-intake → Scenario: Pasted mail with a settled link."""
+    entries = preview(intake, fixture("linkedin-digest.html"), "", tmp_path / RECORD)["entries"]
+    assert [entry["settled"] for entry in entries] == [None] * 6
+    settle(tmp_path, (f"{entries[2]['url']}?utm_source=mail", "closed"),
+           (entries[3]["url"], "unreachable"))
+    again = preview(intake, fixture("linkedin-digest.html"), "", tmp_path / RECORD)["entries"]
+    assert [entry["settled"] for entry in again] == [
+        None, None, {"outcome": "closed"}, {"outcome": "unreachable"}, None, None]
+
+
+def test_a_stored_and_settled_link_is_marked_stored_not_settled(intake, tmp_path):
+    """posting-intake → Scenario: Stored and settled."""
+    stored = "https://www.linkedin.com/jobs/view/4100000101"
+    settle(tmp_path, (stored, "closed"))
+    first = preview(intake, fixture("linkedin-digest.html"), "", tmp_path / RECORD)["entries"][0]
+    assert first["duplicate"] == {"posting_id": "20261101-nordlicht",
+                                  "title": "Leitung Softwareplattform"}
+    assert first["settled"] is None
+
+
+def test_the_list_is_read_once_per_preview(intake, tmp_path, monkeypatch):
+    read = []
+    real = alert_mail.hand_settled
+    monkeypatch.setattr(alert_mail, "hand_settled", lambda root: read.append(root) or real(root))
+    preview(intake, fixture("linkedin-digest.html"), "", tmp_path / RECORD)
+    assert read == [tmp_path]
+
+
+def test_an_unreadable_list_marks_nothing_and_is_logged_by_type(intake, tmp_path, caplog):
+    """posting-intake → Scenario: Unreadable list at the preview."""
+    (tmp_path / "unsettled-links.json").write_text("{not json")
+    with caplog.at_level("WARNING"):
+        answer = preview(intake, fixture("linkedin-digest.html"), "", tmp_path / RECORD)
+    assert len(answer["entries"]) == 6 and [e["settled"] for e in answer["entries"]] == [None] * 6
+    assert "DataRepositoryError" in caplog.text and "not json" not in caplog.text
 
 
 def test_the_record_holds_no_path_query_or_title(intake, tmp_path):

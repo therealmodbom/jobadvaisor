@@ -14,10 +14,12 @@ from jobadvaisor.data.writer import read_posting, update_posting, write_import_m
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.entries import Entry, mapped_status
 from jobadvaisor.intake.ladder import GONE_OUTCOMES, is_gone
-from jobadvaisor.intake.postings import Intake, PostingNotFoundError, add_from_url
+from jobadvaisor.intake.postings import HandSettledError, Intake, PostingNotFoundError, add_from_url
 
-OUTCOMES = ("imported", "duplicate", "skipped_status", "skipped_gone", "failed")
-NOT_IMPORTED = ("skipped_status", "skipped_gone", "failed")
+OUTCOMES = ("imported", "duplicate", "skipped_status", "skipped_gone", "skipped_settled",
+            "failed")
+NOT_IMPORTED = ("skipped_status", "skipped_gone", "skipped_settled", "failed")
+SETTLED_WORDS = {"closed": "geschlossen", "unreachable": "nicht erreichbar"}  # the reason shown
 
 
 class ImportBusyError(Exception):
@@ -42,7 +44,11 @@ def import_entry(intake: Intake, entry: Entry,
     one answering 404/410 on the listed link is skipped as gone without looking for it
     elsewhere (reason: the HTTP outcome), any other failure is `failed` (reason: "kein Link",
     the last fetch outcome on the listed link, the error text of a `ValueError`, else the
-    exception's type name, also for pydantic's `ValidationError`, whose text is multi-line).
+    exception's type name, also for pydantic's `ValidationError`, whose text is multi-line,
+    and for the `DataRepositoryError` of an unreadable list of unsettled links, with nothing
+    fetched). A link settled by hand (`HandSettledError`) is `skipped_settled` without a
+    fetch, with the outcome's German word as reason (`geschlossen` or `nicht erreichbar`); a
+    link stored as a posting is a duplicate whatever the list says.
     A new posting gets the origin mark and the mapped application status; a duplicate keeps
     the user's status and gets the origin mark only when the listed link is one it was stored
     with or it has no mark yet, so an entry never overwrites the mark of a posting found
@@ -67,6 +73,8 @@ def import_entry(intake: Intake, entry: Entry,
             updates["status"] = status
         if updates:
             update_posting(intake.root, posting_id, updates)
+    except HandSettledError as error:  # not fetched: the user settled this link by hand
+        return "skipped_settled", None, SETTLED_WORDS[error.outcome]
     except PostingNotFoundError as error:
         on_url = [a["outcome"] for a in error.attempts if a["url"] == entry.url]
         if is_gone(error.attempts, entry.url):

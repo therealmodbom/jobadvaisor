@@ -35,7 +35,8 @@ FIXTURE = (REPOSITORY_ROOT / "fixtures/import/stellenliste.md").read_text()
 MAPPING = {"status_column": "Stand", "assessment_column": "Priorität",
            "values": {"Bewerbung raus": "applied", "Absage": "done", "kein Interesse": "done",
                       "Stelle weg": "skip"}}
-FRESH = {"imported": 5, "duplicate": 0, "skipped_status": 1, "skipped_gone": 2, "failed": 2}
+FRESH = {"imported": 5, "duplicate": 0, "skipped_status": 1, "skipped_gone": 2,
+         "skipped_settled": 0, "failed": 2}
 
 
 @pytest.fixture
@@ -136,7 +137,7 @@ def test_a_second_upload_imports_only_the_rest(api, site):
     run_import(http, site)
     state = run_import(http, site)
     assert state["counts"] == {"imported": 0, "duplicate": 5, "skipped_status": 1,
-                               "skipped_gone": 2, "failed": 2}
+                               "skipped_gone": 2, "skipped_settled": 0, "failed": 2}
     assert len(state["not_imported"]) == 5
     assert len(load(root).postings) == 5
 

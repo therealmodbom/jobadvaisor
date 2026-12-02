@@ -124,11 +124,13 @@ def _marked_offered(check: _Check, mail: dict, answer: dict) -> dict:
     whose link (`normalize_url`) another mail of `check` already offers (`check.offers`),
     naming the first such mail. The entries without the field are the ones the pick list
     offers: they join `check.offers`, except an `ambiguous` one, which cannot be picked and so
-    offers nothing (a later mail with the same link offers it itself). The lock is held."""
+    offers nothing (a later mail with the same link offers it itself), and a `settled` one (a
+    link the user settled by hand, `preview`), which is locked in every mail and so shows its
+    own mark instead of „also in the mail of …“. The lock is held."""
     entries = [entry | {"offered_in": holder} if (holder := check.offers.get(
         normalize_url(entry["url"]))) else entry for entry in answer["entries"]]
     for entry in entries:  # after the first loop: a link twice in one mail is no copy of itself
-        if "offered_in" not in entry and not entry["ambiguous"]:
+        if "offered_in" not in entry and not entry["ambiguous"] and not entry.get("settled"):
             check.offers.setdefault(normalize_url(entry["url"]), {
                 name: mail[name] for name in ("key", "sender", "subject")})
     return answer | {"entries": entries}
@@ -226,7 +228,9 @@ class MailboxChecks:
         next check), `missing_folders`, and the reports `mails` (the pick list), `failed`,
         `held` and `not_screened`. A mail of `mails` is `{key, folder, sender, subject, date,
         oversized, reading, read_failed, preview}` with `preview` the finder's answer or `None`
-        for an unread oversized mail. An entry of a preview whose link (`normalize_url`) another
+        for an unread oversized mail. An entry of a preview carries `settled: {outcome} | null`,
+        the hand outcome of its link (`alert_mail.preview`); a settled entry is no offer, so it
+        never names another mail. An entry whose link (`normalize_url`) another
         mail of the check offers carries `offered_in: {key, sender, subject}` of that mail and
         is not selectable; the other reports hold `{folder, sender, subject, date}`
         and, for `failed`, `reason`. Never the kept parts of an oversized mail."""

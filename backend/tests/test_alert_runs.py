@@ -3,6 +3,7 @@
 import threading
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -868,7 +869,7 @@ def test_after_a_restart_waiting_rows_read_as_not_reached(tmp_path):
     assert answer["run_id"] is None
     assert shown(fresh) == {LINKS[0]: ("not_reached", False), LINKS[1]: ("unread", False)}
     assert set(answer["links"][0]) == {"url", "title", "source", "state", "tries", "added_at",
-                                       "last_tried_at", "attempts", "reason", "in_run"}
+                                       "last_tried_at", "attempts", "reason", "settled", "in_run"}
     assert answer["links"][0]["attempts"] == [{"step": "plain", "outcome": "HTTP 429"}]
 
 
@@ -969,3 +970,248 @@ def test_the_in_run_refusal_is_decided_inside_the_write(runs, tmp_path, monkeypa
     with pytest.raises(LinkInRunError):
         runs.remove(LINKS[0])
     assert held == [True]
+
+
+# --- settling by hand -------------------------------------------------------------------------
+
+HAND = {"outcome": "closed", "at": datetime(2026, 11, 30, 9, 0, tzinfo=UTC)}
+
+
+def untouched_files(root) -> dict:
+    """The bytes of every JSON file under `root` except the list: mail marks, postings."""
+    return {path: path.read_bytes() for path in root.rglob("*.json")
+            if path.name != "unsettled-links.json"}
+
+
+def test_a_not_read_link_set_closed_keeps_its_state_tries_and_attempts(runs, tmp_path):
+    """posting-intake → Scenario: Not read link set closed (also after a restart, and nothing
+    else changes: no mail mark, no posting)."""
+    update_mailbox_account(tmp_path, "imap.example.org", 993, "name@example.org")
+    write_json(tmp_path / "postings" / "p1.json", {"schema_version": "1", "title": "T"})
+    before = untouched_files(tmp_path)
+    listed(tmp_path, row(LINKS[0], state="unread", tries=2), row(LINKS[1]))
+    start = datetime.now(UTC)
+    runs.settle(f"{LINKS[0]}?utm_source=mail", "closed")
+    settled = rows(tmp_path)[LINKS[0]]
+    assert (settled.state, settled.tries, settled.attempts) == (
+        "unread", 2, row(LINKS[0]).attempts)
+    assert settled.settled.outcome == "closed" and start <= settled.settled.at <= datetime.now(UTC)
+    assert rows(tmp_path)[LINKS[1]] == row(LINKS[1])
+    fresh = AlertRuns(Intake(tmp_path, FakeStructuredModel(), ContentGuard(None, {})))
+    shown_row = next(link for link in fresh.unsettled()["links"] if link["url"] == LINKS[0])
+    assert shown_row["settled"] == {"outcome": "closed", "at": shown_row["settled"]["at"]}
+    assert shown_row["state"] == "unread" and shown_row["tries"] == 2
+    assert untouched_files(tmp_path) == before
+    runs.settle(LINKS[0], None)  # an undo touches no mail mark and no posting either
+    assert untouched_files(tmp_path) == before
+
+
+def test_an_open_row_serves_no_hand_outcome(runs, tmp_path):
+    listed(tmp_path, row(LINKS[0]))
+    assert runs.unsettled()["links"][0]["settled"] is None
+
+
+def test_a_not_reached_link_set_unreachable_and_a_waiting_one_not_held_turns_not_reached(
+        runs, tmp_path):
+    """posting-intake → Scenario: Link not reached set unreachable; D1 (never `waiting`)."""
+    listed(tmp_path, row(LINKS[0], state="not_reached"), row(LINKS[1], state="waiting"))
+    runs.settle(LINKS[0], "unreachable")
+    runs.settle(LINKS[1], "closed")
+    assert {url: (r.state, r.settled.outcome) for url, r in rows(tmp_path).items()} == {
+        LINKS[0]: ("not_reached", "unreachable"), LINKS[1]: ("not_reached", "closed")}
+
+
+def test_a_link_still_in_the_run_cannot_be_settled_but_another_row_can(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Link still in the run."""
+    listed(tmp_path, row(LINKS[2]))
+    entered, release = holding_first(monkeypatch)
+    run_id = runs.start([RunEntry(LINKS[0], "A"), RunEntry(LINKS[1], "B")], source="paste")
+    assert entered.wait(10)
+    with pytest.raises(LinkInRunError):
+        runs.settle(LINKS[1], "closed")
+    assert rows(tmp_path)[LINKS[1]].settled is None and rows(tmp_path)[LINKS[1]].state == "waiting"
+    runs.settle(LINKS[2], "closed")
+    release.set()
+    finished(runs, run_id)
+    assert rows(tmp_path)[LINKS[2]].settled.outcome == "closed"
+
+
+def test_the_in_run_refusal_of_settle_is_decided_inside_the_write(runs, tmp_path, monkeypatch):
+    listed(tmp_path, row(LINKS[0], state="waiting"))
+    held = []
+
+    def holding():
+        held.append(write_gate._is_owned())
+        return "run-9", frozenset({runs_module.normalize_url(LINKS[0])})
+    monkeypatch.setattr(runs, "_holding", holding)
+    with pytest.raises(LinkInRunError):
+        runs.settle(LINKS[0], "closed")
+    assert held == [True]
+
+
+def test_settling_an_unknown_link_is_not_found_also_for_an_undo(runs, tmp_path):
+    """posting-intake → Scenario: Unknown link."""
+    listed(tmp_path, row(LINKS[0]))
+    for outcome in ("closed", None):
+        with pytest.raises(KeyError):
+            runs.settle(LINKS[1], outcome)
+    assert rows(tmp_path) == {LINKS[0]: row(LINKS[0])}
+
+
+def test_an_undo_brings_the_prior_state_and_tries_back(runs, tmp_path):
+    """posting-intake → Scenario: Undo."""
+    listed(tmp_path, row(LINKS[0], state="unclear", tries=2))
+    runs.settle(LINKS[0], "closed")
+    runs.settle(LINKS[0], None)
+    assert rows(tmp_path) == {LINKS[0]: row(LINKS[0], state="unclear", tries=2)}
+
+
+def test_an_undo_of_an_open_row_changes_nothing_even_while_a_retry_run_holds_the_link(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Undo on two devices: the second undo comes after a retry run
+    took the link, and still succeeds."""
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    runs.settle(LINKS[0], None)
+    entered, release = holding_first(monkeypatch)
+    run_id = runs.start([RunEntry(LINKS[0], "A")], source="paste")
+    assert entered.wait(10)
+    before = rows(tmp_path)
+    runs.settle(LINKS[0], None)
+    assert rows(tmp_path) == before and before[LINKS[0]].state == "waiting"
+    release.set()
+    finished(runs, run_id)
+
+
+def test_a_second_outcome_replaces_the_first(runs, tmp_path):
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    runs.settle(LINKS[0], "unreachable")
+    settled = rows(tmp_path)[LINKS[0]].settled
+    assert settled.outcome == "unreachable" and settled.at > HAND["at"]
+
+
+# --- a run skips a settled link -----------------------------------------------------------------
+
+
+def test_a_hand_settled_link_is_not_fetched_and_its_row_stays_as_it_was(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Scenarios: Hand-settled link in a run (row unchanged, title not
+    overwritten), Skipped as settled (tries and last try unchanged)."""
+    settled_row = row(LINKS[0], settled=HAND)
+    listed(tmp_path, settled_row)
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    state = finished(runs, runs.start([RunEntry(f"{LINKS[0]}?utm_source=mail", "New title")],
+                                      source="paste"))
+    assert seen == [] and rows(tmp_path) == {LINKS[0]: settled_row}
+    assert (settled_row.tries, settled_row.last_tried_at) == (1, EARLIER)
+    assert state["entries"] == [{"url": f"{LINKS[0]}?utm_source=mail", "title": "New title",
+                                 "state": "settled", "settled": {"outcome": "closed"}}]
+
+
+def test_a_run_of_settled_links_only_ends_done_without_a_fetch_a_wait_or_a_row_write(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Run of settled links only."""
+    listed(tmp_path, row(LINKS[0], settled=HAND | {"outcome": "unreachable"}))
+    seen, written, throttled = [], [], []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    real = runs_module._settled
+    monkeypatch.setattr(runs_module, "_settled",
+                        lambda *args, **kwargs: written.append(1) or real(*args, **kwargs))
+    monkeypatch.setattr(runs_module, "host_throttle", SimpleNamespace(
+        set=lambda throttle: throttled.append(throttle), reset=lambda token: None))
+    state = finished(runs, runs.start([RunEntry(LINKS[0], "A")], source="paste"))
+    assert (state["status"], state["done"], state["total"]) == ("done", 1, 1)
+    assert state["entries"][0]["settled"] == {"outcome": "unreachable"}
+    assert seen == written == throttled == []
+
+
+def test_a_pasted_mails_run_fetches_two_and_reports_the_settled_third_with_its_outcome(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Settled link in a pasted mail's run."""
+    listed(tmp_path, row(LINKS[1], settled=HAND))
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add(
+        {LINKS[0]: ("a", None), LINKS[2]: ("c", None)}, seen))
+    state = finished(runs, runs.start([RunEntry(url, f"T{n}") for n, url in enumerate(LINKS)],
+                                      source="paste"))
+    assert [url for url, _, _ in seen] == [LINKS[0], LINKS[2]]
+    assert [e["state"] for e in state["entries"]] == ["stored", "settled", "stored"]
+    assert state["entries"][1]["settled"] == {"outcome": "closed"}
+    assert (state["status"], state["done"], state["total"]) == ("done", 3, 3)
+    assert set(rows(tmp_path)) == {LINKS[1]}  # the stored ones left, the settled row stayed
+
+
+def test_a_link_settled_after_the_pick_list_was_read_is_skipped(runs, tmp_path, monkeypatch):
+    """posting-intake → Requirement: Hand-settled link not fetched (a stale pick list)."""
+    listed(tmp_path, row(LINKS[0]))
+    pick = [RunEntry(LINKS[0], "A")]  # chosen while the row was open
+    runs.settle(LINKS[0], "closed")
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    state = finished(runs, runs.start(pick, source="mailbox"))
+    assert seen == [] and state["entries"][0]["state"] == "settled"
+
+
+def test_a_link_is_fetched_again_after_an_undo(runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Fetched again after undo."""
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    runs.settle(LINKS[0], None)
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({LINKS[0]: ("a", None)}, seen))
+    state = finished(runs, runs.start([RunEntry(LINKS[0], "A")], source="paste"))
+    assert [url for url, _, _ in seen] == [LINKS[0]] and state["entries"][0]["state"] == "stored"
+
+
+def test_a_settled_link_twice_in_one_run_names_the_first_entry(runs, tmp_path, monkeypatch):
+    """posting-intake → Scenario: Settled link twice in one run."""
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    state = finished(runs, runs.start([RunEntry(LINKS[0], "A"),
+                                       RunEntry(f"{LINKS[0]}?utm_source=mail", "B")],
+                                      source="paste"))
+    first, second = state["entries"]
+    assert seen == [] and first["state"] == second["state"] == "settled"
+    assert second["settled"] == {"outcome": "closed"} and second["same_as"] == 0
+    assert state["done"] == 2
+
+
+def test_a_skipped_link_can_be_undone_while_the_run_computes(runs, tmp_path, monkeypatch):
+    """design D3 (2): a settled row is not `waiting`, so the run does not hold its link and
+    the user can undo it; the run still skips it, and the row is not rewritten."""
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    seen = []
+    entered, release = holding_first(monkeypatch, seen)
+    run_id = runs.start([RunEntry(LINKS[1], "B"), RunEntry(LINKS[0], "A")], source="paste")
+    assert entered.wait(10)
+    assert runs._holding()[1] == {runs_module.normalize_url(LINKS[1])}
+    assert next(link for link in runs.unsettled()["links"] if link["url"] == LINKS[0])[
+        "in_run"] is False
+    runs.settle(LINKS[0], None)
+    release.set()
+    state = finished(runs, run_id)
+    assert seen == [LINKS[1]] and state["entries"][1]["state"] == "settled"
+    assert rows(tmp_path) == {LINKS[0]: row(LINKS[0])}
+
+
+def test_a_settled_row_never_turns_waiting_or_not_reached_by_a_run(runs, tmp_path, monkeypatch):
+    """A cancelled run turns the rows it did not reach `not_reached` (`_ended`); a settled row
+    is none of them."""
+    listed(tmp_path, row(LINKS[0], settled=HAND, state="unclear"))
+    entered, release = holding_first(monkeypatch)
+    run_id = runs.start([RunEntry(LINKS[1], "B"), RunEntry(LINKS[0], "A")], source="paste")
+    assert entered.wait(10)
+    assert rows(tmp_path)[LINKS[0]].state == "unclear"
+    runs.cancel(run_id)
+    release.set()
+    finished(runs, run_id)
+    assert rows(tmp_path)[LINKS[0]] == row(LINKS[0], settled=HAND, state="unclear")
+
+
+def test_a_settled_row_sorts_by_its_hand_time_not_its_last_try(runs, tmp_path):
+    listed(tmp_path, row(LINKS[0], last_tried_at=datetime(2026, 11, 21, tzinfo=UTC)),
+           row(LINKS[1], last_tried_at=datetime(2026, 11, 20, tzinfo=UTC),
+               settled=HAND | {"at": datetime(2026, 11, 25, tzinfo=UTC)}),
+           row(LINKS[2], last_tried_at=datetime(2026, 11, 23, tzinfo=UTC)))
+    assert list(shown(runs)) == [LINKS[1], LINKS[2], LINKS[0]]

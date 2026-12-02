@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 from conftest import write_json
+from test_alert_mail import fixture
 from test_api_alert_mails import client, settled
 from test_triage_graph import POLICY_PACK, add_posting
 
@@ -25,7 +26,8 @@ LINKEDIN = "https://www.linkedin.com/jobs/view/4100000101"
 EARLIER = datetime(2026, 11, 20, 9, 0, tzinfo=UTC)
 RATE_LIMITED = [{"step": "plain", "url": A, "outcome": "HTTP 429"}]
 FIELDS = {"url", "title", "source", "state", "tries", "added_at", "last_tried_at", "attempts",
-          "reason", "in_run"}
+          "reason", "settled", "in_run"}
+HAND = {"outcome": "closed", "at": datetime(2026, 11, 30, 9, 0, tzinfo=UTC)}
 
 
 @pytest.fixture
@@ -224,6 +226,115 @@ def test_a_removal_of_a_link_in_the_computing_run_is_409(tmp_path, root, monkeyp
     settled(http, run_id)
 
 
+# --- hand outcomes ----------------------------------------------------------------------------
+
+
+def patch(http, url: str, outcome):
+    return http.request("PATCH", "/unsettled-links", json={"url": url, "outcome": outcome})
+
+
+def test_a_set_answers_the_list_with_the_outcome_and_an_undo_without(tmp_path, root):
+    """posting-intake → Scenarios: Not read link set closed, Undo; the file holds no sender,
+    subject or mail text."""
+    update_mailbox_account(root, "imap.example.org", 993, "name@example.org")
+    before = (root / "mailbox.json").read_bytes()
+    listed(root, row(A), row(B, last_tried_at=datetime(2026, 11, 21, tzinfo=UTC)))
+    http = client(tmp_path, root)
+    answer = patch(http, A, "closed")
+    assert answer.status_code == 200 and set(answer.json()) == {"links"}
+    by_url = {link["url"]: link for link in answer.json()["links"]}
+    assert set(by_url[A]) == FIELDS and by_url[B]["settled"] is None
+    assert by_url[A]["settled"]["outcome"] == "closed" and by_url[A]["state"] == "unread"
+    assert http.get("/unsettled-links").json()["links"][0]["url"] == A  # by `settled.at`
+    assert set(read_unsettled_links(root).links[0].model_dump()) == FIELDS - {"in_run"}
+    assert (root / "mailbox.json").read_bytes() == before
+    undone = patch(http, A, None)
+    assert undone.status_code == 200
+    assert {link["url"]: link["settled"] for link in undone.json()["links"]} == {A: None, B: None}
+    assert rows_of(root)[A] == row(A)
+
+
+def rows_of(root) -> dict[str, UnsettledLink]:
+    return {r.url: r for r in read_unsettled_links(root).links}
+
+
+def test_a_set_of_an_unknown_link_is_404(tmp_path, root):
+    listed(root, row(A))
+    answer = patch(client(tmp_path, root), B, "closed")
+    assert answer.status_code == 404 and answer.json()["error"] == "not found"
+
+
+def test_a_set_of_a_link_in_the_computing_run_is_409(tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Link still in the run."""
+    entered, release = holding(monkeypatch)
+    http = client(tmp_path, root)
+    run_id = http.post("/alert-mails/runs", json={"entries": [{"url": A, "title": "A"}]}
+                       ).json()["run_id"]
+    assert entered.wait(10)
+    answer = patch(http, A, "unreachable")
+    assert answer.status_code == 409 and answer.json()["error"] == "link in run"
+    release.set()
+    settled(http, run_id)
+
+
+@pytest.mark.parametrize("body", [{"url": A, "outcome": "stored"}, {"url": A},
+                                  {"url": A, "outcome": "closed", "extra": 1},
+                                  {"outcome": "closed"}, {"url": "", "outcome": "closed"}])
+def test_another_outcome_or_body_is_422(tmp_path, root, body):
+    listed(root, row(A))
+    answer = client(tmp_path, root).request("PATCH", "/unsettled-links", json=body)
+    assert answer.status_code == 422 and answer.json()["error"] == "invalid request"
+    assert rows_of(root) == {A: row(A)}
+
+
+def test_a_get_serves_the_hand_outcome_of_a_settled_row(tmp_path, root):
+    listed(root, row(A, settled=HAND), row(B))
+    links = {link["url"]: link for link in client(tmp_path, root).get(
+        "/unsettled-links").json()["links"]}
+    assert links[A]["settled"] == {"outcome": "closed", "at": "2026-11-30T09:00:00Z"}
+    assert links[B]["settled"] is None
+
+
+def digest(http) -> list[dict]:
+    """The entries `POST /alert-mails/preview` answers for the linkedin digest fixture."""
+    answer = http.post("/alert-mails/preview", json={"html": fixture("linkedin-digest.html")})
+    assert answer.status_code == 200, answer.text
+    return answer.json()["entries"]
+
+
+def test_the_preview_marks_a_settled_link_and_a_run_skips_it(tmp_path, root, monkeypatch):
+    """posting-intake → Scenarios: Pasted mail with a settled link, Settled link in a pasted
+    mail's run."""
+    http = client(tmp_path, root)
+    first, second, *_ = digest(http)
+    listed(root, row(first["url"], settled=HAND))
+    marked = digest(http)
+    assert [entry["settled"] for entry in marked][:2] == [{"outcome": "closed"}, None]
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", lambda intake, url, **kw: (
+        seen.append(url) or "p", None, None, []))
+    state = run(http, [{"url": first["url"], "title": "A"}, {"url": second["url"], "title": "B"}])
+    assert seen == [second["url"]]
+    assert [(e["state"], e.get("settled")) for e in state["entries"]] == [
+        ("settled", {"outcome": "closed"}), ("stored", None)]
+    assert state["done"] == 2
+
+
+def test_an_unreadable_list_shows_the_pick_list_unmarked_and_refuses_the_run(
+        tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Unreadable list at the preview."""
+    http = client(tmp_path, root)
+    (root / "unsettled-links.json").write_text('{"schema_version": "1", "links": [{}]}')
+    entries = digest(http)
+    assert len(entries) == 6 and [entry["settled"] for entry in entries] == [None] * 6
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", lambda *args, **kw: seen.append(args))
+    answer = http.post("/alert-mails/runs", json={"entries": [
+        {"url": entries[0]["url"], "title": "A"}]})
+    assert answer.status_code == 503 and answer.json()["error"] == "unsettled links unreadable"
+    assert seen == []
+
+
 # --- an unreadable list -----------------------------------------------------------------------
 
 
@@ -238,8 +349,8 @@ def refuse_list_writes(monkeypatch) -> None:
     monkeypatch.setattr(writer_module, "_replace", refusing)
 
 
-@pytest.mark.parametrize("call", ["list", "remove", "run", "remove: write fails",
-                                  "run: write fails"])
+@pytest.mark.parametrize("call", ["list", "remove", "run", "settle", "remove: write fails",
+                                  "run: write fails", "settle: write fails"])
 def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypatch, call):
     """posting-intake → Scenarios: Invalid list file, List cannot be written."""
     if call.endswith("write fails"):
@@ -253,6 +364,7 @@ def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypa
     http = client(tmp_path, root)
     answer = {"list": lambda: http.get("/unsettled-links"),
               "remove": lambda: delete(http, A),
+              "settle": lambda: patch(http, A, "closed"),
               "run": lambda: http.post("/alert-mails/runs",
                                        json={"entries": [{"url": A, "title": "A"}]})}[call]()
     assert answer.status_code == 503, answer.text

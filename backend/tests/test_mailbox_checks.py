@@ -10,21 +10,23 @@ from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes, policy
 
 import pytest
-from conftest import SpacingClock
+from conftest import SpacingClock, write_json
 from cryptography.fernet import Fernet
 from fake_imap import FakeFolder, FakeImap, FakeMail, build_mail
 from test_alert_mail import NoGuard, Untouchable, fixture
+from test_triage_graph import POLICY_PACK
 
 from jobadvaisor import mailbox_secret
 from jobadvaisor.data.loader import DataRepositoryError
-from jobadvaisor.data.models import Folders, MailRecord, MailRef
+from jobadvaisor.data.models import Folders, MailRecord, MailRef, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import (
     read_mailbox,
     read_unsettled_links,
     update_mailbox,
     update_mailbox_account,
+    update_unsettled_links,
 )
-from jobadvaisor.intake import mailbox
+from jobadvaisor.intake import alert_mail, mailbox
 from jobadvaisor.intake.alert_mail import FinderError
 from jobadvaisor.intake.alert_runs import AlertRunBusyError, AlertRuns, RunEntry
 from jobadvaisor.intake.mailbox import imap_errors
@@ -1307,6 +1309,63 @@ def test_the_same_posting_in_three_mails_is_offered_in_the_first_only(root):
     expected = {"key": "0", "sender": "jobs@example.org", "subject": "Subject 1"}
     assert entry_of(second)["offered_in"] == expected
     assert entry_of(third)["offered_in"] == expected and "offered_in" not in entry_of(third, 1)
+
+
+# --- a hand-settled link in a pick list (design 169 D4) -----------------------------------
+
+SETTLED_A = "https://www.linkedin.com/jobs/view/4100000123"
+SETTLED_B = "https://www.linkedin.com/jobs/view/4100000456"
+
+
+def settled_in(root, *links: tuple[str, str]) -> None:
+    """Write the unsettled links list with one row settled by hand per `(url, outcome)`."""
+    rows = [UnsettledLink.model_validate({
+        "url": url, "title": "Old title", "source": "mailbox", "state": "unread", "tries": 1,
+        "added_at": DAY, "settled": {"outcome": outcome, "at": DAY}}) for url, outcome in links]
+    update_unsettled_links(root, lambda current: UnsettledLinks(schema_version="1", links=rows))
+
+
+def with_real_finder(root, fake, **options) -> MailboxChecks:
+    """A check over `fake` that reads its mails with the real `alert_mail.preview`."""
+    write_json(root / "profile.json", {"schema_version": "1", "summary": "Developer"})
+    write_json(root / "policy-pack.json", POLICY_PACK)
+    return make(root, fake, alert_mail.preview, **options)
+
+
+def digest_of(*links: str) -> str:
+    return "\n".join(f"Role {n}\n{link}" for n, link in enumerate(links))
+
+
+def test_a_mailbox_check_marks_a_settled_link_with_its_outcome(root):
+    """posting-intake → Scenario: Mailbox check with a settled link."""
+    settled_in(root, (SETTLED_A, "unreachable"))
+    state = run(with_real_finder(root, imap(mail(1, digest_of(SETTLED_A, SETTLED_B)))))
+    first, second = state["mails"][0]["preview"]["entries"]
+    assert (first["url"], first["settled"]) == (SETTLED_A, {"outcome": "unreachable"})
+    assert (second["url"], second["settled"]) == (SETTLED_B, None)
+
+
+def test_a_settled_link_in_two_mails_is_marked_in_each_and_offered_in_neither(root):
+    """posting-intake → Scenario: Settled link in two mails; the link that is not settled
+    still names the first mail."""
+    settled_in(root, (SETTLED_A, "closed"))
+    both = digest_of(SETTLED_A, SETTLED_B)
+    state = run(with_real_finder(root, imap(mail(1, both), mail(2, both + "\n"))))
+    first, second = (m["preview"]["entries"] for m in state["mails"])
+    assert [e["settled"] for e in first] == [{"outcome": "closed"}, None]
+    assert [e["settled"] for e in second] == [{"outcome": "closed"}, None]
+    assert "offered_in" not in first[0] and "offered_in" not in second[0]
+    assert second[1]["offered_in"]["key"] == "0"
+
+
+def test_a_settled_oversized_mail_read_on_request_is_marked(root):
+    settled_in(root, (SETTLED_A, "closed"))
+    checks = with_real_finder(root, imap(mail(1, digest_of(SETTLED_A, SETTLED_B) + "\n" + HUGE),
+                                    mail(2)))
+    check_id = checks.start()
+    settle(checks, check_id)
+    read = checks.read_oversized(check_id, "0")
+    assert [e["settled"] for e in read["preview"]["entries"]] == [{"outcome": "closed"}, None]
 
 
 def test_a_link_offered_twice_inside_one_mail_is_not_marked(root):

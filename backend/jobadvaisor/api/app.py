@@ -79,6 +79,7 @@ from jobadvaisor.intake.ladder import login_wall_hosts
 from jobadvaisor.intake.mailbox import MailboxError
 from jobadvaisor.intake.mailbox import connect as connect_to_mailbox
 from jobadvaisor.intake.postings import (
+    HandSettledError,
     Intake,
     NoPostingTextError,
     NotFlaggedError,
@@ -173,6 +174,17 @@ class UnsettledLinkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: StrictStr = Field(min_length=1)
+
+
+class SettleBody(BaseModel):
+    """`PATCH /unsettled-links` body: the `url` of the row and its hand `outcome`, `closed` or
+    `unreachable`, or `null` to undo it. `outcome` has no default, so a body without it is
+    refused (422)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: StrictStr = Field(min_length=1)
+    outcome: Literal["closed", "unreachable"] | None
 
 
 class MailboxBody(BaseModel):
@@ -691,7 +703,11 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         the attempts, so the user can paste or upload, and `closed` true when the link is gone
         (404, 410, a closed redirect or notice) and no other source holds the posting. A page
         that shows a closed notice beside its posting text is stored with the availability
-        closed."""
+        closed. A `url` that the user settled by hand is not fetched, also with `force`: 409
+        `{error: "settled by hand", detail, settled: {outcome}}` (`outcome` `closed` or
+        `unreachable`); one that is stored as a posting answers that posting first. 503
+        `unsettled links unreadable` while the list of unsettled links cannot be read (a `url`
+        only; nothing fetched)."""
         given = [value for value in (text and text.strip(), url and url.strip(), file) if value]
         if len(given) != 1:
             return problem(422, "invalid request", "submit exactly one of text, url or file")
@@ -715,6 +731,10 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return JSONResponse({
                 "error": "posting not found", "detail": NOT_FOUND_DETAIL,
                 "attempts": error.attempts, "closed": error.closed}, status_code=422)
+        except HandSettledError as error:
+            return settled_by_hand(error)
+        except DataRepositoryError as error:  # the list of unsettled links, read for a link
+            return unsettled_unreadable(error)
         except NoPostingTextError as error:
             return problem(422, "no posting text", str(error))
         return stored_answer(posting_id, posting, duplicate, attempts)
@@ -728,7 +748,11 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         its link added),
         `{"url", "outcome": "closed" | "failed", "detail", "attempts"?}` for the others
         (`closed`: the link is gone and no other source holds the posting), which never stop
-        the rest. 422 for an empty list or a non-string."""
+        the rest. A link that the user settled by hand is not fetched:
+        `{"url", "outcome": "settled", "settled": {"outcome": "closed" | "unreachable"}}`; a
+        stored one is a duplicate first. While the list of unsettled links cannot be read, each
+        entry is `failed` with that problem as `detail`. 422 for an empty list or a
+        non-string."""
         results = []
         for url in (entry.strip() for entry in body.urls):
             try:
@@ -739,6 +763,12 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                 if duplicate is not None:
                     result |= {"outcome": "duplicate", "duplicate_by": duplicate.reason}
                 results.append(result)
+            except HandSettledError as error:
+                results.append({"url": url, "outcome": "settled",
+                                "settled": {"outcome": error.outcome}})
+            except DataRepositoryError as error:  # the list of unsettled links, read for a link
+                results.append({"url": url, "outcome": "failed",
+                                "detail": unsettled_problems(error)})
             except PostingNotFoundError as error:
                 results.append({"url": url, "outcome": "closed" if error.closed else "failed",
                                 "detail": NOT_FOUND_DETAIL, "attempts": error.attempts})
@@ -794,7 +824,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def read_import(import_id: str) -> dict:
         """An import's `status` (running, done, failed), `error` (exception type name, else
         null), `total` entries, how many are `done` and the `counts` per outcome (imported,
-        duplicate, skipped_status, skipped_gone, failed). `not_imported` lists in list order
+        duplicate, skipped_status, skipped_gone, skipped_settled, failed; `skipped_settled`: the
+        link is settled by hand, so it was not fetched). `not_imported` lists in list order
         each entry that was skipped or failed: `{row, url|null, outcome, reason}`, `row` being
         its cells except the link joined with " · ". `conflicts`: stored postings whose status
         differs from the list's, `[{posting_id, title, company, status, list_status}]`
@@ -808,8 +839,12 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     @app.post("/alert-mails/preview")
     def preview_alert_mail(body: AlertMailBody) -> dict:
         """The postings a pasted alert mail lists, nothing fetched: `{entries: [{url, title,
-        duplicate: {posting_id, title} | null, login_walled, ambiguous}], read_by,
-        unread_hosts: [{host, links}], held, model_skipped, screening, truncated}`. 502
+        duplicate: {posting_id, title} | null, settled: {outcome} | null, login_walled,
+        ambiguous}], read_by, unread_hosts: [{host, links}], held, model_skipped, screening,
+        truncated}`. `settled` says the user settled the link by hand (`outcome` `closed` or
+        `unreachable`); it is `null` for an entry with a `duplicate` (a stored link reads as
+        stored) and for every entry while the list of unsettled links cannot be read (the run
+        start then answers 503 `unsettled links unreadable`). 502
         `screening failed` or `finder failed` (the user can retry); 422 `invalid request` for
         an empty paste or a part over 2,000,000 characters."""
         try:
@@ -819,20 +854,32 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return problem(502, str(error), "reading the mail failed; try again")
         return answer | {"screening": intake.guard.classifier is not None}
 
+    def unsettled_problems(error: DataRepositoryError) -> str:
+        """The loader's problems of `unsettled-links.json` on one line; any other file's error
+        propagates (an internal error)."""
+        if not error.problems[0].startswith(str(UNSETTLED_LINKS_FILE)):
+            raise error
+        return "; ".join(error.problems)
+
     def unsettled_unreadable(error: DataRepositoryError) -> JSONResponse:
         """503 `unsettled links unreadable` with the loader's problems on one line as `detail`,
         for a `DataRepositoryError` of `unsettled-links.json`; any other file's error
         propagates (an internal error)."""
-        if not error.problems[0].startswith(str(UNSETTLED_LINKS_FILE)):
-            raise error
-        return problem(503, "unsettled links unreadable", "; ".join(error.problems))
+        return problem(503, "unsettled links unreadable", unsettled_problems(error))
+
+    def settled_by_hand(error: HandSettledError) -> JSONResponse:
+        """409 `settled by hand` with `settled: {outcome}` (`closed` or `unreachable`)."""
+        return JSONResponse({"error": "settled by hand", "detail": str(error),
+                             "settled": {"outcome": error.outcome}}, status_code=409)
 
     @app.post("/alert-mails/runs", status_code=202)
     def start_alert_run(body: AlertRunBody) -> dict:
         """Add the chosen entries in the background, each link cleaned again first; answers
         `{run_id}` at once. Every link waits in the list of unsettled links from the start; one
         new to it is listed with the body's `source`, one already listed keeps its row (a retry
-        from the list posts its rows' links without `source`). 409 `{error: "alert run in
+        from the list posts its rows' links without `source`). A link the user settled by hand
+        keeps its row unchanged, is not fetched and shows as `state: "settled"` in the run.
+        409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
         `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `unsettled links
         unreadable` (nothing started)."""
@@ -850,10 +897,30 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def list_unsettled_links() -> dict:
         """The links alert runs could not settle (`AlertRuns.unsettled`): `{links: [{url, title,
         source, state, tries, added_at, last_tried_at, attempts: [{step, outcome}], reason,
-        in_run}], run_id}`, newest activity first; `run_id` names the computing alert run, or
-        null. Never a sender, subject or mail text. 503 `unsettled links unreadable`."""
+        settled: {outcome, at} | null, in_run}], run_id}`, newest activity first (a row settled
+        by hand by its `settled.at`); `run_id` names the computing alert run, or null. Never a
+        sender, subject or mail text. 503 `unsettled links unreadable`."""
         try:
             return alert_runs.unsettled()
+        except DataRepositoryError as error:
+            return unsettled_unreadable(error)
+
+    @app.patch("/unsettled-links")
+    def settle_unsettled_link(body: SettleBody) -> dict:
+        """Set (`outcome` `closed` or `unreachable`) or undo (`null`) the hand outcome of the
+        row of `{url, outcome}` and answer `{links}` as `GET` does (the link goes in the body,
+        as for `DELETE`). A later outcome replaces an earlier one, an undo of an open row
+        changes nothing, and a row keeps its state, tries and attempts. Changes no posting and
+        no mail mark. 404 `not found` without a row, 409 `link in run` for a link the computing
+        run has not ended (an undo of an open row is accepted), 422 `invalid request` for
+        another outcome, 503 `unsettled links unreadable`."""
+        try:
+            alert_runs.settle(body.url, body.outcome)
+            return {"links": alert_runs.unsettled()["links"]}
+        except KeyError:
+            return problem(404, "not found", f"{body.url} is not in the list")
+        except LinkInRunError as error:
+            return problem(409, "link in run", str(error))
         except DataRepositoryError as error:
             return unsettled_unreadable(error)
 
@@ -877,8 +944,10 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def read_alert_run(run_id: str) -> dict:
         """A run's state (`AlertRuns.read`): `{run_id, status, error, cancel_requested, total,
         done, entries: [{url, title, state, posting_id?, duplicate_by?, similarity?, attempts?,
-        unclear?, reason?, same_as?}]}`; `status` is running, done, cancelled or failed. 404 for an
-        unknown run (state is in memory, a restart forgets it)."""
+        unclear?, reason?, same_as?, settled?}]}`; `status` is running, done, cancelled or
+        failed. An entry is `state: "settled"` with `settled: {outcome}` when the user settled
+        its link by hand before the run started: it was not fetched and counts in `done`. 404
+        for an unknown run (state is in memory, a restart forgets it)."""
         return alert_runs.read(run_id) or problem(404, "not found", f"no alert run {run_id}")
 
     @app.post("/alert-mails/runs/{run_id}/cancel", status_code=202)
