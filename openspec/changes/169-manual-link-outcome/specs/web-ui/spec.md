@@ -109,7 +109,7 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 - **THEN** the rows of the links still waiting in that run show „Von Hand erledigen“ disabled, and their info icon says that the run still has to fetch the link
 
 ### Requirement: Set an unsettled link's outcome by hand
-„Von Hand erledigen“ SHALL be a button with a flag icon that opens a menu. The menu SHALL ask what the user saw on opening the link, SHALL say that no run fetches the link again afterwards, and SHALL offer „Stelle geschlossen“ and „Seite nicht erreichbar“. Choosing one SHALL set the outcome at once, without a confirm step, move the row into „Von dir erledigt“ and announce it. The menu SHALL work by keyboard.
+„Von Hand erledigen“ SHALL be a button with a flag icon that opens a menu. The menu SHALL ask what the user saw on opening the link, SHALL say that the app does not fetch the link again afterwards, and SHALL offer „Stelle geschlossen“ and „Seite nicht erreichbar“. Choosing one SHALL set the outcome at once, without a confirm step, move the row into „Von dir erledigt“ and announce it. The menu SHALL work by keyboard.
 
 #### Scenario: Set closed by keyboard
 - **WHEN** the user tabs to „Von Hand erledigen“ of a row, opens the menu with Enter and chooses „Stelle geschlossen“ with the arrow keys and Enter
@@ -117,7 +117,7 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 
 #### Scenario: Side effect named
 - **WHEN** the user opens the menu of „Von Hand erledigen“
-- **THEN** the menu says that no run fetches the link again afterwards
+- **THEN** the menu says that the app does not fetch the link again afterwards
 
 ### Requirement: Links settled by hand
 „Offene Links“ SHALL list the hand-settled links below the open links, newest first, in a section „Von dir erledigt (n)“. The section SHALL be collapsed at first. A row SHALL show the outcome („Geschlossen“ or „Nicht erreichbar“), the title, the link, the source and „von dir erledigt <date>“. The view SHALL show no section when no link is settled by hand.
@@ -131,11 +131,11 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 - **THEN** „Offene Links“ shows no section „Von dir erledigt“
 
 ### Requirement: Text of the section of settled links
-The section „Von dir erledigt“ SHALL say that no run fetches its links again, even when a mail offers them, and that the app still fetches such a link when the user enters it by hand.
+The section „Von dir erledigt“ SHALL say that the app fetches its links on no path again, neither from a mail nor when the user enters one, until the user undoes the outcome.
 
 #### Scenario: Section text
 - **WHEN** the user opens the section „Von dir erledigt“
-- **THEN** its text says that no run fetches these links again and that a link entered by hand is still fetched
+- **THEN** its text says that the app fetches these links on no path again until the user undoes the outcome
 
 ### Requirement: Undo a hand outcome in the list
 Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL move the link back to the open links with its previous state, at once, without a confirm step, and announce it. The button SHALL span the width below the row's text on a phone.
@@ -176,3 +176,18 @@ The run view SHALL show the row of a skipped hand-settled link with „Von dir a
 #### Scenario: Run that skipped a link
 - **WHEN** a run skipped a link that was set to „nicht erreichbar“ by hand
 - **THEN** its row says „Von dir als nicht erreichbar markiert, nicht abgerufen“ with a link to „Offene Links“
+
+### Requirement: Hand-settled link entered in „Anzeige hinzufügen“
+„Anzeige hinzufügen“ SHALL answer a hand-settled link with „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“ and the link „In „Offene Links“ ansehen“: for one link, and in the row of that link among several links. The list import SHALL count such entries as „Übersprungen (von dir erledigt)“.
+
+#### Scenario: One settled link added
+- **WHEN** the user adds a link as one link that is set to „geschlossen“ by hand
+- **THEN** the view shows „Von dir als geschlossen markiert“ with a link to „Offene Links“, and no posting
+
+#### Scenario: Settled link among several links
+- **WHEN** the user adds three links, one of them set to „nicht erreichbar“ by hand
+- **THEN** that link's row says „Von dir als nicht erreichbar markiert“ with a link to „Offene Links“
+
+#### Scenario: Settled link in a list import
+- **WHEN** a list import ends with two hand-settled entries
+- **THEN** the import's counts show „Übersprungen (von dir erledigt)“ with 2

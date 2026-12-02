@@ -11,8 +11,8 @@ This change implements [#169 (Unsettled links, step 2: set a link's outcome by h
 ## What Changes
 
 - **Set an outcome by hand.** Each open row in „Offene Links“ gets a third button, „Von Hand erledigen ▾“. Its menu offers „Stelle geschlossen“ and „Seite nicht erreichbar“. One click sets the outcome. Both outcomes have the same effect and differ only in their label. The button works on every open row, whatever its state, because the user has seen the page.
-- **No run fetches the link again.** Alert runs from a mailbox check, a pasted mail or a retry skip the link and report it as settled by hand. Pick lists show it as „Von dir als … markiert“, locked, with a link to „Offene Links“. A stored link still shows „Schon gespeichert“. The menu names this side effect.
-- **Links entered by hand are still fetched.** The app fetches a hand-settled link when the user enters it as one link, as several links or in a list import. The section „Von dir erledigt“ names this exception.
+- **The app does not fetch the link again, on any path.** Alert runs from a mailbox check, a pasted mail or a retry skip the link and report it as settled by hand. Pick lists show it as „Von dir als … markiert“, locked, with a link to „Offene Links“. „Anzeige hinzufügen“ refuses it too, for one link, several links and a list import, and shows the same mark and link. A stored link still shows „Schon gespeichert“. The menu names this side effect.
+- **No exception for links entered by hand.** Long links are hard to recognise, so a link the user enters again is usually one the user has forgotten. The mark reminds the user of the earlier finding. To fetch the link anyway, the user undoes the outcome in „Offene Links“.
 - **Undo.** Hand-settled links move into the section „Von dir erledigt (n)“ below the open links. The section is collapsed at first. Each of its rows has „Rückgängig“, which puts the link back with its previous state. The next run that takes the link fetches it again.
 - **Counts.** The head of „Offene Links“ reads „3 offene Links · 2 von dir erledigt“, and its second part opens the section. The badges and „Alle erneut versuchen“ count open links only.
 - **Storage.** The app stores the outcome and its time on the link's row in `unsettled-links.json`. The row keeps its last state. The row holds no mail text, sender or subject, as before.
@@ -26,7 +26,6 @@ The user approved the design on 2026-12-02: [Offene Links: Ausgang von Hand (#16
 - Links that a run judges closed: [#166 (Unsettled links, step 4: remember links a run judged closed)](https://github.com/therealmodbom/jobadvaisor/issues/166). The change for #166 fills the field that this change builds.
 - Retrying a single link ([#183 (Unsettled links, step 3: try a link again)](https://github.com/therealmodbom/jobadvaisor/issues/183)), recommending removal ([#187](https://github.com/therealmodbom/jobadvaisor/issues/187)), random retry order ([#188](https://github.com/therealmodbom/jobadvaisor/issues/188)).
 - Setting the outcome in the run view. The run view keeps its link „Offene Links ansehen“.
-- Refusing a hand-settled link when the user types it in. Its row stays settled until the user undoes it, even if the app stores the link.
 - Changing an outcome in one step. The user undoes it and chooses again.
 - Removing a settled link in the view. Its row offers only „Rückgängig“. The API still accepts the removal, and a later run then fetches the link again.
 - Left-aligned buttons in other views.
@@ -42,10 +41,10 @@ None.
 - `data-repository`: adds „Hand outcome stored on an unsettled link's row“.
 - `posting-intake`:
   - Modifies „Unsettled links kept in a list“ (a run leaves a hand-settled row alone) and „Tries of an unsettled link“ (a skipped link counts no try).
-  - Adds „Outcome of an unsettled link set by hand“, „Hand-settled link not fetched by an alert run“, „Hand-settled link marked in a pick list“, „Pick list while the unsettled links list is unreadable“ and „Hand outcome undone“.
+  - Adds „Outcome of an unsettled link set by hand“, „Hand-settled link not fetched by an alert run“, „Hand-settled link entered by hand“, „Hand-settled link marked in a pick list“, „Pick list while the unsettled links list is unreadable“ and „Hand outcome undone“.
 - `web-ui`:
   - Modifies „Row of an unsettled link“ and „Remove an unsettled link“ (open rows only), „Count of unsettled links“ (settled links not counted), „Try unsettled links again“ (settled links not sent) and „Filter an alert run by outcome“ (one more filter).
-  - Adds „Buttons of an open unsettled link's row“ (third button, alignment), „Set an unsettled link's outcome by hand“, „Links settled by hand“, „Text of the section of settled links“, „Undo a hand outcome in the list“, „Head of the unsettled links tab“, „Hand-settled entry in the pick list“ and „Hand-settled entry in a run“.
+  - Adds „Buttons of an open unsettled link's row“ (third button, alignment), „Set an unsettled link's outcome by hand“, „Links settled by hand“, „Text of the section of settled links“, „Undo a hand outcome in the list“, „Head of the unsettled links tab“, „Hand-settled entry in the pick list“, „Hand-settled entry in a run“ and „Hand-settled link entered in „Anzeige hinzufügen““.
 
 ## Impact
 
@@ -54,7 +53,8 @@ None.
   - `data/models.py`: `UnsettledLink.settled` (`{outcome, at}` or null).
   - `intake/alert_runs.py`: `_taken` leaves settled rows alone and reports their keys; `start` marks those entries settled in the run state, and `_run` skips them; `AlertRuns.settle(url, outcome)` sets or clears the outcome in one change, guarded like `remove`; `unsettled()` serves `settled`.
   - `intake/alert_mail.py`: `preview` marks entries whose link is settled by hand.
-  - `api/app.py`: `PATCH /unsettled-links`; the preview and run answers carry the new fields.
-- **Frontend:** `views/UnsettledLinksView.tsx` (menu, section, head), `lib/unsettled-links.ts` (count), `components/alert-pick.tsx` and `lib/alert.ts` (pick-list mark and lock), `components/alert-run.tsx` and `lib/alert-run.ts` (run row and filter), `api.ts`.
+  - `intake/postings.py`: `add_from_url` refuses a hand-settled link before any fetch; `intake/imports.py` counts it as a new outcome.
+  - `api/app.py`: `PATCH /unsettled-links`; the preview and run answers carry the new fields; `POST /postings` and `POST /postings/batch` answer a hand-settled link.
+- **Frontend:** `views/UnsettledLinksView.tsx` (menu, section, head), `lib/unsettled-links.ts` (count), `components/alert-pick.tsx` and `lib/alert.ts` (pick-list mark and lock), `components/alert-run.tsx` and `lib/alert-run.ts` (run row and filter), `views/IntakeView.tsx` (one link, several links) and `views/ImportView.tsx` (count), `api.ts`.
 - **Docs:** ADR 0022 (the app stores the hand outcome on the unsettled link's row, not in a posting); `AGENTS.md` „Current state“.
-- **Tests:** backend tests for the model, `AlertRuns` (settle, undo, skip, guard), `preview` and the route; frontend tests for the view, count, pick list and run row; the e2e walkthrough of „Offene Links“ (set, undo, phone layout at 390 px).
+- **Tests:** backend tests for the model, `AlertRuns` (settle, undo, skip, guard), `preview`, `add_from_url`, the import and the routes; frontend tests for the view, count, pick list, run row and the results of „Anzeige hinzufügen“; the e2e walkthrough of „Offene Links“ (set, undo, phone layout at 390 px).

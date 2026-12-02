@@ -13,11 +13,11 @@ Why the outcome lives on the row and not in a posting: [ADR 0022](../../../docs/
 **Goals:**
 - Runs, pick lists and the list view read one field, the row's `settled`, to decide whether a link is settled by hand.
 - The run itself refuses to fetch a settled link, so a stale pick list, a forced store from the run view or a direct API call cannot fetch it either.
+- Every path that takes a link refuses a hand-settled one, including the paths of „Anzeige hinzufügen“.
 - The change for #166 (Unsettled links, step 4: remember links a run judged closed) can fill the same field without a format change.
 
 **Non-Goals:**
 - A source of the outcome on the row (hand or run): the change for #166 adds it with a default, since every outcome before it is set by hand.
-- Any change to the paths the user types links into.
 
 ## Decisions
 
@@ -58,6 +58,17 @@ A run whose every entry is settled ends `done` at once. Rejected: dropping the s
 - **Mailbox offers:** `MailboxChecks._marked_offered` leaves a settled entry out of `check.offers`, as it does an ambiguous one, so a later mail with the same link shows its own settled mark instead of „Auch in der Mail von …“.
 - **Stale pick list:** a pick list keeps the mark it showed when the app read the mail, even if the user settles or undoes the link afterwards. D3 enforces the outcome: the run skips and reports a chosen link that is settled when the run starts.
 
+### D4a Links entered by hand
+
+The three paths of „Anzeige hinzufügen“ that take a link all call `add_from_url` (`POST /postings`, `POST /postings/batch`, `import_entry`), so the check sits there once:
+
+- `add_from_url` reads the list after its duplicate check and before `find_posting`. It raises `HandSettledError(outcome)` for a hand-settled link, also with `allow_text_duplicate`. A link that is stored as a posting returns that posting first, as today.
+- An unreadable list raises the `DataRepositoryError` of `read_unsettled_links`. Rejected: fetching the link anyway. The app would then fetch a link that the user settled, which is what the change prevents.
+- `POST /postings` answers 409 `settled by hand` with `settled: {outcome}`, and 503 `unsettled links unreadable` for an unreadable list.
+- `POST /postings/batch` gives the entry `outcome: "settled"` with `settled: {outcome}`, or `failed` with the 503's detail for an unreadable list.
+- `import_entry` returns the new outcome `skipped_settled` (in `OUTCOMES` and `NOT_IMPORTED`) with the outcome's German word as reason, or `failed` for an unreadable list.
+- `add_entry` of an alert run never sees `HandSettledError`: D3 marks a settled entry before the run fetches anything, and the guard of D2 keeps a held link from becoming settled. A list that turns unreadable during a run fails the entry through `add_entry`'s catch-all, with the exception's type name as reason.
+
 ### D5 API
 
 - `PATCH /unsettled-links` with the body `{url, outcome}`, `outcome` `"closed"`, `"unreachable"` or `null`, answers `{links}` as `DELETE` does. Errors: 404 `not found`, 409 `link in run`, 422 for another outcome, 503 `unsettled links unreadable`. One route serves set and undo, since both change one field of one row. The request carries the link in the body, as for `DELETE`.
@@ -77,15 +88,16 @@ The approved design is the canvas [Offene Links: Ausgang von Hand (#169)](https:
   - **Layout:** a local class for the stacked buttons, `ROW_BUTTON` plus `sm:w-full justify-start text-left`, and the column `sm:w-[220px]` (was 190 px). `ROW_BUTTON` itself stays, since the pick list and the run view use it for single buttons.
 - **`lib/unsettled-links.ts`:** `countOf` leaves settled rows out; the type gains `settled`. „Alle erneut versuchen (n)“ sends the open rows only.
 - **Pick list (`lib/alert.ts`, `components/alert-pick.tsx`):** `locked` and `preselected` treat `settled` as locked. The row shows the badge „Von dir als geschlossen markiert“ or „… nicht erreichbar markiert“ and the link „In „Offene Links“ ansehen“ to `#/offene-links`, right after the „Schon gespeichert“ branch, so the row shows it instead of the `offered_in`, `ambiguous` or `login_walled` mark. Its reason text (the `<span id={why}>` that the checkbox names) says the link is settled by hand.
+- **„Anzeige hinzufügen“ (`views/IntakeView.tsx`, `views/ImportView.tsx`):** `IntakeResult` shows the mark „Von dir als … markiert“ and „In „Offene Links“ ansehen“ for a 409 `settled by hand`, without a posting. The batch result's `OUTCOMES` gains `settled` with the same mark and link per row. `ImportView` adds the count „Übersprungen (von dir erledigt)“ for `skipped_settled`.
 - **Run view (`lib/alert-run.ts`, `components/alert-run.tsx`):** `OUTCOMES` gains `{id: "settled", word: "von dir erledigt"}` last, `outcomeOf` maps the state, `ended` includes it. `RunRow` shows a neutral row with „Von dir als … markiert, nicht abgerufen“ and the link to „Offene Links“.
 
 ### D7 Evaluation
 
-No LLM-backed behavior changes, so no eval. Regression tests only: the model and schema, `AlertRuns.settle`, the skip in `start`/`_run`/`read`, `preview`'s mark, the routes, the view, count, pick list and run row, and the e2e walkthrough.
+No LLM-backed behavior changes, so no eval. Regression tests only: the model and schema, `AlertRuns.settle`, the skip in `start`/`_run`/`read`, `preview`'s mark, `add_from_url` and the import, the routes, the view, count, pick list, run row and the results of „Anzeige hinzufügen“, and the e2e walkthrough.
 
 ## Risks / Trade-offs
 
-- **A stored link whose row stays settled.** The app fetches a link that the user types in and may store it, while the link's row stays under „Von dir erledigt“. → Accepted (proposal, Non-goals); the user undoes or ignores it, and no run fetches it.
+- **A link the user wants after all.** The app refuses a hand-settled link on every path. → The mark links to „Offene Links“, where „Rückgängig“ opens the link again.
 - **A stale pick list shows a link as open.** → D3 skips it in the run and reports why.
 - **Rollback.** An older release rejects a row with `settled` (unknown field), so the whole list reads as unreadable and every run is refused (503). → The user undoes every hand outcome in the app before a rollback, or an operator removes the `settled` fields from the file by hand. The Migration Plan names this step.
 - **One more read of the list per preview.** → A small JSON file, read once per mail; negligible against the finder's model call.

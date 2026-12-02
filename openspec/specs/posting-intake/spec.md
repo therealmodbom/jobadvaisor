@@ -916,7 +916,7 @@ The user SHALL be able to set the outcome of a link in the list of unsettled lin
 - **THEN** it is refused as not found
 
 ### Requirement: Hand-settled link not fetched by an alert run
-An alert run SHALL NOT fetch a hand-settled link, whether the run comes from a mailbox check, a pasted mail or a retry. The run SHALL report the entry as settled by hand, with its outcome, and SHALL count it among the ended entries without a try. A later entry with the same link SHALL name the first entry, as for any repeated link. The app SHALL still fetch a hand-settled link that the user enters as one link, as several links or in a list import, and the link's row SHALL stay settled.
+An alert run SHALL NOT fetch a hand-settled link, whether the run comes from a mailbox check, a pasted mail or a retry. The run SHALL report the entry as settled by hand, with its outcome, and SHALL count it among the ended entries without a try. A later entry with the same link SHALL name the first entry, as for any repeated link.
 
 #### Scenario: Settled link in a pasted mail's run
 - **WHEN** a run of a pasted mail takes three links, one of them set to „geschlossen“ by hand
@@ -930,9 +930,28 @@ An alert run SHALL NOT fetch a hand-settled link, whether the run comes from a m
 - **WHEN** a run takes the same settled link from two mails
 - **THEN** both entries are reported as settled by hand, and the second names the first
 
-#### Scenario: Link entered by hand
+### Requirement: Hand-settled link entered by hand
+The app SHALL NOT fetch a hand-settled link that the user enters as one link, as several links or in a list import, also not when the user asks to store it as a posting of its own. The app SHALL answer that the link is settled by hand, with its outcome. A link that is also stored as a posting SHALL be answered as stored. The app SHALL refuse the link if the list of unsettled links cannot be read.
+
+#### Scenario: One link
 - **WHEN** the user adds a hand-settled link as one link
-- **THEN** the link is fetched as any link, and its row in the list stays settled by hand
+- **THEN** nothing is fetched or stored, and the answer says that the link is settled by hand, with its outcome
+
+#### Scenario: Several links
+- **WHEN** the user adds three links, one of them settled by hand
+- **THEN** the app fetches the two others, and answers the third as settled by hand
+
+#### Scenario: List import
+- **WHEN** a list import holds a hand-settled link
+- **THEN** the entry is not imported, nothing is fetched for it, and the import counts it as settled by hand
+
+#### Scenario: Stored and settled link entered
+- **WHEN** the user adds a link that is stored as a posting and also settled by hand
+- **THEN** the answer names the stored posting
+
+#### Scenario: Unreadable list
+- **WHEN** the unsettled links file is invalid and the user adds a link as one link
+- **THEN** nothing is fetched, and the answer says that the list of unsettled links cannot be read
 
 ### Requirement: Hand-settled link marked in a pick list
 The entries of a pasted mail and of a mailbox check SHALL say for each link whether it is settled by hand, and with which outcome. An entry SHALL be reported as stored, not as settled, if its link is also stored as a posting. A mailbox check SHALL NOT count a settled entry as offered by its mail, so that a later mail with the same link shows its own mark.
