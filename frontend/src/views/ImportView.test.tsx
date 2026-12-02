@@ -631,6 +631,18 @@ test('entries whose link the user settled by hand count as "Übersprungen (von d
   const items = within(screen.getByRole('region', { name: 'Nicht importiert' })).getAllByRole('listitem')
   expect(items[0]).toHaveTextContent('Übersprungen (von dir erledigt): geschlossen')
   expect(items[1]).toHaveTextContent('Übersprungen (von dir erledigt): nicht erreichbar')
+  for (const item of items) {
+    expect(within(item).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  }
+})
+
+test('only an entry settled by hand links to „Offene Links“', async () => {
+  fakeTimers()
+  sessionStorage.setItem('jobadvaisor.import', 'im1')
+  stubApi({ 'GET /imports/im1': { body: state({ status: 'done', done: 20, counts: COUNTS, not_imported: NOT_IMPORTED }) } })
+  render(<ImportView />)
+  await tick()
+  expect(screen.queryByRole('link', { name: 'In „Offene Links“ ansehen' })).toBeNull()
 })
 
 test('an import that skipped nothing shows no "Nicht importiert" section', async () => {

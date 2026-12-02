@@ -9,8 +9,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 from pydantic import ValidationError
 
+from jobadvaisor.data.loader import DataRepositoryError
 from jobadvaisor.data.models import ImportMapping, stored_with
-from jobadvaisor.data.writer import read_posting, update_posting, write_import_mapping
+from jobadvaisor.data.writer import (
+    UNSETTLED_LINKS_FILE,
+    read_posting,
+    update_posting,
+    write_import_mapping,
+)
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.entries import Entry, mapped_status
 from jobadvaisor.intake.ladder import GONE_OUTCOMES, is_gone
@@ -20,6 +26,7 @@ OUTCOMES = ("imported", "duplicate", "skipped_status", "skipped_gone", "skipped_
             "failed")
 NOT_IMPORTED = ("skipped_status", "skipped_gone", "skipped_settled", "failed")
 SETTLED_WORDS = {"closed": "geschlossen", "unreachable": "nicht erreichbar"}  # the reason shown
+UNREADABLE_LIST_REASON = "Liste der offenen Links nicht lesbar"  # the reason shown
 
 
 class ImportBusyError(Exception):
@@ -44,11 +51,12 @@ def import_entry(intake: Intake, entry: Entry,
     one answering 404/410 on the listed link is skipped as gone without looking for it
     elsewhere (reason: the HTTP outcome), any other failure is `failed` (reason: "kein Link",
     the last fetch outcome on the listed link, the error text of a `ValueError`, else the
-    exception's type name, also for pydantic's `ValidationError`, whose text is multi-line,
-    and for the `DataRepositoryError` of an unreadable list of unsettled links, with nothing
-    fetched). A link settled by hand (`HandSettledError`) is `skipped_settled` without a
-    fetch, with the outcome's German word as reason (`geschlossen` or `nicht erreichbar`); a
-    link stored as a posting is a duplicate whatever the list says.
+    exception's type name, also for pydantic's `ValidationError`, whose text is multi-line;
+    an unreadable list of unsettled links (`DataRepositoryError` of `unsettled-links.json`,
+    nothing fetched) says `UNREADABLE_LIST_REASON`). A link settled by hand
+    (`HandSettledError`) is `skipped_settled` without a fetch, with the outcome's German word
+    as reason (`geschlossen` or `nicht erreichbar`); a link stored as a posting is a duplicate
+    whatever the list says.
     A new posting gets the origin mark and the mapped application status; a duplicate keeps
     the user's status and gets the origin mark only when the listed link is one it was stored
     with or it has no mark yet, so an entry never overwrites the mark of a posting found
@@ -80,6 +88,9 @@ def import_entry(intake: Intake, entry: Entry,
         if is_gone(error.attempts, entry.url):
             return "skipped_gone", None, next(o for o in on_url if o in GONE_OUTCOMES)
         return "failed", None, (on_url or [str(error)])[-1]
+    except DataRepositoryError as error:  # the list of unsettled links is read before any fetch
+        unsettled = error.problems[0].startswith(str(UNSETTLED_LINKS_FILE))
+        return "failed", None, UNREADABLE_LIST_REASON if unsettled else type(error).__name__
     except ValidationError as error:  # a ValueError, but its text is multi-line
         return "failed", None, type(error).__name__
     except ValueError as error:  # includes NoPostingTextError

@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { UNREADABLE_LIST } from '@/components/alert-pick'
 import { axe } from '@/test-axe'
 import { pending, stubApi } from '@/test-api'
 import { MAILBOX } from '@/test-fixtures'
@@ -553,6 +554,31 @@ test('a settled link among several shows its mark and the link to „Offene Link
   expect(items[1].className).not.toMatch(/danger/)
   expect(screen.getByRole('heading', { name: '2 von 3 Links gespeichert' })).toBeVisible()
   expect(screen.getByText('Ein Link ist von dir erledigt. Die anderen sind gespeichert.')).toBeVisible()
+})
+
+test('a single link refused because the list of open links is unreadable says so', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 503, body: {
+    error: 'unsettled links unreadable', detail: 'unsettled-links.json: not valid JSON' } } })
+  render(<IntakeView />)
+  await submitUrl()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(UNREADABLE_LIST)
+  expect(alert).not.toHaveTextContent('Beim Speichern')
+})
+
+test('a batch row that failed because the list of open links is unreadable says so, not "muss mit http beginnen"', async () => {
+  stubApi({ ...HOSTS, 'POST /postings/batch': { body: { results: [
+    { url: URL, outcome: 'failed', error: 'unsettled links unreadable', detail: 'unsettled-links.json: not valid JSON' },
+    { url: URL_B, outcome: 'failed', detail: 'url must be an http or https address' },
+  ] } } })
+  render(<IntakeView />)
+  await submitLines(URL, URL_B)
+  const list = await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  const items = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)
+  expect(items[0]).toHaveTextContent(UNREADABLE_LIST)
+  expect(items[0]).not.toHaveTextContent('http://')
+  expect(items[1]).toHaveTextContent('Er muss mit http:// oder https:// beginnen.')  // another cause keeps its text
+  expect(items[1]).not.toHaveTextContent(UNREADABLE_LIST)
 })
 
 test('the hand-settled intake outcomes have no axe violations', async () => {

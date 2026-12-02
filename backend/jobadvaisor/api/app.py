@@ -107,6 +107,7 @@ from jobadvaisor.triage.runs import RunBusyError, Runs, RunStateError
 
 HTTP_URL = re.compile(r"https?://[^\s/]+\S*")
 NOT_FOUND_DETAIL = "no attempt yielded the posting; paste its text or upload a PDF instead"
+UNSETTLED_UNREADABLE = "unsettled links unreadable"  # the error code of an invalid list file
 
 
 class BatchBody(BaseModel):
@@ -751,7 +752,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         the rest. A link that the user settled by hand is not fetched:
         `{"url", "outcome": "settled", "settled": {"outcome": "closed" | "unreachable"}}`; a
         stored one is a duplicate first. While the list of unsettled links cannot be read, each
-        entry is `failed` with that problem as `detail`. 422 for an empty list or a
+        entry is `failed` with that problem as `detail` and `error: "unsettled links unreadable"`
+        (the code of the 503 of the other routes). 422 for an empty list or a
         non-string."""
         results = []
         for url in (entry.strip() for entry in body.urls):
@@ -767,7 +769,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                 results.append({"url": url, "outcome": "settled",
                                 "settled": {"outcome": error.outcome}})
             except DataRepositoryError as error:  # the list of unsettled links, read for a link
-                results.append({"url": url, "outcome": "failed",
+                results.append({"url": url, "outcome": "failed", "error": UNSETTLED_UNREADABLE,
                                 "detail": unsettled_problems(error)})
             except PostingNotFoundError as error:
                 results.append({"url": url, "outcome": "closed" if error.closed else "failed",
@@ -865,7 +867,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         """503 `unsettled links unreadable` with the loader's problems on one line as `detail`,
         for a `DataRepositoryError` of `unsettled-links.json`; any other file's error
         propagates (an internal error)."""
-        return problem(503, "unsettled links unreadable", unsettled_problems(error))
+        return problem(503, UNSETTLED_UNREADABLE, unsettled_problems(error))
 
     def settled_by_hand(error: HandSettledError) -> JSONResponse:
         """409 `settled by hand` with `settled: {outcome}` (`closed` or `unreachable`)."""

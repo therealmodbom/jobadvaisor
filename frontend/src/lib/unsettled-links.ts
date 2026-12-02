@@ -36,11 +36,15 @@ export type UnsettledState =
   | { kind: 'unreadable'; detail: string }
   | { kind: 'failed' }
 
+/** The error code of an invalid list file: the 503 of a route that needs the list, and the `error`
+ * of a batch result that failed for it. */
+export const UNREADABLE_ERROR = 'unsettled links unreadable'
+
 /** Whether `error` is the 503 `unsettled links unreadable` of a route that needs the list file
- * (the list, a removal, a run start, the finish of a pick list): the file is invalid, and nothing
- * was started or marked. */
+ * (the list, a removal or hand outcome, a run start, the finish of a pick list, the add of a
+ * link): the file is invalid, and nothing was started, marked or added. */
 export function isUnreadable(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 503 && error.error === 'unsettled links unreadable'
+  return error instanceof ApiError && error.status === 503 && error.error === UNREADABLE_ERROR
 }
 
 const EVENT = 'unsettled-links-changed'

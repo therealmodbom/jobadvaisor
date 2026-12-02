@@ -383,12 +383,13 @@ export type AlertRunState = {
  * link has `detail` (English, not shown) and, when fetching was tried, its `attempts`. A closed
  * link (gone, and no other source holds the posting) has them too. A duplicate says by what it
  * matched (`duplicate_by`): a duplicate by text added its link to the stored posting. A link the
- * user settled by hand is not fetched: `outcome: 'settled'` with `settled: {outcome}`. */
+ * user settled by hand is not fetched: `outcome: 'settled'` with `settled: {outcome}`. A link that
+ * failed because the list of open links cannot be read has `error: 'unsettled links unreadable'`. */
 export type BatchResult =
   | { url: string; outcome: 'stored'; posting_id: string }
   | { url: string; outcome: 'duplicate'; posting_id: string; duplicate_by: 'url' | 'text' | 'similar_text' }
   | { url: string; outcome: 'settled'; settled: { outcome: HandOutcome } }
-  | { url: string; outcome: 'closed' | 'failed'; detail: string; attempts?: Attempt[] }
+  | { url: string; outcome: 'closed' | 'failed'; detail: string; attempts?: Attempt[]; error?: string }
 
 /** `POST /postings` answer for a stored (201) or duplicate (200) posting. `similarity` is the whole
  * percent of a duplicate by text, else null; `reopened` is true when the link a duplicate by text

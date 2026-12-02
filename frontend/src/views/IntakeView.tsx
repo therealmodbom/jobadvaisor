@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Check, CircleAlert, CircleSlash, Flag, LoaderCircle, ShieldAlert, ShieldCheck, ShieldOff, Upload, X } from 'lucide-react'
 import { api, ApiError, type Attempt, type BatchResult, type HandOutcome, type IntakeAnswer, type Posting } from '@/api'
-import { OpenLinksAnchor } from '@/components/alert-pick'
+import { OpenLinksAnchor, UNREADABLE_LIST } from '@/components/alert-pick'
 import { AttemptList } from '@/components/attempts'
 import { CountBadge } from '@/components/count-badge'
 import { PostingFields } from '@/components/posting'
@@ -15,7 +15,7 @@ import { ErrorWithRetry, Loading } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { categoryNames } from '@/lib/german'
-import { countOf, handMark, useUnsettledLinks } from '@/lib/unsettled-links'
+import { countOf, handMark, isUnreadable, UNREADABLE_ERROR, useUnsettledLinks } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 type Source = 'url' | 'text' | 'pdf' | 'mail' | 'mailbox'
@@ -31,9 +31,11 @@ type Status =
 
 const SOURCES: [Source, string][] = [['url', 'Link(s)'], ['text', 'Text einfügen'], ['pdf', 'PDF'], ['mail', 'Alert-Mail'], ['mailbox', 'Postfach']]
 
-/** German text for a failed intake request; the API's own detail is English and stays out. */
+/** German text for a failed intake request; the API's own detail is English and stays out. An
+ * invalid list of open links (503) says so (`UNREADABLE_LIST`). */
 function intakeError(error: unknown): string {
   if (!(error instanceof ApiError) || error.status === 0) return 'Der Server ist nicht erreichbar.'
+  if (isUnreadable(error)) return UNREADABLE_LIST
   if (error.error === 'no posting text') return 'Darin wurde kein Anzeigentext gefunden.'
   if (error.error === 'invalid request') {
     return 'Die Eingabe wurde nicht angenommen. Ein Link muss mit http:// oder https:// beginnen.'
@@ -391,6 +393,8 @@ function BatchResults({ results, onText, onPdf }: {
                     <p>Diese Versuche wurden gemacht:</p>
                     <AttemptList attempts={result.attempts} />
                   </>
+                ) : result.error === UNREADABLE_ERROR ? (
+                  <p>{UNREADABLE_LIST}</p>
                 ) : (
                   <p>Dieser Link wurde nicht angenommen. Er muss mit http:// oder https:// beginnen.</p>
                 )}

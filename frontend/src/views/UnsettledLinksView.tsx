@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Ban, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { api, ApiError, type HandOutcome } from '@/api'
-import { Notice, StartFailed } from '@/components/alert-pick'
+import { Notice, StartFailed, UNREADABLE_LIST } from '@/components/alert-pick'
 import { AlertRunView, AttemptDetails } from '@/components/alert-run'
 import { OriginalLink } from '@/components/posting'
 import { ErrorWithRetry, Loading } from '@/components/states'
@@ -11,7 +11,7 @@ import { WhyDisabled } from '@/components/why'
 import { PANEL, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { whenLabel } from '@/lib/german'
-import { HAND_WORDS, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
+import { HAND_WORDS, isUnreadable, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 /** The outcome word of a row, its tone and icon. Capitalised like every outcome word of the list;
@@ -133,7 +133,8 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 
   /** Runs `request` for `link` at once, without a confirm step: no posting or mail changes.
    * `done` is announced; a link that is gone already (404) counts as done, the focus still moves to
-   * `goal`. A 409 says `inRun` and any other failure `failed`, as a problem, and the focus stays.
+   * `goal`. A 409 says `inRun`, an unreadable list (503) says `UNREADABLE_LIST` and any other
+   * failure `failed`, as a problem, and the focus stays.
    * The list is read again either way. */
   async function act(link: UnsettledLink, request: () => Promise<unknown>, goal: FocusGoal, done: string,
                      words: { inRun: string; failed: string }) {
@@ -147,7 +148,8 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
         setAnnounce(`„${link.title || link.url}“ ist nicht mehr in der Liste.`)
       } else {
         moveFocus.current = null
-        setProblem(error instanceof ApiError && error.status === 409 ? words.inRun : words.failed)
+        setProblem(isUnreadable(error) ? UNREADABLE_LIST
+          : error instanceof ApiError && error.status === 409 ? words.inRun : words.failed)
       }
     }
     notifyUnsettledLinks()
@@ -211,8 +213,10 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
           </h2>
           <p className="mt-0.5 text-[15px] text-muted-foreground">
             {open.length === 0
-              ? 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
-              : 'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
+              ? settled.length > 0
+                ? 'Die übrigen Links hast du selbst erledigt.'
+                : 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
+              :'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
           </p>
         </div>
         {open.length > 0 && (

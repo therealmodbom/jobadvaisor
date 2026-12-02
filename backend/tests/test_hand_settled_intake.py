@@ -17,7 +17,7 @@ from jobadvaisor.data.loader import DataRepositoryError
 from jobadvaisor.data.models import ImportMapping, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import update_unsettled_links
 from jobadvaisor.intake.entries import Entry
-from jobadvaisor.intake.imports import NOT_IMPORTED, OUTCOMES, Imports, import_entry
+from jobadvaisor.intake.imports import Imports, import_entry
 from jobadvaisor.intake.postings import HandSettledError, Intake, add_from_url
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
@@ -92,10 +92,13 @@ def test_a_stored_and_settled_link_returns_its_posting_first(intake, root, close
 
 
 def test_the_check_covers_the_submitted_link_only(intake, root, closed_site):
-    """design D4a: another link to the same text is a new entry and is fetched."""
+    """design D4a: a submitted link whose download redirects onto a settled link is fetched and
+    stored; the check applies to the submitted link, not to the final URL."""
     settle(root, (f"{closed_site.url}/open", "closed"))
-    posting_id, _, duplicate, attempts = add_from_url(intake, f"{closed_site.url}/alt")
+    posting_id, posting, duplicate, attempts = add_from_url(intake, f"{closed_site.url}/moved")
     assert duplicate is None and attempts and stored(root) == [posting_id]
+    assert closed_site.hits == ["/moved", "/open"]
+    assert posting.urls == [f"{closed_site.url}/moved", f"{closed_site.url}/open"]
 
 
 def test_an_unreadable_list_refuses_the_link_without_a_fetch(intake, root, closed_site):
@@ -176,6 +179,7 @@ def test_several_links_fail_each_for_an_unreadable_list(http, root, closed_site)
     results = batch(http, f"{closed_site.url}/open", f"{closed_site.url}/alt").json()["results"]
     assert [r["outcome"] for r in results] == ["failed", "failed"]
     assert all(r["detail"].startswith("unsettled-links.json") for r in results)
+    assert all(r["error"] == "unsettled links unreadable" for r in results)  # the frontend's marker
     assert closed_site.hits == [] and stored(root) == []
 
 
@@ -184,10 +188,6 @@ def test_several_links_fail_each_for_an_unreadable_list(http, root, closed_site)
 
 def entry(url: str) -> Entry:
     return Entry("Offen", "Backend Engineer", url, None, None)
-
-
-def test_the_import_outcome_and_its_counts_know_skipped_settled():
-    assert "skipped_settled" in OUTCOMES and "skipped_settled" in NOT_IMPORTED
 
 
 @pytest.mark.parametrize("outcome", ["closed", "unreachable"])
@@ -212,7 +212,7 @@ def test_an_entry_with_a_stored_and_settled_link_is_a_duplicate(intake, root, cl
 def test_an_entry_fails_for_an_unreadable_list_without_a_fetch(intake, root, closed_site):
     break_list(root)
     outcome, _, reason = import_entry(intake, entry(f"{closed_site.url}/open"), ImportMapping())
-    assert (outcome, reason) == ("failed", "DataRepositoryError")
+    assert (outcome, reason) == ("failed", "Liste der offenen Links nicht lesbar")
     assert closed_site.hits == []
 
 

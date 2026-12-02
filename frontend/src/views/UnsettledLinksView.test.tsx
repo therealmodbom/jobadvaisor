@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { UNREADABLE_LIST } from '@/components/alert-pick'
 import { whenLabel } from '@/lib/german'
 import { LIST_POLL_MS, notifyUnsettledLinks, type UnsettledLink } from '@/lib/unsettled-links'
 import { axe } from '@/test-axe'
@@ -473,7 +474,16 @@ test('the column of a settled row spans the row on a phone, so „Rückgängig�
   expect(column).toHaveClass('sm:w-[220px]', 'max-sm:w-full')
 })
 
-test('the section „Von dir erledigt (n)“ is closed at first and lists the links with outcome and date, the newest first', async () => {
+test('with every link settled by hand the head says the rest is settled by the user', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  const heading = await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links · 1 von dir erledigt' })
+  const sub = heading.nextElementSibling!
+  expect(sub).toHaveTextContent('Die übrigen Links hast du selbst erledigt.')
+  expect(sub).not.toHaveTextContent('gespeichert')
+})
+
+test('the section „Von dir erledigt (n)“ is closed at first and lists the links with outcome and date in the order the server sends them', async () => {
   serve([link(1), link(3, { settled: handAt('unreachable', NEWER), source: 'paste' }), link(2, { settled: handAt('closed', OLDER) })])
   render(<App />)
   await screen.findByRole('list', { name: 'Offene Links' })
@@ -595,7 +605,7 @@ test('a refused set says why: 404 the link is gone, 409 a run holds it, else a r
       const url = (call.body as { url: string }).url
       return url.endsWith('/1') ? { status: 404, body: { error: 'not found' } }
         : url.endsWith('/2') ? { status: 409, body: { error: 'link in run' } }
-          : { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } }
+          : { status: 500, body: { error: 'internal error', detail: 'x' } }
     },
   })
   render(<App />)
@@ -613,14 +623,38 @@ test('a refused set says why: 404 the link is gone, 409 a run holds it, else a r
   expect(screen.queryByText(/^Von dir erledigt/)).toBeNull()
 })
 
+test('a set refused because the list is unreadable says so, not the retry hint; the row stays open', async () => {
+  serve([link(1)], null, {
+    'PATCH /unsettled-links': { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } },
+  })
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_LIST)
+  expect(screen.getByRole('alert')).not.toHaveTextContent('Versuch es noch einmal')
+  expect(rows()).toHaveLength(1)
+})
+
 test('a refused undo says so and keeps the row in the section', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })], null, {
+    'PATCH /unsettled-links': { status: 500, body: { error: 'internal error', detail: 'x' } },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
+  await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Das Rückgängigmachen hat nicht geklappt. Versuch es noch einmal.')
+  expect(settledRows()).toHaveLength(1)
+})
+
+test('an undo refused because the list is unreadable says so', async () => {
   serve([link(1, { settled: handAt('closed', OLDER) })], null, {
     'PATCH /unsettled-links': { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } },
   })
   render(<App />)
   await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
   await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Das Rückgängigmachen hat nicht geklappt. Versuch es noch einmal.')
+  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_LIST)
   expect(settledRows()).toHaveLength(1)
 })
 

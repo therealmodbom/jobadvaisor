@@ -14,7 +14,7 @@ const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
 
 const settledAt = (outcome: 'closed' | 'unreachable' = 'closed') => ({ outcome, at: '2026-11-29T10:00:00Z' })
 
-const run =(done: number, status: AlertRunState['status'] = 'running'): AlertRunState => ({
+const run = (done: number, status: AlertRunState['status'] = 'running'): AlertRunState => ({
   run_id: 'r1', status, error: null, cancel_requested: false, total: 3, done,
   entries: [1, 2, 3].map((n) => ({ url: `https://jobs.example.com/${n}`, title: `Stelle ${n}`,
                                     state: n <= done ? 'stored' as const : 'waiting' as const })),
