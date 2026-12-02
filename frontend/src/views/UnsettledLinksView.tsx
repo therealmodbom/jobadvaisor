@@ -337,6 +337,7 @@ function SettleMenu({ buttonRef, disabled, describedBy, onChoose }: {
   describedBy: string | undefined
   onChoose: (outcome: HandOutcome) => void
 }) {
+  const labelId = useId()
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
@@ -346,9 +347,9 @@ function SettleMenu({ buttonRef, disabled, describedBy, onChoose }: {
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content align="start" sideOffset={6} collisionPadding={16}
+        <DropdownMenu.Content align="start" sideOffset={6} collisionPadding={16} aria-labelledby={labelId}
                               className="z-50 flex w-[min(340px,calc(100vw-2rem))] flex-col gap-0.5 rounded-xl border bg-card p-1.5 shadow-card">
-          <DropdownMenu.Label className="px-2.5 py-2 text-sm text-muted-foreground">
+          <DropdownMenu.Label id={labelId} className="px-2.5 py-2 text-sm text-muted-foreground">
             <span className="block font-bold text-foreground">Was hast du beim Öffnen des Links gesehen?</span>
             Danach ruft die App den Link nicht mehr ab.
           </DropdownMenu.Label>

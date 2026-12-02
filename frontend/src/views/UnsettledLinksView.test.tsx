@@ -419,6 +419,8 @@ test('the menu asks what the user saw and says the app does not fetch the link a
   render(<App />)
   await screen.findByRole('list', { name: 'Offene Links' })
   const menu = await openSettleMenu(rows()[0])
+  // the menu is named by its question and side effect, so a screen reader hears them
+  expect(screen.getByRole('menu', { name: /Was hast du beim Öffnen des Links gesehen\?.*nicht mehr ab/ })).toBe(menu)
   expect(menu).toHaveTextContent('Was hast du beim Öffnen des Links gesehen?')
   expect(menu).toHaveTextContent('Danach ruft die App den Link nicht mehr ab.')
   expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Stelle geschlossen', 'Seite nicht erreichbar'])

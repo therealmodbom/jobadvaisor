@@ -320,7 +320,7 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
           ? <OriginalLink url={entry.url} label={entry.url} name={entry.title} className="self-start font-mono text-sm" />
           : <span className="font-mono text-sm break-all text-muted-foreground">{entry.url}</span>}
 
-        {entry.same_as !== undefined && (
+        {entry.same_as !== undefined && entry.state !== 'settled' && (
           <p className="text-[15px] text-muted-foreground">Gleicher Link wie oben, nur einmal abgerufen.</p>
         )}
         {entry.state === 'stored' && (

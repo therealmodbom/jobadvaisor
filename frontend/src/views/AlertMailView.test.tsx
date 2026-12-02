@@ -1180,6 +1180,15 @@ test('the entries settled by hand have the filter "von dir erledigt", counted on
   expect(titlesOf()).toEqual(['Stelle 9'])
 })
 
+test('the repeat of a settled link says it was not fetched, and not that it was fetched once', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: WITH_SETTLED() } })
+  view()
+  const rows = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
+  expect(rows[9]).toHaveTextContent('Von dir als nicht erreichbar markiert, nicht abgerufen')
+  expect(rows[9]).not.toHaveTextContent('nur einmal abgerufen')
+})
+
 test('a running run counts an entry settled by hand as finished and does not call it "nicht gestartet"', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   stubApi({ 'GET /alert-mails/runs/r1': { body: run([row(1, 'settled', { settled: { outcome: 'closed' } }), row(2, 'waiting')]) } })

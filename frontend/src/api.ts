@@ -281,7 +281,9 @@ export type ImportPreview = {
 }
 
 /** One entry of a finished import that is not in the app: its `row` (cells without the link,
- * joined by " · "), its `url` (null without one), what happened and the English `reason`. */
+ * joined by " · "), its `url` (null without one), what happened and the English `reason`; for
+ * `skipped_settled` (the user settled the link by hand, so it was not fetched) the reason is the
+ * German outcome word „geschlossen“ or „nicht erreichbar“. */
 export type NotImported = {
   row: string
   url: string | null
@@ -290,7 +292,7 @@ export type NotImported = {
 }
 
 /** `GET /imports/{id}`: progress of a list import and, at the end, the report. Besides the counts
- * it lists every entry `not_imported` and names the `conflicts` (title and company, no URL), in
+ * it lists every entry `not_imported` (`counts.skipped_settled`: links settled by hand) and names the `conflicts` (title and company, no URL), in
  * list order, already settled ones left out, and the `tables_left_out` (name, number of entries)
  * that lacked the mapping's status column. `error` is a code, never shown. */
 export type ImportState = {
