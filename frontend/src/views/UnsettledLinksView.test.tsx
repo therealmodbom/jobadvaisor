@@ -1,7 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { UNREADABLE_LIST } from '@/components/alert-pick'
 import { whenLabel } from '@/lib/german'
 import { LIST_POLL_MS, notifyUnsettledLinks, type UnsettledLink } from '@/lib/unsettled-links'
 import { axe } from '@/test-axe'
@@ -9,7 +8,8 @@ import { type Call, stubApi } from '@/test-api'
 import { POOL } from '@/test-fixtures'
 import App from '@/App'
 
-const TRIED = '2026-11-27T08:05:00Z'
+const UNREADABLE_IN_LIST = 'Die Liste der offenen Links (unsettled-links.json) ist nicht lesbar.'
+const TRIED ='2026-11-27T08:05:00Z'
 const ADDED = '2026-11-27T08:00:00Z'
 
 const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
@@ -631,8 +631,21 @@ test('a set refused because the list is unreadable says so, not the retry hint; 
   await screen.findByRole('list', { name: 'Offene Links' })
   await openSettleMenu(rows()[0])
   await userEvent.keyboard('{Enter}')
-  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_LIST)
+  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_IN_LIST)
   expect(screen.getByRole('alert')).not.toHaveTextContent('Versuch es noch einmal')
+  expect(screen.getByRole('alert')).not.toHaveTextContent('nichts hinzugefügt')
+  expect(rows()).toHaveLength(1)
+})
+
+test('a removal refused because the list is unreadable says so, without "nichts hinzugefügt"', async () => {
+  serve([link(1)], null, {
+    'DELETE /unsettled-links': { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } },
+  })
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await userEvent.click(within(rows()[0]).getByRole('button', { name: 'Entfernen' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_IN_LIST)
+  expect(screen.getByRole('alert')).not.toHaveTextContent('nichts hinzugefügt')
   expect(rows()).toHaveLength(1)
 })
 
@@ -654,7 +667,8 @@ test('an undo refused because the list is unreadable says so', async () => {
   render(<App />)
   await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
   await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_LIST)
+  expect(await screen.findByRole('alert')).toHaveTextContent(UNREADABLE_IN_LIST)
+  expect(screen.getByRole('alert')).not.toHaveTextContent('nichts hinzugefügt')
   expect(settledRows()).toHaveLength(1)
 })
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Ban, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { api, ApiError, type HandOutcome } from '@/api'
-import { Notice, StartFailed, UNREADABLE_LIST } from '@/components/alert-pick'
+import { Notice, StartFailed, UNREADABLE_LIST_FILE } from '@/components/alert-pick'
 import { AlertRunView, AttemptDetails } from '@/components/alert-run'
 import { OriginalLink } from '@/components/posting'
 import { ErrorWithRetry, Loading } from '@/components/states'
@@ -133,8 +133,8 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 
   /** Runs `request` for `link` at once, without a confirm step: no posting or mail changes.
    * `done` is announced; a link that is gone already (404) counts as done, the focus still moves to
-   * `goal`. A 409 says `inRun`, an unreadable list (503) says `UNREADABLE_LIST` and any other
-   * failure `failed`, as a problem, and the focus stays.
+   * `goal`. A 409 says `inRun`, an unreadable list (503) says `UNREADABLE_LIST_FILE` (nothing is
+   * said about what was added) and any other failure `failed`, as a problem, and the focus stays.
    * The list is read again either way. */
   async function act(link: UnsettledLink, request: () => Promise<unknown>, goal: FocusGoal, done: string,
                      words: { inRun: string; failed: string }) {
@@ -148,7 +148,7 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
         setAnnounce(`„${link.title || link.url}“ ist nicht mehr in der Liste.`)
       } else {
         moveFocus.current = null
-        setProblem(isUnreadable(error) ? UNREADABLE_LIST
+        setProblem(isUnreadable(error) ? UNREADABLE_LIST_FILE
           : error instanceof ApiError && error.status === 409 ? words.inRun : words.failed)
       }
     }

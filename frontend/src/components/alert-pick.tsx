@@ -43,8 +43,13 @@ export function Notice({ title, text, Icon, danger = false, children }: {
   )
 }
 
-/** What a run start or a pick list's finish says when the list of open links is invalid (503). */
-export const UNREADABLE_LIST = 'Die Liste der offenen Links (unsettled-links.json) ist nicht lesbar. Es wurde nichts hinzugefügt.'
+/** What any route that needs the list of open links says when the file is invalid (503). */
+export const UNREADABLE_LIST_FILE = 'Die Liste der offenen Links (unsettled-links.json) ist nicht lesbar.'
+
+/** What a run start, a pick list's finish and the add of a link say when the list is invalid
+ * (503): `UNREADABLE_LIST_FILE` and that nothing was added. The list view's own actions use
+ * `UNREADABLE_LIST_FILE` alone. */
+export const UNREADABLE_LIST = `${UNREADABLE_LIST_FILE} Es wurde nichts hinzugefügt.`
 
 /** The notice of a run that could not start (`error`: the start's `StartError`); `keeps` names what
  * stays for another try („Die Auswahl“ of a pick list, „Die Liste“ of the open links). The
