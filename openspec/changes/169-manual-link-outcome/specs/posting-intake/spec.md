@@ -79,7 +79,7 @@ An alert run SHALL NOT fetch a hand-settled link, whether the run comes from a m
 - **THEN** both entries are reported as settled by hand, and the second names the first
 
 ### Requirement: Hand-settled link entered by hand
-The app SHALL NOT fetch a hand-settled link that the user enters as one link, as several links or in a list import, also not when the user asks to store it as a posting of its own. The app SHALL answer that the link is settled by hand, with its outcome. A link that is also stored as a posting SHALL be answered as stored. The app SHALL refuse the link if the list of unsettled links cannot be read.
+The app SHALL NOT fetch a hand-settled link that the user enters as one link, as several links or in a list import, also not when the user asks to store it as a posting of its own. The app SHALL answer that the link is settled by hand, with its outcome. A link that is also stored as a posting SHALL be answered as stored. The check SHALL cover the entered link only, not a redirect target or another source that the intake reaches from it.
 
 #### Scenario: One link
 - **WHEN** the user adds a hand-settled link as one link
@@ -96,6 +96,9 @@ The app SHALL NOT fetch a hand-settled link that the user enters as one link, as
 #### Scenario: Stored and settled link entered
 - **WHEN** the user adds a link that is stored as a posting and also settled by hand
 - **THEN** the answer names the stored posting
+
+### Requirement: Link entered while the unsettled links list is unreadable
+The app SHALL refuse a link that the user enters as one link, as several links or in a list import if the list of unsettled links cannot be read.
 
 #### Scenario: Unreadable list
 - **WHEN** the unsettled links file is invalid and the user adds a link as one link

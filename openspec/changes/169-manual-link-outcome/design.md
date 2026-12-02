@@ -63,6 +63,7 @@ A run whose every entry is settled ends `done` at once. Rejected: dropping the s
 The three paths of „Anzeige hinzufügen“ that take a link all call `add_from_url` (`POST /postings`, `POST /postings/batch`, `import_entry`), so the check sits there once:
 
 - `add_from_url` reads the list after its duplicate check and before `find_posting`. It raises `HandSettledError(outcome)` for a hand-settled link, also with `allow_text_duplicate`. A link that is stored as a posting returns that posting first, as today.
+- The check covers the submitted link only, as D3 covers only a run entry's own link. The fetch ladder may follow a redirect, and the intake loop may fetch another source; neither checks the list. Rejected: a check in the loop's `fetch` for every target. The outcome records that the user saw one page; another link that leads to the same posting is a new entry, and a redirect onto a settled page costs one fetch that the ladder already treats as closed or failed.
 - An unreadable list raises the `DataRepositoryError` of `read_unsettled_links`. Rejected: fetching the link anyway. The app would then fetch a link that the user settled, which is what the change prevents.
 - `POST /postings` answers 409 `settled by hand` with `settled: {outcome}`, and 503 `unsettled links unreadable` for an unreadable list.
 - `POST /postings/batch` gives the entry `outcome: "settled"` with `settled: {outcome}`, or `failed` with the 503's detail for an unreadable list.

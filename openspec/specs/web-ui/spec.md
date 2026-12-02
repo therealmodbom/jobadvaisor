@@ -1273,11 +1273,11 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 - **THEN** „Offene Links“ shows no section „Von dir erledigt“
 
 ### Requirement: Text of the section of settled links
-The section „Von dir erledigt“ SHALL say that the app fetches its links on no path again, neither from a mail nor when the user enters one, until the user undoes the outcome.
+The section „Von dir erledigt“ SHALL say that the app does not fetch these links again until the user undoes the outcome, neither when a mail offers one nor when the user enters one.
 
 #### Scenario: Section text
 - **WHEN** the user opens the section „Von dir erledigt“
-- **THEN** its text says that the app fetches these links on no path again until the user undoes the outcome
+- **THEN** its text says that the app does not fetch these links again from a mail or an entry until the user undoes the outcome
 
 ### Requirement: Undo a hand outcome in the list
 Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL move the link back to the open links with its previous state, at once, without a confirm step, and announce it. The button SHALL span the width below the row's text on a phone.
