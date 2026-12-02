@@ -216,7 +216,7 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
               ? settled.length > 0
                 ? 'Die übrigen Links hast du selbst erledigt.'
                 : 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
-              :'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
+              : 'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
           </p>
         </div>
         {open.length > 0 && (

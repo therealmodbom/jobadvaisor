@@ -9,7 +9,7 @@ import { POOL } from '@/test-fixtures'
 import App from '@/App'
 
 const UNREADABLE_IN_LIST = 'Die Liste der offenen Links (unsettled-links.json) ist nicht lesbar.'
-const TRIED ='2026-11-27T08:05:00Z'
+const TRIED = '2026-11-27T08:05:00Z'
 const ADDED = '2026-11-27T08:00:00Z'
 
 const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
