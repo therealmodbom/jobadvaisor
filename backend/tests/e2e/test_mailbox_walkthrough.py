@@ -7,7 +7,9 @@ temporary data repository, the built frontend in Chromium, the fake IMAP client 
 machine). The tests share one server and run in order, each building on the one before; run them
 as a set: `pytest -m e2e` after `npm --prefix frontend run build`. The last tests add two mails that
 offer one posting and a link whose fetch is disputed: the run, the next check (which does not
-offer the mails again), the link under „Offene Links“ at a phone's width, a retry and a removal."""
+offer the mails again), the link under „Offene Links“ at a phone's width, then the link set to
+closed by hand (the layout of the three row buttons at both widths, a pasted mail and a single
+add that fetch nothing and show the mark, the undo), a retry and a removal."""
 
 import json
 import threading
@@ -433,6 +435,37 @@ def box(locator) -> dict:
     return found
 
 
+ROW_BUTTONS = ("Erneut versuchen", "Entfernen", "Von Hand erledigen")  # the open row's column
+PASTE = """([html, plain]) => {
+  const data = new DataTransfer()
+  data.setData('text/html', html)
+  data.setData('text/plain', plain)
+  document.getElementById('alert-mail').dispatchEvent(
+    new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+}"""
+LINES = """(el) => {
+  const range = document.createRange()
+  const tops = new Set()
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    range.selectNodeContents(node)
+    for (const rect of range.getClientRects()) tops.add(Math.round(rect.top))
+  }
+  return tops.size
+}"""
+
+
+def lines_of(button) -> int:
+    """How many lines the text of `button` fills: the distinct tops of its text's client rects."""
+    return button.evaluate(LINES)
+
+
+def assert_icons_share_an_edge(row) -> None:
+    """The first icon of every button in `row` starts at one left edge (within 1 px)."""
+    edges = [box(button.locator("svg").first)["x"] for button in row.get_by_role("button").all()]
+    assert edges and max(edges) - min(edges) <= 1, edges
+
+
 def test_on_a_phone_the_retry_buttons_sit_below_their_text_at_full_width(page):
     page.set_viewport_size({"width": 390, "height": 844})
     try:
@@ -450,18 +483,153 @@ def test_on_a_phone_the_retry_buttons_sit_below_their_text_at_full_width(page):
         row = page.get_by_role("list", name="Offene Links").locator("> li").first
         outer = box(row)
         text = box(row.locator("> div").first)
-        retry, remove = (box(row.get_by_role("button", name=name))
-                         for name in ("Erneut versuchen", "Entfernen"))
-        for button in (retry, remove):
+        retry, remove, settle = (box(row.get_by_role("button", name=name))
+                                 for name in ROW_BUTTONS)
+        for button in (retry, remove, settle):
             assert button["y"] >= text["y"] + text["height"] - 1  # below the row's text
             assert abs(button["width"] - retry["width"]) <= 1
         assert remove["y"] >= retry["y"] + retry["height"] - 1  # stacked, not side by side
+        assert settle["y"] >= remove["y"] + remove["height"] - 1
         # at the row's width: its inner width, less the border and the padding of 16 px a side
         assert abs(retry["width"] - (outer["width"] - 34)) <= 2
+        assert_icons_share_an_edge(row)
         assert page.evaluate(  # the page does not scroll sideways
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     finally:
         page.set_viewport_size({"width": 1280, "height": 720})
+
+
+def test_at_desktop_width_the_three_row_buttons_line_up(page):
+    """Scenario „Buttons line up“: one left edge, one width and a label of one line each."""
+    page.wait_for_function("document.getAnimations().length === 0")
+    row = page.get_by_role("list", name="Offene Links").locator("> li").first
+    buttons = [row.get_by_role("button", name=name) for name in ROW_BUTTONS]
+    boxes = [box(button) for button in buttons]
+    for found in boxes:
+        assert abs(found["x"] - boxes[0]["x"]) <= 1  # one left edge
+        assert abs(found["width"] - 220) <= 1  # the column of 220 px
+    for button in buttons:
+        assert lines_of(button) == 1, button  # no label wraps
+    assert_icons_share_an_edge(row)
+
+
+def test_the_link_is_set_to_closed_by_keyboard_and_moves_under_von_dir_erledigt(page, data_root):
+    row = page.get_by_role("list", name="Offene Links").locator("> li").first
+    trigger = row.get_by_role("button", name="Von Hand erledigen")
+    trigger.focus()
+    trigger.press("Enter")
+    menu = page.get_by_role("menu", name="Was hast du beim Öffnen des Links gesehen? "
+                            "Danach ruft die App den Link nicht mehr ab.")
+    expect(menu).to_be_visible()
+    expect(menu.get_by_role("menuitem")).to_have_text(
+        ["Stelle geschlossen", "Seite nicht erreichbar"])
+    closed = menu.get_by_role("menuitem", name="Stelle geschlossen")
+    for _ in range(3):  # the arrow keys walk to the first item, wherever the focus starts
+        if closed.evaluate("el => el === document.activeElement"):
+            break
+        page.keyboard.press("ArrowDown")
+    expect(closed).to_be_focused()
+    page.keyboard.press("Enter")
+
+    after = page.get_by_role("heading", name="Keine offenen Links · 1 von dir erledigt")
+    expect(after).to_be_visible()
+    expect(after).to_be_focused()  # no open row follows, so the focus goes to the heading
+    expect(page.get_by_text(f"„{TITLES[DISPUTED]}“ als geschlossen markiert.", exact=True)
+           ).to_be_attached()  # the announcement
+    expect(page.get_by_role("list", name="Offene Links")).to_have_count(0)
+    summary = page.locator("summary", has_text="Von dir erledigt (1)")
+    expect(summary).to_be_visible()
+    expect(page.locator("details")).not_to_have_attribute("open", "")  # closed at first
+    # both badges are gone: each name is its label alone
+    expect(page.get_by_role("link", name="Anzeige hinzufügen", exact=True)).to_be_visible()
+    expect(page.get_by_role("group", name="Quelle der Anzeige").get_by_role(
+        "button", name="Offene Links", exact=True)).to_be_visible()
+
+    page.get_by_role("button", name="1 von dir erledigt").click()  # the head's button opens it
+    expect(page.locator("details")).to_have_attribute("open", "")
+    settled = page.get_by_role("list", name="Von dir erledigt").locator("> li")
+    expect(settled).to_have_count(1)
+    expect(settled).to_contain_text("Geschlossen")
+    expect(settled).to_contain_text(TITLES[DISPUTED])
+    expect(settled).to_contain_text("Postfach · von dir erledigt")
+    expect(settled.get_by_role("button", name="Rückgängig")).to_be_enabled()
+    expect(settled.get_by_role("button", name="Entfernen")).to_have_count(0)
+    (kept,) = read_unsettled_links(data_root).links
+    assert (kept.state, kept.tries, kept.source) == ("unclear", 1, "mailbox")  # as the run left it
+    assert kept.settled is not None and kept.settled.outcome == "closed"
+
+
+def test_a_pasted_mail_that_offers_the_link_shows_it_locked_with_a_link_to_the_list(
+        page, app_url):
+    page.goto(f"{app_url}/#/hinzufuegen")
+    source(page, "Alert-Mail").click()
+    html = f'<p><a href="{DISPUTED}">{TITLES[DISPUTED]}</a></p>'
+    page.evaluate(PASTE, [html, TITLES[DISPUTED]])
+    page.get_by_role("button", name="Stellen finden").click()
+    expect(page.get_by_role("heading", name="1 Stelle in der Mail gefunden")).to_be_visible()
+    entry = page.get_by_role("checkbox", name=TITLES[DISPUTED])
+    expect(entry).to_be_disabled()  # locked
+    expect(entry).not_to_be_checked()
+    expect(page.get_by_text("Von dir als geschlossen markiert", exact=True)).to_be_visible()
+    expect(page.get_by_text("Von dir erledigt: Der Link wird nicht abgerufen, bis du den Ausgang "
+                            "unter „Offene Links“ rückgängig machst.")).to_be_visible()
+    expect(page.get_by_role("link", name="In „Offene Links“ ansehen")).to_have_attribute(
+        "href", "#/offene-links")
+    expect(page.get_by_role("button", name="0 Anzeigen hinzufügen")).to_be_disabled()
+
+
+def test_adding_the_link_by_itself_shows_the_mark_and_fetches_nothing(page, app_url, data_root):
+    fetched.clear()
+    page.goto(f"{app_url}/#/hinzufuegen")
+    source(page, "Link(s)").click()
+    page.get_by_label("Link zur Anzeige").fill(DISPUTED)
+    page.get_by_role("button", name="Hinzufügen", exact=True).click()
+    result = page.get_by_role("status").filter(has_text="Von dir als geschlossen markiert")
+    expect(result).to_be_visible()
+    expect(result.get_by_role("heading", name="Von dir als geschlossen markiert")).to_be_visible()
+    expect(result).to_contain_text("Es wurde nichts abgerufen und nichts gespeichert.")
+    assert DISPUTED not in fetched
+    assert DISPUTED not in stored_urls(data_root)
+    result.get_by_role("link", name="In „Offene Links“ ansehen").click()
+    expect(page).to_have_url(f"{app_url}/#/offene-links")
+    expect(page.get_by_role("heading", name="Keine offenen Links · 1 von dir erledigt")
+           ).to_be_visible()
+
+
+def test_on_a_phone_the_settled_row_spans_its_button_and_the_undo_opens_the_link_again(
+        page, data_root):
+    page.get_by_role("button", name="1 von dir erledigt").click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        page.wait_for_function("document.getAnimations().length === 0")
+        row = page.get_by_role("list", name="Von dir erledigt").locator("> li")
+        expect(row).to_have_count(1)
+        undo = box(row.get_by_role("button", name="Rückgängig"))
+        outer, text = box(row), box(row.locator("> div").first)
+        assert undo["y"] >= text["y"] + text["height"] - 1  # below the row's text
+        assert abs(undo["width"] - (outer["width"] - 34)) <= 2  # spans the row
+        assert lines_of(row.get_by_role("button", name="Rückgängig")) == 1
+        assert_icons_share_an_edge(row)
+    finally:
+        page.set_viewport_size({"width": 1280, "height": 720})
+    page.wait_for_function("document.getAnimations().length === 0")
+
+    undo_button = page.get_by_role("button", name="Rückgängig")
+    undo_button.focus()
+    undo_button.press("Enter")
+    heading = page.get_by_role("heading", name="1 offener Link", exact=True)
+    expect(heading).to_be_visible()
+    expect(heading).to_be_focused()  # the section is gone, so the focus goes to the heading
+    expect(page.get_by_text(f"„{TITLES[DISPUTED]}“ ist wieder offen.", exact=True)).to_be_attached()
+    expect(page.locator("summary", has_text="Von dir erledigt")).to_have_count(0)  # section gone
+    row = page.get_by_role("list", name="Offene Links").locator("> li")
+    expect(row).to_have_count(1)
+    expect(row.get_by_text("Nicht beurteilbar", exact=True)).to_be_visible()  # as it was
+    expect(row).to_contain_text("Postfach · in 1 Lauf abgerufen")
+    expect(page.get_by_role("link", name="Anzeige hinzufügen, 1 offener Link", exact=True)
+           ).to_be_visible()  # the badge is back
+    (kept,) = read_unsettled_links(data_root).links
+    assert (kept.state, kept.tries, kept.settled) == ("unclear", 1, None)
 
 
 def test_a_retry_runs_the_disputed_link_again_and_the_list_counts_one_more_run(

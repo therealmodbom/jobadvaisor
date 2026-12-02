@@ -516,12 +516,23 @@ class UnsettledAttempt(Entity):
     outcome: str
 
 
+class UnsettledOutcome(Entity):
+    """The outcome the user set on a link by hand: `outcome` `closed` or `unreachable` (same
+    effect, different label) and the time `at` it was set."""
+
+    outcome: Literal["closed", "unreachable"]
+    at: AwareDatetime
+
+
 class UnsettledLink(Entity):
     """One row of `unsettled-links.json`: the cleaned `url` a run was given (its key is
     `normalize_url(url)`, computed, never stored), the entry's `title`, the `source` that first
     listed it, its `state` (`waiting` while a run holds it, `unread` and `unclear` for a failed
     entry, `not_reached` for a link a run never ended), the `tries` (entries that ended with
-    it), `added_at` and `last_tried_at`, and the `attempts` or the `reason` of the last try."""
+    it), `added_at` and `last_tried_at`, and the `attempts` or the `reason` of the last try.
+    `settled` is the outcome the user set by hand, `None` for an open row. It leaves `state`,
+    `tries` and `attempts` as they were, so clearing it restores the row; a settled row is never
+    `waiting`. The field is optional, so the schema version stays `1`."""
 
     url: str = Field(min_length=1)
     title: str = Field(default="", max_length=MAX_UNSETTLED_TITLE)
@@ -532,6 +543,7 @@ class UnsettledLink(Entity):
     last_tried_at: AwareDatetime | None = None
     attempts: list[UnsettledAttempt] = []
     reason: str | None = Field(default=None, max_length=MAX_UNSETTLED_REASON)
+    settled: UnsettledOutcome | None = None
 
 
 class UnsettledLinks(Entity):

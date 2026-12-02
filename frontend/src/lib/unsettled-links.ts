@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Attempt } from '@/api'
+import { api, ApiError, type Attempt, type HandOutcome } from '@/api'
 
 /** One row of `GET /unsettled-links`: a link an alert run could not settle. `state` is its outcome
  * (`waiting`: a computing run still has to fetch it, `in_run` says the same), `tries` the runs
  * that fetched it, `attempts` the last try's steps (no addresses) and `reason` the last try's
- * English reason when no attempt was made (never shown). */
+ * English reason when no attempt was made (never shown). `settled` is the outcome the user set
+ * by hand (and when), null for an open row; such a row keeps its `state` and is never fetched. */
 export type UnsettledLink = {
   url: string
   title: string
@@ -15,8 +16,16 @@ export type UnsettledLink = {
   last_tried_at: string | null
   attempts: Omit<Attempt, 'url'>[]
   reason: string | null
+  settled: { outcome: HandOutcome; at: string } | null
   in_run: boolean
 }
+
+/** The German word of a hand outcome, as in „Von dir als geschlossen markiert“. */
+export const HAND_WORDS: Record<HandOutcome, string> = { closed: 'geschlossen', unreachable: 'nicht erreichbar' }
+
+/** „Von dir als geschlossen markiert“: what the app says of a link the user settled by hand, in the
+ * pick list, a run's row and the results of „Anzeige hinzufügen“. */
+export const handMark = (outcome: HandOutcome) => `Von dir als ${HAND_WORDS[outcome]} markiert`
 
 /** What a view knows of the list: not read yet, the rows with `run_id` (the computing alert run,
  * else null), the file unreadable (503, `detail` is the loader's English problem), or the server
@@ -27,11 +36,15 @@ export type UnsettledState =
   | { kind: 'unreadable'; detail: string }
   | { kind: 'failed' }
 
+/** The error code of an invalid list file: the 503 of a route that needs the list, and the `error`
+ * of a batch result that failed for it. */
+export const UNREADABLE_ERROR = 'unsettled links unreadable'
+
 /** Whether `error` is the 503 `unsettled links unreadable` of a route that needs the list file
- * (the list, a removal, a run start, the finish of a pick list): the file is invalid, and nothing
- * was started or marked. */
+ * (the list, a removal or hand outcome, a run start, the finish of a pick list, the add of a
+ * link): the file is invalid, and nothing was started, marked or added. */
 export function isUnreadable(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 503 && error.error === 'unsettled links unreadable'
+  return error instanceof ApiError && error.status === 503 && error.error === UNREADABLE_ERROR
 }
 
 const EVENT = 'unsettled-links-changed'
@@ -92,8 +105,8 @@ export function useUnsettledLinks(active = false): UnsettledState {
   return state
 }
 
-/** The number a badge shows: the links that need attention (not waiting in a computing run), or 0
- * while the list is loading, unreadable or unavailable. */
+/** The number a badge shows: the links that need attention (not waiting in a computing run, not
+ * settled by hand), or 0 while the list is loading, unreadable or unavailable. */
 export function countOf(state: UnsettledState): number {
-  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run).length : 0
+  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run && !link.settled).length : 0
 }

@@ -4,6 +4,7 @@ job alert mail lists, as title and cleaned link, read by fixed link rules or, fo
 by the intake model choosing link numbers. Nothing is fetched here."""
 
 import json
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -15,13 +16,15 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
+from jobadvaisor.data.loader import DataRepositoryError
 from jobadvaisor.intake.bundesagentur import reference_number
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.ladder import is_login_walled, login_wall_hosts
 from jobadvaisor.intake.links import linkedin_job_id, public_link, strip_query
-from jobadvaisor.intake.postings import Intake, read_policy_pack
+from jobadvaisor.intake.postings import Intake, hand_settled, read_policy_pack
 from jobadvaisor.tools.prompts import DATA_RULE, data_block
 
+log = logging.getLogger(__name__)
 MAX_MODEL_TEXT = 30_000
 MODEL_INSTRUCTIONS = (
     "You read one job alert mail. List every job posting it advertises, each with the number N "
@@ -424,10 +427,14 @@ def _record(record: Path, line: dict) -> None:
 
 def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
     """The preview answer for a pasted mail (design.md → API, without `screening`): the
-    finder's entries, each with the stored posting that has its link (`duplicate`) and whether
-    its host is login-walled. The stored postings are read once. One line per preview is
-    appended to `record` (design.md → Record for #109), a `failed` line when the finder fails;
-    a failed write is ignored. Raises `FinderError`."""
+    finder's entries, each with the stored posting that has its link (`duplicate`), the hand
+    outcome of its link in the list of unsettled links (`settled`: `{outcome}` with `closed` or
+    `unreachable`, else `null`; always `null` with a `duplicate`, so a stored link reads as
+    stored) and whether its host is login-walled. The stored postings and the list are read
+    once. A list that cannot be read marks no entry and is logged by its exception type; the
+    run start then refuses the list. One line per preview is appended to `record` (design.md →
+    Record for #109), a `failed` line when the finder fails; a failed write is ignored. Raises
+    `FinderError`."""
     try:
         found = find_postings(html, text, model=intake.model, guard=intake.guard)
     except FinderError as error:
@@ -436,14 +443,23 @@ def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
     postings = intake.postings()
     by_key = {normalize_url(url): posting_id
               for posting_id, posting in postings.items() for url in posting.urls}
+    try:
+        settled = hand_settled(intake.root)
+    except DataRepositoryError as error:  # the run start refuses the list too, so mark nothing
+        log.warning("alert mail preview: the list of unsettled links was not read (%s)",
+                    type(error).__name__)
+        settled = {}
     walled = login_wall_hosts(read_policy_pack(intake.root))
     entries = []
     for entry in found.entries:
-        posting_id = by_key.get(normalize_url(entry.url))
+        key = normalize_url(entry.url)
+        posting_id = by_key.get(key)
+        outcome = None if posting_id else settled.get(key)
         entries.append({
             "url": entry.url, "title": entry.title, "ambiguous": entry.ambiguous,
             "duplicate": {"posting_id": posting_id, "title": postings[posting_id].title}
             if posting_id else None,
+            "settled": {"outcome": outcome.outcome} if outcome else None,
             "login_walled": is_login_walled(entry.url, walled)})
     line = {"at": datetime.now(UTC).isoformat(), "read_by": found.read_by, "hosts": found.hosts,
             "entries": len(found.entries), "held": found.held,

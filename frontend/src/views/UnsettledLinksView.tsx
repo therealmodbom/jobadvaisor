@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CircleAlert, CirclePause, Clock, RotateCw, Trash2 } from 'lucide-react'
-import { api, ApiError } from '@/api'
-import { Notice, StartFailed } from '@/components/alert-pick'
+import { Ban, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { api, ApiError, type HandOutcome } from '@/api'
+import { Notice, StartFailed, UNREADABLE_LIST_FILE } from '@/components/alert-pick'
 import { AlertRunView, AttemptDetails } from '@/components/alert-run'
 import { OriginalLink } from '@/components/posting'
 import { ErrorWithRetry, Loading } from '@/components/states'
@@ -10,7 +11,7 @@ import { WhyDisabled } from '@/components/why'
 import { PANEL, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { whenLabel } from '@/lib/german'
-import { notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
+import { HAND_WORDS, isUnreadable, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 /** The outcome word of a row, its tone and icon. Capitalised like every outcome word of the list;
@@ -21,6 +22,28 @@ const LABELS = {
   not_reached: { text: 'Nicht gestartet', tone: 'text-muted-foreground', Icon: CirclePause },
   waiting: { text: 'Wartet', tone: 'text-muted-foreground', Icon: Clock },
 }
+
+/** The outcome word and icon of a settled row and of a menu item; the settled row keeps the muted tone. */
+const HAND_LABELS: Record<HandOutcome, { text: string; menu: string; Icon: typeof Ban }> = {
+  closed: { text: 'Geschlossen', menu: 'Stelle geschlossen', Icon: Ban },
+  unreachable: { text: 'Nicht erreichbar', menu: 'Seite nicht erreichbar', Icon: Unlink },
+}
+
+/** A button of a row's column: its icon and text left-aligned, one width for all three, and (from
+ * `ROW_BUTTON`) as wide as the row on a phone. `ROW_BUTTON` itself stays for the single buttons of
+ * the pick list and the run view. */
+const STACKED = cn(ROW_BUTTON, 'justify-start text-left sm:w-full')
+
+/** The column of a row's buttons: 220 px from `sm` up, below the text at full width on a phone. */
+const COLUMN = 'flex flex-col gap-2 max-sm:flex-1 sm:w-[220px]'
+
+/** A row the user settled by hand: `settled` is set. */
+type SettledLink = UnsettledLink & { settled: NonNullable<UnsettledLink['settled']> }
+
+/** What a view's focus goes to once the row the user acted on has left its group: the same kind of
+ * button of the row `next` (null: none follows), else the section's summary (`fallback` `summary`),
+ * else the list's heading. `from` is the group the row leaves (`open` or `settled`). */
+type FocusGoal = { url: string; from: 'open' | 'settled'; next: string | null; button: 'remove' | 'settle' | 'undo'; fallback: 'heading' | 'summary' }
 
 /** Where the run of a retry keeps its ID across a reload, apart from the mailbox's and the paste's. */
 const retryRuns = runStore('jobadvaisor.retry-run', 'jobadvaisor.retry-run-base')
@@ -40,14 +63,27 @@ const BUSY_REASON = 'Gerade rechnet ein Lauf. Danach kannst du die Links erneut 
  * Links“; a start refused because another run computes attaches to that run. While a run computes
  * (`state.runId`) the retry buttons are disabled, and so is „Entfernen“ of a row it still has to
  * fetch (`in_run`), each row with one info icon. A removal is announced, and the focus moves to
- * the next row's „Entfernen“, else to the heading. `onText` and `onPdf` switch the intake view
+ * the next row's „Entfernen“, else to the heading.
+ *
+ * Each open row also offers „Von Hand erledigen“ (`SettleMenu`), which sets the link's outcome at
+ * once; the row then moves into the section „Von dir erledigt (n)“ below the open list (a
+ * `<details>`, closed at first, with „Rückgängig“ per row). The head names both counts, the
+ * second part opens the section. Both changes are announced, and the focus follows (`FocusGoal`).
+ * „Alle erneut versuchen“ takes the open rows only. `onText` and `onPdf` switch the intake view
  * to the other sources, for an entry of the retry run that could not be read. */
 export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledState; onText: () => void; onPdf: () => void }) {
   const run = useAlertRun(retryRuns)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const removeButtons = useRef(new Map<string, HTMLButtonElement>())
-  /** The row a removal went for and the row after it, until the list no longer holds the first. */
-  const moveFocus = useRef<{ removed: string; next: string | null } | null>(null)
+  const detailsRef = useRef<HTMLDetailsElement>(null)
+  const summaryRef = useRef<HTMLElement>(null)
+  /** The focusable buttons of the rows, by `<kind>:<url>`, for the focus moves. */
+  const buttons = useRef(new Map<string, HTMLButtonElement>())
+  const buttonRef = (key: string) => (button: HTMLButtonElement | null) => {
+    if (button) buttons.current.set(key, button)
+    else buttons.current.delete(key)
+  }
+  /** The row an action went for and where the focus goes, until the list no longer holds the row in its group. */
+  const moveFocus = useRef<FocusGoal | null>(null)
   const [announce, setAnnounce] = useState('')
   const [problem, setProblem] = useState('')
   /** The user came back from the retry run: the heading takes the focus once the list shows again. */
@@ -56,10 +92,13 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 
   useEffect(() => {
     const goal = moveFocus.current
-    if (!goal || state.kind !== 'ready' || state.links.some((link) => link.url === goal.removed)) return
+    if (!goal || state.kind !== 'ready') return
+    if (state.links.some((link) => link.url === goal.url && Boolean(link.settled) === (goal.from === 'settled'))) return
     moveFocus.current = null
-    const next = goal.next ? removeButtons.current.get(goal.next) : undefined
-    ;(next && !next.disabled ? next : headingRef.current)?.focus()
+    const next = goal.next ? buttons.current.get(`${goal.button}:${goal.next}`) : undefined
+    if (next && !next.disabled) next.focus()
+    else if (goal.fallback === 'summary' && summaryRef.current) summaryRef.current.focus()
+    else headingRef.current?.focus()
   }, [state])
 
   useEffect(() => {
@@ -87,29 +126,68 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
     )
   }
 
-  const { links } = state
+  const open = state.links.filter((link) => link.settled === null)
+  const settled = state.links.filter((link): link is SettledLink => link.settled !== null)
   const busy = state.runId !== null || run.starting
-  const retried = links.slice(0, MAX_RETRY)
+  const retried = open.slice(0, MAX_RETRY)
 
-  /** Removes `link` at once, without a confirm step: no posting or mail changes. A link that is
-   * gone already counts as removed; the list is read again either way. */
-  async function remove(link: UnsettledLink, index: number) {
+  /** Runs `request` for `link` at once, without a confirm step: no posting or mail changes.
+   * `done` is announced; a link that is gone already (404) counts as done, the focus still moves to
+   * `goal`. A 409 says `inRun`, an unreadable list (503) says `UNREADABLE_LIST_FILE` (nothing is
+   * said about what was added) and any other failure `failed`, as a problem, and the focus stays.
+   * The list is read again either way. */
+  async function act(link: UnsettledLink, request: () => Promise<unknown>, goal: FocusGoal, done: string,
+                     words: { inRun: string; failed: string }) {
     setProblem('')
-    moveFocus.current = { removed: link.url, next: links[index + 1]?.url ?? null }
+    moveFocus.current = goal
     try {
-      await api('/unsettled-links', { method: 'DELETE', json: { url: link.url } })
-      setAnnounce(`„${link.title || link.url}“ entfernt.`)
+      await request()
+      setAnnounce(done)
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) {
         setAnnounce(`„${link.title || link.url}“ ist nicht mehr in der Liste.`)
       } else {
         moveFocus.current = null
-        setProblem(error instanceof ApiError && error.status === 409
-          ? 'Dieser Link wird gerade von einem Lauf abgerufen. Danach kannst du ihn entfernen.'
-          : 'Entfernen hat nicht geklappt. Versuch es noch einmal.')
+        setProblem(isUnreadable(error) ? UNREADABLE_LIST_FILE
+          : error instanceof ApiError && error.status === 409 ? words.inRun : words.failed)
       }
     }
     notifyUnsettledLinks()
+  }
+
+  /** Removes `link`, the open row at `index`; the focus goes to the next open row's „Entfernen“. */
+  const remove = (link: UnsettledLink, index: number) => act(
+    link, () => api('/unsettled-links', { method: 'DELETE', json: { url: link.url } }),
+    { url: link.url, from: 'open', next: open[index + 1]?.url ?? null, button: 'remove', fallback: 'heading' },
+    `„${link.title || link.url}“ entfernt.`,
+    { inRun: 'Dieser Link wird gerade von einem Lauf abgerufen. Danach kannst du ihn entfernen.',
+      failed: 'Entfernen hat nicht geklappt. Versuch es noch einmal.' })
+
+  /** Sets the hand `outcome` of `link`, the open row at `index`; the row moves into the section and
+   * the focus goes to the next open row's „Von Hand erledigen“. */
+  const settle = (link: UnsettledLink, index: number, outcome: HandOutcome) => act(
+    link, () => api('/unsettled-links', { method: 'PATCH', json: { url: link.url, outcome } }),
+    { url: link.url, from: 'open', next: open[index + 1]?.url ?? null, button: 'settle', fallback: 'heading' },
+    `„${link.title || link.url}“ als ${HAND_WORDS[outcome]} markiert.`,
+    { inRun: 'Dieser Link wird gerade von einem Lauf abgerufen. Danach kannst du ihn von Hand erledigen.',
+      failed: 'Das Erledigen hat nicht geklappt. Versuch es noch einmal.' })
+
+  /** Undoes the hand outcome of `link`, the settled row at `index`; the row opens again and the
+   * focus goes to the next settled row's „Rückgängig“, else to the section's summary. */
+  const undo = (link: UnsettledLink, index: number) => {
+    const failed = 'Das Rückgängigmachen hat nicht geklappt. Versuch es noch einmal.'
+    return act(
+      link, () => api('/unsettled-links', { method: 'PATCH', json: { url: link.url, outcome: null } }),
+      { url: link.url, from: 'settled', next: settled[index + 1]?.url ?? null, button: 'undo', fallback: 'summary' },
+      `„${link.title || link.url}“ ist wieder offen.`, { inRun: failed, failed })
+  }
+
+  /** Opens the section „Von dir erledigt“, scrolls to it and focuses its summary. It is a button
+   * and not an anchor: the app routes by the hash, so an in-page anchor would change the route. */
+  const showSettled = () => {
+    if (detailsRef.current) detailsRef.current.open = true
+    summaryRef.current?.focus()
+    detailsRef.current?.scrollIntoView?.({ block: 'start' })
   }
 
   /** Starts one alert run of `chosen`, at once. The links are in the list already, so the body
@@ -123,15 +201,25 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-[1_1_360px]">
           <h2 id="unsettled-title" ref={headingRef} tabIndex={-1} className="text-lg font-bold">
-            {links.length === 0 ? 'Keine offenen Links' : links.length === 1 ? '1 offener Link' : `${links.length} offene Links`}
+            {open.length === 0 ? 'Keine offenen Links' : open.length === 1 ? '1 offener Link' : `${open.length} offene Links`}
+            {settled.length > 0 && (
+              <>
+                {' · '}
+                <button type="button" onClick={showSettled} className="font-bold text-primary underline">
+                  {`${settled.length} von dir erledigt`}
+                </button>
+              </>
+            )}
           </h2>
           <p className="mt-0.5 text-[15px] text-muted-foreground">
-            {links.length === 0
-              ? 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
+            {open.length === 0
+              ? settled.length > 0
+                ? 'Die übrigen Links hast du selbst erledigt.'
+                : 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
               : 'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
           </p>
         </div>
-        {links.length > 0 && (
+        {open.length > 0 && (
           <div className="flex items-center gap-1 max-sm:w-full">
             <Button type="button" disabled={busy} aria-describedby={busy ? allWhyId : undefined}
                     onClick={() => retry(retried)} className="max-sm:min-h-11 max-sm:flex-1">
@@ -144,15 +232,29 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
       <p role="status" className="sr-only">{announce}</p>
       {problem && <p role="alert" className="text-danger">{problem}</p>}
       {run.startError && <StartFailed error={run.startError} keeps="Die Liste" />}
-      {links.length > 0 && (
+      {open.length > 0 && (
         <ul aria-label="Offene Links" className="flex flex-col gap-2.5">
-          {links.map((link, index) => (
-            <LinkRow key={link.url} link={link} busy={busy} removeRef={(button) => {
-              if (button) removeButtons.current.set(link.url, button)
-              else removeButtons.current.delete(link.url)
-            }} onRetry={() => retry([link])} onRemove={() => void remove(link, index)} />
+          {open.map((link, index) => (
+            <LinkRow key={link.url} link={link} busy={busy} removeRef={buttonRef(`remove:${link.url}`)}
+                     settleRef={buttonRef(`settle:${link.url}`)} onRetry={() => retry([link])}
+                     onRemove={() => void remove(link, index)} onSettle={(outcome) => void settle(link, index, outcome)} />
           ))}
         </ul>
+      )}
+      {settled.length > 0 && (
+        <details ref={detailsRef} className="flex flex-col gap-2.5">
+          <summary ref={summaryRef} className="cursor-pointer text-[17px] font-bold">{`Von dir erledigt (${settled.length})`}</summary>
+          <p className="mt-2 text-[15px] text-muted-foreground">
+            Diese Links ruft die App nicht mehr ab, weder aus einer Mail noch wenn du einen selbst einträgst, bis du den
+            Ausgang rückgängig machst.
+          </p>
+          <ul aria-label="Von dir erledigt" className="mt-2.5 flex flex-col gap-2.5">
+            {settled.map((link, index) => (
+              <SettledRow key={link.url} link={link} undoRef={buttonRef(`undo:${link.url}`)}
+                          onUndo={() => void undo(link, index)} />
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   )
@@ -160,15 +262,18 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 
 /** One unsettled link: its outcome, title, link, the meta line (source, runs, since when, last try),
  * what the outcome means where it needs a word, and the attempts of the last try. `busy` (an
- * alert run computes) disables „Erneut versuchen“, and „Entfernen“ too for a row the run still has
- * to fetch, with one info icon that says why (its label names one button or both); `removeRef` hands the „Entfernen“ button to the
- * list, for the focus move. */
-function LinkRow({ link, busy, removeRef, onRetry, onRemove }: {
+ * alert run computes) disables „Erneut versuchen“, and „Entfernen“ and „Von Hand erledigen“ too
+ * for a row the run still has to fetch, with one info icon that says why (its label names one
+ * button or all three); `removeRef` and `settleRef` hand those buttons to the list, for the focus
+ * move; `onSettle` gets the outcome the user chose in the menu. */
+function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle }: {
   link: UnsettledLink
   busy: boolean
   removeRef: (button: HTMLButtonElement | null) => void
+  settleRef: (button: HTMLButtonElement | null) => void
   onRetry: () => void
   onRemove: () => void
+  onSettle: (outcome: HandOutcome) => void
 }) {
   const whyId = useId()
   const { text, tone, Icon } = LABELS[link.state]
@@ -204,21 +309,95 @@ function LinkRow({ link, busy, removeRef, onRetry, onRemove }: {
         <AttemptDetails attempts={link.attempts} />
       </div>
       <div className="flex items-start gap-1 max-sm:w-full">
-        <div className="flex flex-col gap-2 max-sm:flex-1 sm:w-[190px]">
+        <div className={COLUMN}>
           <Button type="button" size="sm" variant="outline" disabled={busy} aria-describedby={busy ? whyId : undefined}
-                  onClick={onRetry} className={cn(ROW_BUTTON, 'sm:w-full')}>
+                  onClick={onRetry} className={STACKED}>
             <RotateCw className="size-4" aria-hidden="true" />Erneut versuchen
           </Button>
           <Button type="button" size="sm" variant="outline" ref={removeRef} disabled={link.in_run}
-                  aria-describedby={link.in_run ? whyId : undefined} onClick={onRemove}
-                  className={cn(ROW_BUTTON, 'sm:w-full')}>
+                  aria-describedby={link.in_run ? whyId : undefined} onClick={onRemove} className={STACKED}>
             <Trash2 className="size-4" aria-hidden="true" />Entfernen
           </Button>
+          <SettleMenu buttonRef={settleRef} disabled={link.in_run} describedBy={link.in_run ? whyId : undefined}
+                      onChoose={onSettle} />
         </div>
         {busy && (
           <WhyDisabled id={whyId} label={link.in_run ? 'Warum sind die Knöpfe gesperrt?' : 'Warum ist „Erneut versuchen“ gesperrt?'}
-                       reason={link.in_run ? 'Der laufende Lauf hat diesen Link noch vor sich. Danach kannst du ihn erneut versuchen oder entfernen.' : BUSY_REASON} />
+                       reason={link.in_run ? 'Der laufende Lauf hat diesen Link noch vor sich. Danach kannst du ihn erneut versuchen, entfernen oder von Hand erledigen.' : BUSY_REASON} />
         )}
+      </div>
+    </li>
+  )
+}
+
+/** „Von Hand erledigen“: an outline button with a flag icon that opens a menu. The menu asks what
+ * the user saw on opening the link, says the app does not fetch it again afterwards, and offers
+ * the two outcomes; choosing one calls `onChoose` at once (no confirm step). It works by keyboard
+ * (Radix `DropdownMenu`). `disabled` blocks it while the computing run still has to fetch the
+ * link; the row's info icon (`describedBy`) says why. `buttonRef` hands the button to the list. */
+function SettleMenu({ buttonRef, disabled, describedBy, onChoose }: {
+  buttonRef: (button: HTMLButtonElement | null) => void
+  disabled: boolean
+  describedBy: string | undefined
+  onChoose: (outcome: HandOutcome) => void
+}) {
+  const labelId = useId()
+  return (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" size="sm" variant="outline" ref={buttonRef} disabled={disabled}
+                aria-describedby={describedBy} className={STACKED}>
+          <Flag className="size-4" aria-hidden="true" />Von Hand erledigen<ChevronDown className="size-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={6} collisionPadding={16} aria-labelledby={labelId}
+                              className="z-50 flex w-[min(340px,calc(100vw-2rem))] flex-col gap-0.5 rounded-xl border bg-card p-1.5 shadow-card">
+          <DropdownMenu.Label id={labelId} className="px-2.5 py-2 text-sm text-muted-foreground">
+            <span className="block font-bold text-foreground">Was hast du beim Öffnen des Links gesehen?</span>
+            Danach ruft die App den Link nicht mehr ab.
+          </DropdownMenu.Label>
+          {(['closed', 'unreachable'] as const).map((outcome) => {
+            const { menu, Icon } = HAND_LABELS[outcome]
+            return (
+              <DropdownMenu.Item key={outcome} onSelect={() => onChoose(outcome)}
+                                 className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 font-bold outline-none data-[highlighted]:bg-muted">
+                <Icon className="size-4 flex-none" aria-hidden="true" />{menu}
+              </DropdownMenu.Item>
+            )
+          })}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}
+
+/** One link the user settled by hand: its outcome word with icon (muted), title, link, the meta
+ * line („Postfach · von dir erledigt <date>“, or „Alert-Mail“) and „Rückgängig“, which calls
+ * `onUndo`; `undoRef` hands that button to the list, for the focus move. There is no „Entfernen“ and
+ * no retry: the row's state and attempts stay behind the outcome until the undo. */
+function SettledRow({ link, undoRef, onUndo }: {
+  link: SettledLink
+  undoRef: (button: HTMLButtonElement | null) => void
+  onUndo: () => void
+}) {
+  const { text, Icon } = HAND_LABELS[link.settled.outcome]
+  return (
+    <li className={cn(ROW, 'max-sm:flex-col')}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="inline-flex items-center gap-1.5 font-bold text-muted-foreground">
+          <Icon className="size-4" aria-hidden="true" />{text}
+        </span>
+        <span className="font-bold">{link.title}</span>
+        <OriginalLink url={link.url} label={link.url} name={link.title} className="self-start font-mono text-sm" />
+        <span className="text-sm text-muted-foreground">
+          {`${link.source === 'mailbox' ? 'Postfach' : 'Alert-Mail'} · von dir erledigt ${whenLabel(link.settled.at)}`}
+        </span>
+      </div>
+      <div className={cn(COLUMN, 'max-sm:w-full')}>
+        <Button type="button" size="sm" variant="outline" ref={undoRef} onClick={onUndo} className={STACKED}>
+          <Undo2 className="size-4" aria-hidden="true" />Rückgängig
+        </Button>
       </div>
     </li>
   )

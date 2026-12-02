@@ -45,6 +45,45 @@ def test_an_attempt_holds_no_address():
             {"step": "plain", "url": "https://hop.example.org/?token=x", "outcome": "HTTP 429"}]}]})
 
 
+SETTLED = {"outcome": "closed", "at": "2026-12-02T08:00:00Z"}
+
+
+def test_a_hand_outcome_round_trips():
+    """data-repository → Scenario: Outcome set by hand."""
+    links = UnsettledLinks.model_validate_json(json.dumps(
+        {**FILE, "links": [ROW | {"settled": SETTLED}]}), strict=True)
+    row = links.links[0]
+    assert row.state == "unread" and row.tries == 1 and row.settled.outcome == "closed"
+    assert UnsettledLinks.model_validate_json(links.model_dump_json(), strict=True) == links
+
+
+def test_a_file_without_hand_outcomes_loads():
+    """data-repository → Scenario: File without hand outcomes."""
+    links = UnsettledLinks.model_validate_json(json.dumps(FILE), strict=True)
+    assert links.links[0].settled is None
+
+
+def test_an_unknown_hand_outcome_is_refused():
+    with pytest.raises(ValidationError, match=r"settled\.outcome"):
+        UnsettledLinks.model_validate({**FILE, "links": [ROW | {
+            "settled": SETTLED | {"outcome": "stored"}}]})
+
+
+def test_a_naive_hand_outcome_time_is_refused():
+    with pytest.raises(ValidationError, match=r"settled\.at"):
+        UnsettledLinks.model_validate_json(json.dumps(
+            {**FILE, "links": [ROW | {"settled": SETTLED | {"at": "2026-12-02T08:00:00"}}]}),
+            strict=True)
+
+
+def test_the_published_schema_names_the_hand_outcomes():
+    schema = json.loads(render()["unsettled-links.schema.json"])
+    assert schema["$defs"]["UnsettledOutcome"]["properties"]["outcome"]["enum"] == [
+        "closed", "unreachable"]
+    assert "settled" in schema["$defs"]["UnsettledLink"]["properties"]
+    assert "settled" not in schema["$defs"]["UnsettledLink"]["required"]
+
+
 def test_the_published_schema_names_the_states_and_sources():
     schema = json.loads(render()["unsettled-links.schema.json"])
     row = schema["$defs"]["UnsettledLink"]["properties"]

@@ -791,7 +791,7 @@ The system SHALL refuse to start a mailbox check while an alert run computes, an
 - **THEN** the check does not start, and the answer names the run
 
 ### Requirement: Unsettled links kept in a list
-Every alert run, from a mailbox check or a pasted mail, SHALL put each of its links into the list of unsettled links as waiting when it starts, before any mail of its pick list counts as handled. When an entry ends, its link SHALL leave the list if it ended stored, as a duplicate or closed, and SHALL stay with its outcome otherwise: not read (with its attempts, or the reason when no attempt was made) or not judgeable.
+Every alert run, from a mailbox check or a pasted mail, SHALL put each of its links not settled by hand into the list of unsettled links as waiting when it starts, before any mail of its pick list counts as handled. A row settled by hand SHALL stay unchanged. When an entry ends, its link SHALL leave the list if it ended stored, as a duplicate or closed, and SHALL stay with its outcome otherwise: not read (with its attempts, or the reason when no attempt was made) or not judgeable.
 
 #### Scenario: Failed link kept
 - **WHEN** a run reports an entry as failed after rate-limited attempts
@@ -808,6 +808,10 @@ Every alert run, from a mailbox check or a pasted mail, SHALL put each of its li
 #### Scenario: Waiting during the run
 - **WHEN** a run over 50 entries has ended 10
 - **THEN** the list shows the 40 links not yet ended as waiting
+
+#### Scenario: Hand-settled link in a run
+- **WHEN** a run starts with a link the user set to „nicht erreichbar“ a day before
+- **THEN** its row keeps its state, its tries, its title and the hand outcome with its date
 
 ### Requirement: No run while the list is unreadable
 When the list of unsettled links cannot be read or written, an alert run SHALL NOT start, no mail of its pick list SHALL count as handled, and the answer SHALL say that the list is unreadable.
@@ -836,7 +840,7 @@ A link the run did not reach SHALL be not reached once the run has ended, whethe
 - **THEN** the left link is reported as not reached, and only the new run's links as waiting
 
 ### Requirement: Tries of an unsettled link
-A row SHALL count one try each time a run ends an entry with its link, and SHALL record when that was. Entries with the same link in one run SHALL count as one try, and a link the run did not reach SHALL count none. A link already in the list that a run takes again SHALL keep its row and the date it first entered the list.
+A row SHALL count one try each time a run ends an entry with its link, and SHALL record when that was. Entries with the same link in one run SHALL count as one try, and a link that the run did not reach or skipped as settled by hand SHALL count none. A link already in the list that a run takes again SHALL keep its row and the date it first entered the list.
 
 #### Scenario: First try
 - **WHEN** a run reports a link as not read that was not in the list before
@@ -849,6 +853,10 @@ A row SHALL count one try each time a run ends an entry with its link, and SHALL
 #### Scenario: Not reached again
 - **WHEN** a link in the list with one try is taken into a run that is cancelled before it reaches the link
 - **THEN** its row shows not reached and still one try
+
+#### Scenario: Skipped as settled
+- **WHEN** a link settled by hand with one try is taken into a run
+- **THEN** its row still shows one try and the earlier time of its last try
 
 ### Requirement: Unsettled link removed
 The user SHALL be able to remove a link from the list of unsettled links. A link that the computing run has not yet ended SHALL NOT be removable. Removing a link SHALL NOT change any posting or mail mark.
@@ -887,6 +895,104 @@ The user SHALL be able to try one or all unsettled links again. That SHALL start
 #### Scenario: More than 100 links
 - **WHEN** the list holds 140 links and the user tries all of them again
 - **THEN** one run of the 140 links starts
+
+### Requirement: Outcome of an unsettled link set by hand
+The user SHALL be able to set the outcome of a link in the list of unsettled links by hand, to „geschlossen“ or „nicht erreichbar“, whatever its state. Both outcomes SHALL have the same effect and SHALL differ only in their label. Setting an outcome SHALL NOT change any posting or mail mark and SHALL store nothing of a mail. The app SHALL refuse an outcome for a link that is still waiting in the computing run, and SHALL refuse it as not found for a link that is not in the list.
+
+#### Scenario: Not read link set closed
+- **WHEN** the user sets a link that is in the list as not read to „geschlossen“
+- **THEN** the list reports the link as settled by hand, closed, with the time, also after a restart and on another device
+
+#### Scenario: Link not reached set unreachable
+- **WHEN** the user sets a link that is in the list as not reached to „nicht erreichbar“
+- **THEN** the list reports the link as settled by hand, not reachable
+
+#### Scenario: Link still in the run
+- **WHEN** the user sets the outcome of a link that is still waiting in the computing run
+- **THEN** it is refused, and the answer says the link is still in the run
+
+#### Scenario: Unknown link
+- **WHEN** a request sets the outcome of a link that is not in the list
+- **THEN** it is refused as not found
+
+### Requirement: Hand-settled link not fetched
+The app SHALL NOT fetch a hand-settled link, neither when an alert run takes it from a mailbox check, a pasted mail or a retry, nor when the user enters it as one link, as several links or in a list import, also as a posting of its own. The app SHALL report such a link as settled by hand, with its outcome. An alert run SHALL count it among the ended entries without a try. The check SHALL cover that link only, not a redirect target or another source found from it.
+
+#### Scenario: Settled link in a pasted mail's run
+- **WHEN** a run of a pasted mail takes three links, one of them set to „geschlossen“ by hand
+- **THEN** the run fetches the two others, and reports the third as settled by hand, closed
+
+#### Scenario: Run of settled links only
+- **WHEN** a run starts with one link only, and that link is set to „nicht erreichbar“ by hand
+- **THEN** the run ends at once with that entry reported as settled by hand, and nothing is fetched
+
+#### Scenario: Settled link twice in one run
+- **WHEN** a run takes the same settled link from two mails
+- **THEN** both entries are reported as settled by hand, and the second names the first, as for any repeated link
+
+#### Scenario: One link
+- **WHEN** the user adds a hand-settled link as one link
+- **THEN** nothing is fetched or stored, and the answer says that the link is settled by hand, with its outcome
+
+#### Scenario: Several links
+- **WHEN** the user adds three links, one of them settled by hand
+- **THEN** the app fetches the two others, and answers the third as settled by hand
+
+#### Scenario: List import
+- **WHEN** a list import holds a hand-settled link
+- **THEN** the entry is not imported, nothing is fetched for it, and the import counts it as settled by hand
+
+### Requirement: Stored link not reported as settled
+The app SHALL report a link as stored, not as settled by hand, if the link is also stored as a posting: in the entries of a pasted mail or a mailbox check, and in the answer to a link that the user enters.
+
+#### Scenario: Stored and settled
+- **WHEN** a mail offers a link that is stored as a posting and also settled by hand
+- **THEN** the entry is reported as already stored
+
+#### Scenario: Stored and settled link entered
+- **WHEN** the user adds a link that is stored as a posting and also settled by hand
+- **THEN** the answer names the stored posting
+
+### Requirement: Unreadable list of unsettled links
+The app SHALL show the entries of a pasted mail and of a mailbox check without a settled mark if the list of unsettled links cannot be read, and SHALL then refuse the run as for any unreadable list. The app SHALL also refuse a link that the user enters as one link, as several links or in a list import while the list cannot be read.
+
+#### Scenario: Unreadable list at the preview
+- **WHEN** the unsettled links file is invalid and the user pastes a mail that offers a hand-settled link
+- **THEN** the pick list shows the entry without a settled mark, and starting the run is refused because the list cannot be read
+
+#### Scenario: Unreadable list
+- **WHEN** the unsettled links file is invalid and the user adds a link as one link
+- **THEN** nothing is fetched, and the answer says that the list of unsettled links cannot be read
+
+### Requirement: Hand-settled link marked in a pick list
+The entries of a pasted mail and of a mailbox check SHALL say for each link whether it is settled by hand, and with which outcome. A mailbox check SHALL NOT count a settled entry as offered by its mail, so that a later mail with the same link shows its own mark.
+
+#### Scenario: Pasted mail with a settled link
+- **WHEN** the user pastes a mail that offers a link set to „geschlossen“ by hand
+- **THEN** the entry of that link is reported as settled by hand, closed
+
+#### Scenario: Mailbox check with a settled link
+- **WHEN** a mailbox check reads a mail that offers a link set to „nicht erreichbar“ by hand
+- **THEN** the entry of that link in the pick list is reported as settled by hand, not reachable
+
+#### Scenario: Settled link in two mails
+- **WHEN** a mailbox check reads two mails that both offer a link settled by hand
+- **THEN** the entry of each mail is reported as settled by hand, and neither as offered in the other mail
+
+### Requirement: Hand outcome undone
+The user SHALL be able to undo the outcome set by hand. The link SHALL then be open again with the state it had before, and the next alert run that takes it SHALL fetch it. An undo SHALL change nothing for a link that is open already, and SHALL be refused as not found for a link that is not in the list.
+
+#### Scenario: Undo
+- **WHEN** the user undoes the outcome of a link that was not judgeable with two tries before it was set to „geschlossen“
+- **THEN** the list reports the link as not judgeable with two tries, not settled by hand
+
+#### Scenario: Fetched again after undo
+- **WHEN** the user undoes a hand outcome and a later run takes the link
+- **THEN** that run fetches the link
+
+#### Scenario: Undo on two devices
+- **WHEN** the user undoes the same hand outcome on two devices, one after the other
+- **THEN** both succeed, and the link is open once
 
 ### Requirement: A link for a stored posting is added to it
 When intake of a link reads a page whose posting text duplicates a stored posting by the same or a similar text, it SHALL add the link, and any other address the text came from, to that posting's links instead of storing a new posting. This SHALL hold for a single link, several links, an alert mail entry and a list import. The posting SHALL record these links as added, apart from the links it was stored with. A link the posting already has SHALL change nothing.

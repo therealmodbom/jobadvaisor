@@ -242,6 +242,12 @@ class ClosedSiteHandler(SimpleHTTPRequestHandler):
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
+        if path == "/moved":
+            self.send_response(302)
+            self.send_header("Location", "/open")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         pages = {"/open": CLOSED_PAGE, "/search": CLOSED_PAGE, "/alt": CLOSED_PAGE,
                  "/filled": CLOSED_PAGE.replace("<main>",
                                                 "<main><p>This role has been filled.</p>"),
@@ -257,10 +263,11 @@ class ClosedSiteHandler(SimpleHTTPRequestHandler):
 @pytest.fixture
 def closed_site():
     """A local server of closed and open posting pages: `/expired*` redirects to
-    `/search?trk=expired_jd_redirect`, `/filled` is a long page and `/notice` a short one that
-    say "has been filled", `/open`, `/search` and `/alt` are plain long pages, `/error`
-    answers 500, anything else 404. Has `url` (base), `hits` (every requested path, in order)
-    and `rules`, the `closed_rules` of a policy pack that match its two markers."""
+    `/search?trk=expired_jd_redirect`, `/moved` redirects to `/open`, `/filled` is a long page
+    and `/notice` a short one that say "has been filled", `/open`, `/search` and `/alt` are
+    plain long pages, `/error` answers 500, anything else 404. Has `url` (base), `hits` (every
+    requested path, in order) and `rules`, the `closed_rules` of a policy pack that match its
+    two markers."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), ClosedSiteHandler)
     server.hits = []
     threading.Thread(target=server.serve_forever, daemon=True).start()

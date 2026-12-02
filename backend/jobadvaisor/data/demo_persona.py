@@ -2,8 +2,9 @@
 
 Run `uv run python -m jobadvaisor.data.demo_persona` in `backend/` and commit the output.
 The seed is fixed, so a run reproduces the committed fixture exactly, which
-`tests/test_demo_persona.py` checks. A run replaces `postings/`, `labels/` and `companies/`
-(one record per employer, its facts following the stage the postings state), so hand-written
+`tests/test_demo_persona.py` checks. A run replaces `postings/`, `labels/`, `companies/`
+(one record per employer, its facts following the stage the postings state) and
+`unsettled-links.json` (see `UNSETTLED_LINKS`), so hand-written
 fixtures (expected features, injected postings) belong in a directory of their own.
 
 Everything is invented: a mid-level mobile developer, fictional towns, companies named
@@ -26,10 +27,14 @@ from jobadvaisor.data.models import (
     PolicyPack,
     Posting,
     Profile,
+    UnsettledAttempt,
+    UnsettledLink,
+    UnsettledLinks,
+    UnsettledOutcome,
     company_id,
     slug,
 )
-from jobadvaisor.data.writer import write_company, write_label
+from jobadvaisor.data.writer import UNSETTLED_LINKS_FILE, write_company, write_label
 from jobadvaisor.settings import REPOSITORY_ROOT
 
 FIXTURE_DIRECTORY = REPOSITORY_ROOT / "fixtures" / "demo-persona"
@@ -124,6 +129,32 @@ POLICY_PACK = PolicyPack.model_validate({
 })
 
 
+LINKS_AT = datetime(2026, 5, 26, 8, 0, tzinfo=UTC)  # after the last posting was added
+# The links alert runs could not settle: one per state a failed or unfinished run leaves, plus
+# one the user set to closed by hand. Their hosts do not resolve, so the fetch ladder fails on a
+# retry and the intake loop then runs with the model, as for any link the ladder cannot read.
+UNSETTLED_LINKS = UnsettledLinks(schema_version="1", links=[
+    UnsettledLink(
+        url="https://jobs.example.com/alerts/201", title="Android Developer · Demo Co. Alder",
+        source="mailbox", state="unread", tries=1, added_at=LINKS_AT, last_tried_at=LINKS_AT,
+        attempts=[UnsettledAttempt(step="plain", outcome="HTTP 429"),
+                  UnsettledAttempt(step="rendered", outcome="timeout")]),
+    UnsettledLink(
+        url="https://careers.example.org/birch/202", title="Flutter Developer · Demo Co. Birch",
+        source="paste", state="unclear", tries=2, added_at=LINKS_AT - timedelta(days=2),
+        last_tried_at=LINKS_AT, reason="Seite ohne Anzeigentext"),
+    UnsettledLink(
+        url="https://jobs.example.com/alerts/203", title="iOS Developer · Demo Co. Cedar",
+        source="mailbox", state="not_reached", tries=0, added_at=LINKS_AT),
+    UnsettledLink(
+        url="https://jobs.example.com/alerts/204", title="Senior Android Developer · Demo Co. Fir",
+        source="mailbox", state="unread", tries=1, added_at=LINKS_AT - timedelta(days=5),
+        last_tried_at=LINKS_AT - timedelta(days=5),
+        attempts=[UnsettledAttempt(step="plain", outcome="HTTP 404")],
+        settled=UnsettledOutcome(outcome="closed", at=LINKS_AT)),
+])
+
+
 def generate(root: Path = FIXTURE_DIRECTORY) -> None:
     """Write the demo persona data repository into `root`, replacing its postings and labels."""
     rng = random.Random(SEED)
@@ -131,6 +162,7 @@ def generate(root: Path = FIXTURE_DIRECTORY) -> None:
         shutil.rmtree(root / name, ignore_errors=True)
     _write(root / "profile.json", PROFILE)
     _write(root / "policy-pack.json", POLICY_PACK)
+    _write(root / UNSETTLED_LINKS_FILE, UNSETTLED_LINKS)
 
     companies = {f"Demo Co. {tree}": (rng.choice(list(DOMAINS)), rng.choice(list(STAGES)))
                  for tree in TREES}

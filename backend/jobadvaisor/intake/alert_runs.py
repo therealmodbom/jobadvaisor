@@ -4,8 +4,10 @@ other through the normal intake of a link, one run at a time, run state in memor
 restart forgets it). Every run keeps the list of unsettled links in the data repository
 (`openspec/changes/archive/2026-11-27-182-unsettled-links-list/design.md` D3): its links wait
 from the start, each ended entry settles or keeps its row, and the end turns the links it did
-not reach `not_reached`. The lock guards the run state only and is never held while `write_gate` is
-taken; the intake and every list write run outside it."""
+not reach `not_reached`. A link the user settled by hand (`settle`) is never fetched:
+`start` marks its entries `settled`, and the run skips them without a fetch, a throttle wait or
+a list write. The lock guards the run state only and is never held while `write_gate` is taken;
+the intake and every list write run outside it."""
 
 import logging
 import threading
@@ -24,6 +26,7 @@ from jobadvaisor.data.models import (
     UnsettledAttempt,
     UnsettledLink,
     UnsettledLinks,
+    UnsettledOutcome,
 )
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
 from jobadvaisor.intake.company_facts import HOST_SPACING_SECONDS, Throttle
@@ -105,10 +108,12 @@ def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:
 
 
 def _taken(current: UnsettledLinks, entries: list[RunEntry], source: Source,
-           now: datetime) -> UnsettledLinks:
+           now: datetime, skipped: dict[str, UnsettledOutcome]) -> UnsettledLinks:
     """`current` as a run of `entries` starts: every row still `waiting` (a run lost in a
     restart) turns `not_reached`, then each distinct link of `entries` waits, a new row with
-    `tries: 0` and `added_at: now`, an existing one with the entry's title and all else kept."""
+    `tries: 0` and `added_at: now`, an existing one with the entry's title and all else kept.
+    A row settled by hand stays untouched (no `waiting`, no new title); its key and outcome
+    go into `skipped`, which the caller reads after the write."""
     rows = {key: row.model_copy(update={"state": "not_reached"}) if row.state == "waiting"
             else row for key, row in _rows(current).items()}
     seen = set()
@@ -117,6 +122,9 @@ def _taken(current: UnsettledLinks, entries: list[RunEntry], source: Source,
         if key in seen:
             continue
         seen.add(key)
+        if key in rows and rows[key].settled:
+            skipped[key] = rows[key].settled
+            continue
         title = entry.title[:MAX_UNSETTLED_TITLE]
         rows[key] = rows[key].model_copy(update={"state": "waiting", "title": title}) \
             if key in rows else UnsettledLink(url=entry.url, title=title, source=source,
@@ -195,7 +203,11 @@ class AlertRuns:
         leftover `waiting` rows turn `not_reached`, and each link of `entries` waits, a new one
         listed with `source`. When that write raises (`DataRepositoryError` for an unreadable,
         invalid or unwritable file), the slot is freed, nothing starts and the error propagates.
-        From the claim on, the run holds the keys of its links (`_holding`). The lock is
+        From the claim on, the run holds the keys of its links (`_holding`). The same write
+        reports the links settled by hand (`_taken` leaves their rows untouched): after it, under
+        the lock and before the worker is submitted, the run gives each entry with such a link
+        `state: "settled"` and `settled: {outcome}` and no longer holds the link, so the user can
+        undo it while the run computes. The lock is
         released first because a backup can hold `write_gate` for seconds and `read` must not
         wait for it. Each fetched entry then settles or keeps its row (`_settled`; a failed
         write is logged and retried at the end), and the end of the run (after the last entry,
@@ -214,8 +226,14 @@ class AlertRuns:
                 "entries": [{"url": e.url, "title": e.title, "state": "waiting"} for e in entries]}
         try:
             now = datetime.now(UTC)
-            update_unsettled_links(self._root,
-                                   lambda current: _taken(current, entries, source, now))
+            skipped: dict[str, UnsettledOutcome] = {}
+            update_unsettled_links(
+                self._root, lambda current: _taken(current, entries, source, now, skipped))
+            with self._lock:  # a settled row is not `waiting`, so the run does not hold its link
+                self._held = self._held - frozenset(skipped)
+                for shown in self._state[run_id]["entries"]:
+                    if outcome := skipped.get(normalize_url(shown["url"])):
+                        shown |= {"state": "settled", "settled": {"outcome": outcome.outcome}}
             self._executor.submit(self._run, run_id, entries, source)
         except Exception:
             with self._lock:
@@ -237,17 +255,19 @@ class AlertRuns:
 
     def unsettled(self) -> dict:
         """The list of unsettled links as the API serves it: `{links, run_id}`, `run_id` the
-        computing run or `None`, `links` newest activity first (`last_tried_at`, else
-        `added_at`), each `{url, title, source, state, tries, added_at, last_tried_at,
-        attempts, reason, in_run}`. A `waiting` row reads `in_run: true` while the computing run
+        computing run or `None`, `links` newest activity first (`settled.at` for a row settled
+        by hand, else `last_tried_at`, else `added_at`), each `{url, title, source, state,
+        tries, added_at, last_tried_at, attempts, reason, settled, in_run}` with `settled`
+        `{outcome, at}` or `None`. A `waiting` row reads `in_run: true` while the computing run
         holds its link, and `not_reached` otherwise (a process that died mid-run, or a row a
         lost run left before the start write of the computing one). Raises
         `DataRepositoryError` for an unreadable or invalid file."""
         links = read_unsettled_links(self._root)  # first: a run ending meanwhile reads as ended
         run_id, held = self._holding()
         answer = []
-        for key, row in sorted(_rows(links).items(), reverse=True,
-                               key=lambda item: item[1].last_tried_at or item[1].added_at):
+        for key, row in sorted(_rows(links).items(), reverse=True, key=lambda item: (
+                item[1].settled.at if item[1].settled else
+                item[1].last_tried_at or item[1].added_at)):
             shown = row.model_dump(mode="json") | {"in_run": False}
             if row.state == "waiting":
                 shown |= {"in_run": True} if key in held else {"state": "not_reached"}
@@ -274,6 +294,36 @@ class AlertRuns:
             return current.model_copy(update={"links": list(rows.values())})
         update_unsettled_links(self._root, change)
 
+    def settle(self, url: str, outcome: Literal["closed", "unreachable"] | None) -> None:
+        """Set the hand outcome of the row of `url` (compared by `normalize_url`) to `outcome`,
+        or clear it with `None` (undo), in one change under `write_gate`. A later outcome
+        replaces an earlier one; `state`, `tries` and `attempts` stay, and a `waiting` row that
+        no run holds turns `not_reached`, so a settled row is never `waiting`. Order of the
+        checks: `KeyError` without a row; `None` on an open row returns (an undo on a second
+        device succeeds, also if a retry run holds the link meanwhile); `LinkInRunError` for a
+        `waiting` row whose link the computing run holds (`_holding`, as for `remove`); then the
+        edit. `DataRepositoryError` for an unreadable, invalid or unwritable file. Changes no
+        posting and no mail mark."""
+        key = normalize_url(url)
+
+        def change(current: UnsettledLinks) -> UnsettledLinks:
+            rows = _rows(current)
+            if key not in rows:
+                raise KeyError(url)
+            found = rows[key]
+            if outcome is None and found.settled is None:
+                return current
+            run_id, held = self._holding()
+            if found.state == "waiting" and key in held:
+                raise LinkInRunError(f"{url} is still in alert run {run_id}")
+            changes: dict = {"settled": outcome and UnsettledOutcome(
+                outcome=outcome, at=datetime.now(UTC))}
+            if outcome and found.state == "waiting":
+                changes["state"] = "not_reached"
+            rows[key] = found.model_copy(update=changes)
+            return current.model_copy(update={"links": list(rows.values())})
+        update_unsettled_links(self._root, change)
+
     def cancel(self, run_id: str) -> str | None:
         """Ask the running run to stop; returns its ID at once. The worker looks for the request
         before each entry, so the entry it works on is finished, then the run ends `cancelled`:
@@ -292,22 +342,28 @@ class AlertRuns:
     def read(self, run_id: str) -> dict | None:
         """A copy of the run's state, or `None` for an unknown ID: `run_id`, `status`
         (`running`, `done`, `failed`, `cancelled`), `error` (the exception's type name when the
-        run crashed), `cancel_requested`, `total`, `done` (entries ended, closed ones included),
-        and `entries` in order, each `{url, title, state}` with `state` one of `waiting`,
-        `running`, `stored`, `duplicate`, `closed`, `failed`, plus the outcome's fields
-        (`add_entry`). An entry whose link (`normalize_url`) an earlier entry already put
-        through intake is not fetched: it carries that entry's outcome fields and `same_as`, the
-        earlier entry's index. After a cancel, the entries not reached are `waiting`."""
+        run crashed), `cancel_requested`, `total`, `done` (entries ended, closed and settled
+        ones included), and `entries` in order, each `{url, title, state}` with `state` one of
+        `waiting`, `running`, `stored`, `duplicate`, `closed`, `failed`, `settled`, plus the
+        outcome's fields (`add_entry`); a `settled` entry (its link was settled by hand when the
+        run started, so it was not fetched) carries `settled: {outcome}`. An entry whose link
+        (`normalize_url`) an earlier entry already put through intake is not fetched: it carries
+        that entry's outcome fields and `same_as`, the earlier entry's index. After a cancel, the
+        entries not reached are `waiting`."""
         with self._lock:
             state = self._state.get(run_id)
             if state is None:
                 return None
             entries = [dict(entry) for entry in state["entries"]]
-            done = sum(entry["state"] in ("stored", "duplicate", "closed", "failed")
+            done = sum(entry["state"] in ("stored", "duplicate", "closed", "failed", "settled")
                        for entry in entries)
             return state | {"entries": entries, "done": done}
 
     def _run(self, run_id: str, entries: list[RunEntry], source: Source) -> None:
+        """The worker of a run: each entry in order through `add_entry`, its row settled or
+        kept (`_settled`), then the end (`_ended`). An entry that `start` marked `settled` is
+        recorded in `seen` and skipped, with no fetch, no throttle wait and no list write; a
+        later entry with its link copies it (`same_as`). Never raises."""
         status, error = "done", None
         seen: dict[str, int] = {}  # link key → index of the entry that was fetched for it
         # link key → (entry, outcome, end time) of an entry whose row could not be written
@@ -327,6 +383,8 @@ class AlertRuns:
                     continue
                 seen[key] = index
                 with self._lock:
+                    if self._state[run_id]["entries"][index]["state"] == "settled":
+                        continue  # settled by hand when the run started: no fetch, wait or write
                     self._state[run_id]["entries"][index]["state"] = "running"
                 token = host_throttle.set(self._throttle)
                 try:

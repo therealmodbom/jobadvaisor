@@ -17,8 +17,20 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
 from jobadvaisor.data.loader import load, write_gate
-from jobadvaisor.data.models import Availability, PolicyPack, Posting, slug, stored_with
-from jobadvaisor.data.writer import create_posting, read_posting, update_posting
+from jobadvaisor.data.models import (
+    Availability,
+    PolicyPack,
+    Posting,
+    UnsettledOutcome,
+    slug,
+    stored_with,
+)
+from jobadvaisor.data.writer import (
+    create_posting,
+    read_posting,
+    read_unsettled_links,
+    update_posting,
+)
 from jobadvaisor.intake.company_facts import look_up
 from jobadvaisor.intake.duplicates import Duplicate, duplicate_of, normalize_url
 from jobadvaisor.intake.ladder import (
@@ -129,6 +141,24 @@ class PostingNotFoundError(Exception):
         self.attempts, self.closed = attempts, closed
 
 
+class HandSettledError(Exception):
+    """The submitted link is settled by hand in the list of unsettled links, so `add_from_url`
+    did not fetch it. `outcome` is the hand outcome, `closed` or `unreachable`. A link that is
+    stored as a posting never raises this: the stored posting is returned first."""
+
+    def __init__(self, outcome: Literal["closed", "unreachable"]):
+        super().__init__(f"the link is settled by hand ({outcome})")
+        self.outcome = outcome
+
+
+def hand_settled(root: Path) -> dict[str, UnsettledOutcome]:
+    """The hand outcome of every row of the unsettled links list under `root` that has one,
+    by the link's key (`normalize_url`); empty without a list. Raises `DataRepositoryError`
+    for an unreadable or invalid list file."""
+    return {normalize_url(row.url): row.settled
+            for row in read_unsettled_links(root).links if row.settled}
+
+
 def add_from_url(
     intake: Intake, url: str, supplied: dict[str, str] | None = None, *,
     search_if_gone: bool = True, allow_text_duplicate: bool = False,
@@ -148,10 +178,18 @@ def add_from_url(
     beside its posting text is stored closed (`Submission.closed`). Raises
     `PostingNotFoundError` when no attempt yielded the posting (with `closed` when `url` is
     gone), `NoPostingTextError` for empty posting text.
+
+    A link settled by hand (`hand_settled`) is not fetched: after the duplicate check, so a
+    stored posting is returned first, and before `find_posting`, also with
+    `allow_text_duplicate`, the call raises `HandSettledError` with its outcome. The check covers
+    `url` only, not a redirect target or another source the intake loop finds. An unreadable or
+    invalid list raises its `DataRepositoryError` and nothing is fetched.
     """
     supplied = supplied or {}
     if found := duplicate_of(_compared(intake.postings(), allow_text_duplicate), urls=[url]):
         return found.posting_id, read_posting(intake.root, found.posting_id), found, []
+    if settled := hand_settled(intake.root).get(normalize_url(url)):
+        raise HandSettledError(settled.outcome)
     result = find_posting(intake, url, supplied, search_if_gone=search_if_gone)
     attempts = [vars(attempt) for attempt in result.attempts]
     if result.page is None:

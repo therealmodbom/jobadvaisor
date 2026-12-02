@@ -381,6 +381,20 @@ test('the entries of all mails are grouped by mail, the new ones selected', asyn
   expect(within(mailItemOf('Neue Stellen m3')).getByText('1 von 1 ausgewählt')).toBeVisible()
 })
 
+test('a settled entry of a mailbox mail is marked and left out of the selection and the count', async () => {
+  const mail = mailItem('m1', 3)
+  const entries = mail.preview!.entries.map((entry, index) => index === 1 ? { ...entry, settled: { outcome: 'unreachable' as const } } : entry)
+  await openPicks(mailCheck({ status: 'done', total: 1, read: 1, mails: [{ ...mail, preview: { ...mail.preview!, entries } }] }))
+  const item = mailItemOf('Neue Stellen m1')
+  const box = within(item).getByRole('checkbox', { name: 'Stelle 2' })
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(within(item).getByText('Von dir als nicht erreichbar markiert')).toBeVisible()
+  expect(within(item).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(within(item).getByText('2 von 2 ausgewählt')).toBeVisible()
+  expect(addButton(2)).toBeEnabled()
+})
+
 test('an entry of a mailbox pick list links its address in a new tab, named for the posting, and its checkbox still toggles', async () => {
   const mail = mailItem('m1', 1)
   const [first] = mail.preview!.entries

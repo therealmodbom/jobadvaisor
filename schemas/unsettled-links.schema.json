@@ -23,7 +23,7 @@
     },
     "UnsettledLink": {
       "additionalProperties": false,
-      "description": "One row of `unsettled-links.json`: the cleaned `url` a run was given (its key is\n`normalize_url(url)`, computed, never stored), the entry's `title`, the `source` that first\nlisted it, its `state` (`waiting` while a run holds it, `unread` and `unclear` for a failed\nentry, `not_reached` for a link a run never ended), the `tries` (entries that ended with\nit), `added_at` and `last_tried_at`, and the `attempts` or the `reason` of the last try.",
+      "description": "One row of `unsettled-links.json`: the cleaned `url` a run was given (its key is\n`normalize_url(url)`, computed, never stored), the entry's `title`, the `source` that first\nlisted it, its `state` (`waiting` while a run holds it, `unread` and `unclear` for a failed\nentry, `not_reached` for a link a run never ended), the `tries` (entries that ended with\nit), `added_at` and `last_tried_at`, and the `attempts` or the `reason` of the last try.\n`settled` is the outcome the user set by hand, `None` for an open row. It leaves `state`,\n`tries` and `attempts` as they were, so clearing it restores the row; a settled row is never\n`waiting`. The field is optional, so the schema version stays `1`.",
       "properties": {
         "url": {
           "minLength": 1,
@@ -97,6 +97,17 @@
           ],
           "default": null,
           "title": "Reason"
+        },
+        "settled": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnsettledOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -107,6 +118,31 @@
         "added_at"
       ],
       "title": "UnsettledLink",
+      "type": "object"
+    },
+    "UnsettledOutcome": {
+      "additionalProperties": false,
+      "description": "The outcome the user set on a link by hand: `outcome` `closed` or `unreachable` (same\neffect, different label) and the time `at` it was set.",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "closed",
+            "unreachable"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome",
+        "at"
+      ],
+      "title": "UnsettledOutcome",
       "type": "object"
     }
   },

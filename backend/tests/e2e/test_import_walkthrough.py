@@ -30,7 +30,8 @@ FRONTEND = REPOSITORY_ROOT / "frontend/dist"
 PLACEHOLDER = "http://jobs.example.invalid"
 LIST = (REPOSITORY_ROOT / "fixtures/import/stellenliste.md").read_text()
 LABELS = ["Importiert", "Schon vorhanden", "Übersprungen (Status)",
-          "Übersprungen, Link nicht mehr erreichbar", "Fehlgeschlagen"]
+          "Übersprungen, Link nicht mehr erreichbar", "Übersprungen (von dir erledigt)",
+          "Fehlgeschlagen"]
 MAPPING = {"Bewerbung raus": "applied", "Absage": "done", "kein Interesse": "done",
            "Stelle weg": "skip", "offen": "open"}  # the choices confirmed, by the list's value
 MANUAL_TITLE = "Handverlesene Stelle"
@@ -182,7 +183,7 @@ def test_the_import_reports_each_outcome(page, data_root, site):
     page.get_by_role("button", name="Import starten").click()
     expect(report(page)).to_be_visible(timeout=WAIT)
     expect(report(page).get_by_role("term")).to_have_text(LABELS)
-    expect(report(page).get_by_role("definition")).to_have_text(["5", "0", "1", "2", "2"])
+    expect(report(page).get_by_role("definition")).to_have_text(["5", "0", "1", "2", "0", "2"])
     expect(page.get_by_text("fehlgeschlagenen Einträge erneut")).to_be_visible()
     expect(page.get_by_role("heading", name="Status weicht ab")).to_have_count(0)
 
@@ -273,7 +274,7 @@ def test_a_differing_status_is_decided_per_posting(page, app_url, data_root, sit
            ).to_contain_text("wird nicht importiert")
     page.get_by_role("button", name="Import starten").click()
     expect(report(page).get_by_role("definition")).to_have_text(
-        ["0", "5", "1", "2", "2"], timeout=WAIT)
+        ["0", "5", "1", "2", "0", "2"], timeout=WAIT)
 
     section = page.get_by_role("region", name="Status weicht ab")
     opened, kept = (section.get_by_role("listitem", name=titles[f"{site}/{page_name}.html"],

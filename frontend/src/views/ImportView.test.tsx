@@ -7,10 +7,10 @@ import { pending, stubApi } from '@/test-api'
 import { ImportView } from './ImportView'
 import { POLL_MS } from './PoolView'
 
-const COUNTS = { imported: 12, duplicate: 3, skipped_status: 2, skipped_gone: 1, failed: 2 }
+const COUNTS = { imported: 12, duplicate: 3, skipped_status: 2, skipped_gone: 1, skipped_settled: 0, failed: 2 }
 const state = (changes: Partial<ImportState>): ImportState => ({
   import_id: 'im1', status: 'running', error: null, total: 20, done: 0,
-  counts: { imported: 0, duplicate: 0, skipped_status: 0, skipped_gone: 0, failed: 0 },
+  counts: { imported: 0, duplicate: 0, skipped_status: 0, skipped_gone: 0, skipped_settled: 0, failed: 0 },
   not_imported: [], conflicts: [], tables_left_out: [], ...changes })
 
 const CONFLICTS: ImportConflict[] = [
@@ -615,6 +615,34 @@ test('the report names every entry not imported with its link, outcome and reaso
   expect(items[2]).toHaveTextContent('Link nicht mehr erreichbar: HTTP 410')
   expect(within(items[3]).queryByRole('link')).toBeNull() // http(s) only
   expect(items[3]).toHaveTextContent('Eintrag ohne sicheren Link')
+})
+
+test('entries whose link the user settled by hand count as "Übersprungen (von dir erledigt)" and are listed with the outcome', async () => {
+  fakeTimers()
+  sessionStorage.setItem('jobadvaisor.import', 'im1')
+  const not_imported: ImportState['not_imported'] = [
+    { row: 'Data Engineer · Lindqvist', url: 'https://lindqvist.example/jobs/2', outcome: 'skipped_settled', reason: 'geschlossen' },
+    { row: 'Platform Engineer · Nordlicht', url: 'https://nordlicht.example/jobs/3', outcome: 'skipped_settled', reason: 'nicht erreichbar' },
+  ]
+  stubApi({ 'GET /imports/im1': { body: state({ status: 'done', done: 20, counts: { ...COUNTS, skipped_settled: 2 }, not_imported }) } })
+  render(<ImportView />)
+  await tick()
+  expect(screen.getByText('Übersprungen (von dir erledigt)').nextElementSibling).toHaveTextContent('2')
+  const items = within(screen.getByRole('region', { name: 'Nicht importiert' })).getAllByRole('listitem')
+  expect(items[0]).toHaveTextContent('Übersprungen (von dir erledigt): geschlossen')
+  expect(items[1]).toHaveTextContent('Übersprungen (von dir erledigt): nicht erreichbar')
+  for (const item of items) {
+    expect(within(item).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  }
+})
+
+test('only an entry settled by hand links to „Offene Links“', async () => {
+  fakeTimers()
+  sessionStorage.setItem('jobadvaisor.import', 'im1')
+  stubApi({ 'GET /imports/im1': { body: state({ status: 'done', done: 20, counts: COUNTS, not_imported: NOT_IMPORTED }) } })
+  render(<ImportView />)
+  await tick()
+  expect(screen.queryByRole('link', { name: 'In „Offene Links“ ansehen' })).toBeNull()
 })
 
 test('an import that skipped nothing shows no "Nicht importiert" section', async () => {

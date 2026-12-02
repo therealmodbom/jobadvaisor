@@ -4,6 +4,7 @@ import {
   api, ApiError, type ImportChoice, type ImportConflict, type ImportMapping, type ImportPreview, type ImportState,
   type NotImported, type Status,
 } from '@/api'
+import { OpenLinksAnchor } from '@/components/alert-pick'
 import { Badge, OriginalLink } from '@/components/posting'
 import { ErrorWithRetry } from '@/components/states'
 import { Button } from '@/components/ui/button'
@@ -47,6 +48,7 @@ const COUNT_LABELS: [keyof ImportState['counts'], string][] = [
   ['duplicate', 'Schon vorhanden'],
   ['skipped_status', 'Übersprungen (Status)'],
   ['skipped_gone', 'Übersprungen, Link nicht mehr erreichbar'],
+  ['skipped_settled', 'Übersprungen (von dir erledigt)'],
   ['failed', 'Fehlgeschlagen'],
 ]
 
@@ -67,6 +69,7 @@ const STATUS_NAMES = Object.fromEntries(STATUSES) as Record<Status, string>
 const OUTCOME_LABELS: Record<NotImported['outcome'], string> = {
   skipped_status: 'Übersprungen (Status)',
   skipped_gone: 'Link nicht mehr erreichbar',
+  skipped_settled: 'Übersprungen (von dir erledigt)',
   failed: 'Fehlgeschlagen',
 }
 
@@ -457,6 +460,7 @@ export function ImportView() {
               <li key={index} className="flex flex-col gap-1 rounded-lg border p-3">
                 <span className="font-bold text-foreground [overflow-wrap:anywhere]">{entry.row}</span>
                 <OriginalLink url={entry.url} label={entry.url ?? undefined} />
+                {entry.outcome === 'skipped_settled' && <OpenLinksAnchor className="self-start" />}
                 <span className="text-muted-foreground">
                   {OUTCOME_LABELS[entry.outcome]}{entry.reason && `: ${entry.reason}`}
                 </span>

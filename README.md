@@ -51,7 +51,7 @@ On macOS you can keep the key out of any file. Put the non-secret settings into 
 security add-generic-password -U -s jobadvaisor -a llm-api-key -w
 ```
 
-`fixtures/demo-persona` is a fictional data repository with 150 postings, most of them already rated. Never point `DATA_REPOSITORY` at it directly. Work on a copy:
+`fixtures/demo-persona` is a fictional data repository with 150 postings, most of them already rated, and four links in „Offene Links“: three open ones and one set to closed by hand. Their hosts do not resolve. A retry therefore runs the intake loop with the model, which costs a model call per link. Never point `DATA_REPOSITORY` at it directly. Work on a copy:
 
 ```bash
 mkdir -p ~/.jobadvaisor
@@ -143,9 +143,11 @@ Elsewhere, put the line `MAILBOX_KEY=<key>` into the gitignored `.env` in the re
 
 **Open links.** The source "Offene Links" lists every link an alert run could not settle, from a mailbox or a pasted mail: "Nicht gelesen", "Nicht beurteilbar", or "Nicht gestartet" for a link the run never reached, with the number of runs that fetched it. A badge on the tab and on "Anzeige hinzufügen" counts them. "Erneut versuchen" and "Alle erneut versuchen" start a normal run for the links, and "Entfernen" drops one you no longer need. A link that is stored, already stored or closed leaves the list by itself. A link you settle another way, with a single link or pasted text, stays until you remove it.
 
+**Settle a link by hand.** When you open an open link yourself and see that the posting is gone, "Von Hand erledigen" on its row sets "Stelle geschlossen" or "Seite nicht erreichbar". The link moves to the section "Von dir erledigt" and no longer counts in the badges. From then on the app does not fetch it: not in an alert run, not from a single link, several links or a list import, and not as an entry of a pasted mail or a mailbox check. Those places mark it "Von dir als geschlossen markiert" (or "… nicht erreichbar markiert") with a link to "Offene Links", and a run's report counts it as "von dir erledigt". "Rückgängig" in the section opens the link again with the state and tries it had. A link that a run still has to fetch cannot be settled until the run has fetched it.
+
 **What leaves your machine.** The fixed rules read LinkedIn, Bundesagentur and career-site mails locally. The text of every other mail in a searched folder goes to the content guard's classifier, the model provider and the trace, one screening call and one model call per mail. That includes newsletters and private mail, so a folder selection limits it. With no classifier configured, those mails are not read and wait until the guard is on.
 
-**What the data repository holds.** `mailbox.json` holds host, port, user, the folder choice and the handled mails, recorded by folder, UID and a hash of the message ID. It holds no password, sender, subject or mail text. `unsettled-links.json` beside it holds the open links: link, posting title, source, state, tries, dates and the attempts of the last try, and no mail text either. Your backup remote gets both with the rest of the data repository.
+**What the data repository holds.** `mailbox.json` holds host, port, user, the folder choice and the handled mails, recorded by folder, UID and a hash of the message ID. It holds no password, sender, subject or mail text. `unsettled-links.json` beside it holds the open links: link, posting title, source, state, tries, dates, the attempts of the last try and the outcome you set by hand with its time, and no mail text either. Your backup remote gets both with the rest of the data repository.
 
 ## Deployment
 

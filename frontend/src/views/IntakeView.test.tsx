@@ -1,6 +1,7 @@
 import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { UNREADABLE_LIST } from '@/components/alert-pick'
 import { axe } from '@/test-axe'
 import { pending, stubApi } from '@/test-api'
 import { MAILBOX } from '@/test-fixtures'
@@ -510,6 +511,82 @@ test('a closed link among several shows "Stelle geschlossen" with its attempts a
   expect(within(items[0]).getByText('Hinzugefügt')).toBeVisible()
   expect(within(items[2]).getByText('Nicht gelesen')).toBeVisible()
   expect(within(items[2]).getByRole('button', { name: 'Text einfügen' })).toBeVisible()
+})
+
+test('a single link the user settled by hand shows the mark and the link to „Offene Links“, and no posting', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 409, body: {
+    error: 'settled by hand', detail: 'settled by hand: closed', settled: { outcome: 'closed' } } } })
+  render(<IntakeView />)
+  await submitUrl()
+  const result = await screen.findByRole('status', { name: 'Von dir als geschlossen markiert' })
+  expect(within(result).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(result).toHaveTextContent('Es wurde nichts abgerufen und nichts gespeichert.')
+  expect(screen.queryByText('Anzeige hinzugefügt')).toBeNull()
+  expect(screen.queryByLabelText('Titel')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('the other hand outcome reads "nicht erreichbar markiert"', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 409, body: {
+    error: 'settled by hand', detail: 'x', settled: { outcome: 'unreachable' } } } })
+  render(<IntakeView />)
+  await submitUrl()
+  expect(await screen.findByRole('status', { name: 'Von dir als nicht erreichbar markiert' })).toBeVisible()
+})
+
+const BATCH_SETTLED = { 'POST /postings/batch': { body: { results: [
+  { url: URL, outcome: 'stored', posting_id: 'p-1' },
+  { url: URL_B, outcome: 'settled', settled: { outcome: 'unreachable' } },
+  { url: URL_C, outcome: 'duplicate', posting_id: 'p-2', duplicate_by: 'url' },
+] } } }
+
+test('a settled link among several shows its mark and the link to „Offene Links“, and is not counted as stored', async () => {
+  stubApi({ ...HOSTS, ...BATCH_SETTLED })
+  render(<IntakeView />)
+  await submitLines(URL, URL_B, URL_C)
+  const list = await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  const items = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)
+  expect(items[1]).toHaveTextContent('Von dir als nicht erreichbar markiert')
+  expect(items[1]).toHaveTextContent(URL_B)
+  expect(within(items[1]).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(within(items[1]).queryByRole('link', { name: 'Anzeige ansehen' })).toBeNull()
+  expect(within(items[1]).queryByRole('button')).toBeNull()
+  expect(items[1].className).not.toMatch(/danger/)
+  expect(screen.getByRole('heading', { name: '2 von 3 Links gespeichert' })).toBeVisible()
+  expect(screen.getByText('Ein Link ist von dir erledigt. Die anderen sind gespeichert.')).toBeVisible()
+})
+
+test('a single link refused because the list of open links is unreadable says so', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 503, body: {
+    error: 'unsettled links unreadable', detail: 'unsettled-links.json: not valid JSON' } } })
+  render(<IntakeView />)
+  await submitUrl()
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent(UNREADABLE_LIST)
+  expect(alert).not.toHaveTextContent('Beim Speichern')
+})
+
+test('a batch row that failed because the list of open links is unreadable says so, not "muss mit http beginnen"', async () => {
+  stubApi({ ...HOSTS, 'POST /postings/batch': { body: { results: [
+    { url: URL, outcome: 'failed', error: 'unsettled links unreadable', detail: 'unsettled-links.json: not valid JSON' },
+    { url: URL_B, outcome: 'failed', detail: 'url must be an http or https address' },
+  ] } } })
+  render(<IntakeView />)
+  await submitLines(URL, URL_B)
+  const list = await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  const items = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)
+  expect(items[0]).toHaveTextContent(UNREADABLE_LIST)
+  expect(items[0]).not.toHaveTextContent('http://')
+  expect(items[1]).toHaveTextContent('Er muss mit http:// oder https:// beginnen.')  // another cause keeps its text
+  expect(items[1]).not.toHaveTextContent(UNREADABLE_LIST)
+})
+
+test('the hand-settled intake outcomes have no axe violations', async () => {
+  stubApi({ ...HOSTS, ...BATCH_SETTLED })
+  const { container } = render(<IntakeView />)
+  await submitLines(URL, URL_B, URL_C)
+  await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  expect(await axe(container)).toHaveNoViolations()
 })
 
 test('the batch heading counts a closed link as not stored and says so', async () => {

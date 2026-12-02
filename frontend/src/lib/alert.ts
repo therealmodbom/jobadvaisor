@@ -3,12 +3,15 @@ import type { AlertEntry } from '@/api'
 /** `n` with its noun: "1 Stelle", "3 Stellen". */
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-/** An entry the pick list selects at first: a new posting on a host the app fetches. */
-export const preselected = (entry: AlertEntry) => !entry.duplicate && !entry.login_walled && !entry.ambiguous
+/** An entry the pick list selects at first: a new posting on a host the app fetches, whose link the
+ * user did not settle by hand. */
+export const preselected = (entry: AlertEntry) =>
+  !entry.duplicate && !entry.settled && !entry.login_walled && !entry.ambiguous
 
-/** An entry that cannot be picked: a stored duplicate, a link several postings share, or a copy of
- * a link an earlier mail of the pick list offers. */
-export const locked = (entry: AlertEntry) => Boolean(entry.duplicate) || entry.ambiguous || Boolean(entry.offered_in)
+/** An entry that cannot be picked: a stored duplicate, a link the user settled by hand, a link
+ * several postings share, or a copy of a link an earlier mail of the pick list offers. */
+export const locked = (entry: AlertEntry) =>
+  Boolean(entry.duplicate) || Boolean(entry.settled) || entry.ambiguous || Boolean(entry.offered_in)
 
 /** The panel of the intake views and the row of a pick or run list. */
 export const PANEL = 'flex flex-col gap-3.5 rounded-xl border bg-card p-5 shadow-card'

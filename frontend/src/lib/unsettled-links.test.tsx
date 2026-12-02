@@ -9,8 +9,10 @@ import { countOf, LIST_POLL_MS, notifyUnsettledLinks, useUnsettledLinks, type Un
 const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
   url: `https://jobs.example.com/${n}`, title: `Stelle ${n}`, source: 'mailbox', state: 'unread', tries: 1,
   added_at: '2026-11-27T08:00:00Z', last_tried_at: '2026-11-27T08:05:00Z', attempts: [], reason: null,
-  in_run: false, ...over,
+  settled: null, in_run: false, ...over,
 })
+
+const settledAt = (outcome: 'closed' | 'unreachable' = 'closed') => ({ outcome, at: '2026-11-29T10:00:00Z' })
 
 const run = (done: number, status: AlertRunState['status'] = 'running'): AlertRunState => ({
   run_id: 'r1', status, error: null, cancel_requested: false, total: 3, done,
@@ -45,6 +47,15 @@ test('the list is read on mount, with the computing run, and the badge counts th
   await waitFor(() => expect(result.current.kind).toBe('ready'))
   expect(result.current).toMatchObject({ runId: 'r1' })
   expect(countOf(result.current)).toBe(1)
+})
+
+test('the badge leaves out the links settled by hand: five rows, two of them settled, count three', async () => {
+  stubApi({ 'GET /unsettled-links': { body: {
+    links: [link(1), link(2, { settled: settledAt() }), link(3), link(4, { settled: settledAt('unreachable') }), link(5)],
+    run_id: null } } })
+  const { result } = renderHook(() => useUnsettledLinks())
+  await waitFor(() => expect(result.current.kind).toBe('ready'))
+  expect(countOf(result.current)).toBe(3)
 })
 
 test('an unreadable file gives the unreadable state with the problem, and no count', async () => {
