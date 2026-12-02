@@ -47,6 +47,7 @@ const COUNT_LABELS: [keyof ImportState['counts'], string][] = [
   ['duplicate', 'Schon vorhanden'],
   ['skipped_status', 'Übersprungen (Status)'],
   ['skipped_gone', 'Übersprungen, Link nicht mehr erreichbar'],
+  ['skipped_settled', 'Übersprungen (von dir erledigt)'],
   ['failed', 'Fehlgeschlagen'],
 ]
 
@@ -67,6 +68,7 @@ const STATUS_NAMES = Object.fromEntries(STATUSES) as Record<Status, string>
 const OUTCOME_LABELS: Record<NotImported['outcome'], string> = {
   skipped_status: 'Übersprungen (Status)',
   skipped_gone: 'Link nicht mehr erreichbar',
+  skipped_settled: 'Übersprungen (von dir erledigt)',
   failed: 'Fehlgeschlagen',
 }
 

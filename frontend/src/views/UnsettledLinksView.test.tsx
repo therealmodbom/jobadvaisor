@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { whenLabel } from '@/lib/german'
 import { LIST_POLL_MS, notifyUnsettledLinks, type UnsettledLink } from '@/lib/unsettled-links'
 import { axe } from '@/test-axe'
-import { stubApi } from '@/test-api'
+import { type Call, stubApi } from '@/test-api'
 import { POOL } from '@/test-fixtures'
 import App from '@/App'
 
@@ -378,7 +378,7 @@ async function openSettleMenu(row: HTMLElement) {
   await userEvent.keyboard('{Enter}')
   return screen.findByRole('menu')
 }
-const patches = (calls: { method: string }[]) => calls.filter((call) => call.method === 'PATCH') as { body: unknown }[]
+const patches = (calls: Call[]) => calls.filter((call) => call.method === 'PATCH')
 
 test('setting a link to closed by keyboard moves its row into the section, announces it, lowers both badges and focuses the next row', async () => {
   const list = [link(1), link(2), link(3)]

@@ -512,6 +512,57 @@ test('a closed link among several shows "Stelle geschlossen" with its attempts a
   expect(within(items[2]).getByRole('button', { name: 'Text einfügen' })).toBeVisible()
 })
 
+test('a single link the user settled by hand shows the mark and the link to „Offene Links“, and no posting', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 409, body: {
+    error: 'settled by hand', detail: 'settled by hand: closed', settled: { outcome: 'closed' } } } })
+  render(<IntakeView />)
+  await submitUrl()
+  const result = await screen.findByRole('status', { name: 'Von dir als geschlossen markiert' })
+  expect(within(result).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(result).toHaveTextContent('Es wurde nichts abgerufen und nichts gespeichert.')
+  expect(screen.queryByText('Anzeige hinzugefügt')).toBeNull()
+  expect(screen.queryByLabelText('Titel')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('the other hand outcome reads "nicht erreichbar markiert"', async () => {
+  stubApi({ ...HOSTS, 'POST /postings': { status: 409, body: {
+    error: 'settled by hand', detail: 'x', settled: { outcome: 'unreachable' } } } })
+  render(<IntakeView />)
+  await submitUrl()
+  expect(await screen.findByRole('status', { name: 'Von dir als nicht erreichbar markiert' })).toBeVisible()
+})
+
+const BATCH_SETTLED = { 'POST /postings/batch': { body: { results: [
+  { url: URL, outcome: 'stored', posting_id: 'p-1' },
+  { url: URL_B, outcome: 'settled', settled: { outcome: 'unreachable' } },
+  { url: URL_C, outcome: 'duplicate', posting_id: 'p-2', duplicate_by: 'url' },
+] } } }
+
+test('a settled link among several shows its mark and the link to „Offene Links“, and is not counted as stored', async () => {
+  stubApi({ ...HOSTS, ...BATCH_SETTLED })
+  render(<IntakeView />)
+  await submitLines(URL, URL_B, URL_C)
+  const list = await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  const items = within(list).getAllByRole('listitem').filter((item) => item.parentElement === list)
+  expect(items[1]).toHaveTextContent('Von dir als nicht erreichbar markiert')
+  expect(items[1]).toHaveTextContent(URL_B)
+  expect(within(items[1]).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(within(items[1]).queryByRole('link', { name: 'Anzeige ansehen' })).toBeNull()
+  expect(within(items[1]).queryByRole('button')).toBeNull()
+  expect(items[1].className).not.toMatch(/danger/)
+  expect(screen.getByRole('heading', { name: '2 von 3 Links gespeichert' })).toBeVisible()
+  expect(screen.getByText('Ein Link ist von dir erledigt. Die anderen sind gespeichert.')).toBeVisible()
+})
+
+test('the hand-settled intake outcomes have no axe violations', async () => {
+  stubApi({ ...HOSTS, ...BATCH_SETTLED })
+  const { container } = render(<IntakeView />)
+  await submitLines(URL, URL_B, URL_C)
+  await screen.findByRole('list', { name: 'Ergebnis je Link' })
+  expect(await axe(container)).toHaveNoViolations()
+})
+
 test('the batch heading counts a closed link as not stored and says so', async () => {
   stubApi({ ...HOSTS, ...BATCH_CLOSED })
   render(<IntakeView />)

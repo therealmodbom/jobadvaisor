@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Check, CircleAlert, CircleSlash, LoaderCircle, ShieldAlert, ShieldCheck, ShieldOff, Upload, X } from 'lucide-react'
-import { api, ApiError, type Attempt, type BatchResult, type IntakeAnswer, type Posting } from '@/api'
+import { Check, CircleAlert, CircleSlash, Flag, LoaderCircle, ShieldAlert, ShieldCheck, ShieldOff, Upload, X } from 'lucide-react'
+import { api, ApiError, type Attempt, type BatchResult, type HandOutcome, type IntakeAnswer, type Posting } from '@/api'
+import { OpenLinksAnchor } from '@/components/alert-pick'
 import { AttemptList } from '@/components/attempts'
 import { CountBadge } from '@/components/count-badge'
 import { PostingFields } from '@/components/posting'
@@ -14,7 +15,7 @@ import { ErrorWithRetry, Loading } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { categoryNames } from '@/lib/german'
-import { countOf, useUnsettledLinks } from '@/lib/unsettled-links'
+import { countOf, handMark, useUnsettledLinks } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 type Source = 'url' | 'text' | 'pdf' | 'mail' | 'mailbox'
@@ -23,6 +24,7 @@ type Status =
   | { kind: 'running' }
   | { kind: 'failed'; attempts: Attempt[]; forced: boolean }
   | { kind: 'closed'; attempts: Attempt[] }
+  | { kind: 'settled'; outcome: HandOutcome }
   | { kind: 'error'; message: string }
   | { kind: 'done'; answer: IntakeAnswer; link: string | null; forced: boolean }
   | { kind: 'batch'; results: BatchResult[] }
@@ -67,6 +69,11 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
       const answer = await api<IntakeAnswer>('/postings', { method: 'POST', form })
       setStatus({ kind: 'done', answer, link: form.get('url') as string | null, forced: form.has('force') })
     } catch (error) {
+      const settled = error instanceof ApiError && error.error === 'settled by hand' ? error.body.settled as { outcome: HandOutcome } | undefined : undefined
+      if (settled) {
+        setStatus({ kind: 'settled', outcome: settled.outcome })
+        return
+      }
       if (!(error instanceof ApiError && error.error === 'posting not found')) {
         setStatus({ kind: 'error', message: intakeError(error) })
         return
@@ -212,6 +219,7 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
                       {...(!status.forced && { onText: () => switchTo('text'), onPdf: () => switchTo('pdf') })} />
         )}
         {status.kind === 'closed' && <ClosedLink attempts={status.attempts} />}
+        {status.kind === 'settled' && <SettledLinkResult outcome={status.outcome} />}
         {status.kind === 'error' && (
           <ErrorWithRetry title="Anzeige konnte nicht hinzugefügt werden" detail={status.message}
                           onRetry={retry} />
@@ -252,6 +260,27 @@ function ClosedLink({ attempts }: { attempts: Attempt[] }) {
   )
 }
 
+/** The outcome of a link the user settled by hand (`POST /postings` 409 `settled by hand`): the app
+ * fetched nothing and stored nothing, the mark says which outcome the user set, and the link leads
+ * to „Offene Links“, where „Rückgängig“ opens the link again. Not an alert, like `ClosedLink`. */
+function SettledLinkResult({ outcome }: { outcome: HandOutcome }) {
+  return (
+    <section role="status" aria-labelledby="settled-title" className="flex flex-col gap-3.5 rounded-xl border bg-card p-5">
+      <div className="flex items-start gap-2.5">
+        <Flag className="mt-0.5 size-[22px] flex-none text-muted-foreground" aria-hidden="true" />
+        <div>
+          <h2 id="settled-title" className="text-lg font-bold">{handMark(outcome)}</h2>
+          <p className="mt-1">
+            Es wurde nichts abgerufen und nichts gespeichert. Die App ruft diesen Link nicht ab, bis du den Ausgang
+            rückgängig machst.
+          </p>
+        </div>
+      </div>
+      <OpenLinksAnchor className="ml-8 self-start" />
+    </section>
+  )
+}
+
 /** The failure of a link no attempt could read: the attempts, and the text and PDF options. Without
  * `onText` and `onPdf` (a link stored as its own posting, whose text is already stored) it says the
  * link stays with the stored posting and offers only the retry. */
@@ -288,15 +317,19 @@ function FailedLink({ attempts, onText, onPdf, onRetry }: {
 
 const OUTCOMES = { stored: 'Hinzugefügt', duplicate: 'Schon gespeichert', closed: 'Stelle geschlossen', failed: 'Nicht gelesen' }
 
-/** The outcome word of a batch result: a duplicate by text added its link to the stored posting. */
+/** The outcome word of a batch result: a duplicate by text added its link to the stored posting, a
+ * link the user settled by hand says so (`handMark`). */
 function outcomeWord(result: BatchResult): string {
+  if (result.outcome === 'settled') return handMark(result.settled.outcome)
   return result.outcome === 'duplicate' && result.duplicate_by !== 'url'
     ? 'Schon gespeichert, Link übernommen' : OUTCOMES[result.outcome]
 }
 
 /** The outcome of each link of a batch: stored or duplicate with a link to the posting's page,
  * closed with the attempts made (no text or PDF option: the posting is gone), failed with the
- * attempts and the text and PDF options. A closed or failed link never hides the rest. */
+ * attempts and the text and PDF options, a link settled by hand with its mark and the link to
+ * „Offene Links“ (not fetched, not counted as stored). A closed, settled or failed link never
+ * hides the rest. */
 function BatchResults({ results, onText, onPdf }: {
   results: BatchResult[]
   onText: () => void
@@ -304,19 +337,22 @@ function BatchResults({ results, onText, onPdf }: {
 }) {
   const failed = results.filter((result) => result.outcome === 'failed').length
   const closed = results.filter((result) => result.outcome === 'closed').length
+  const settled = results.filter((result) => result.outcome === 'settled').length
+  const notStored = failed + closed + settled
   const notes = [
-    closed > 0 && (closed === 1 ? 'Eine Stelle ist geschlossen' : `${closed} Stellen sind geschlossen`),
-    failed > 0 && `${closed > 0 ? 'bei' : 'Bei'} ${failed === 1 ? 'einem Link' : `${failed} Links`} hat das Lesen nicht geklappt`,
-  ].filter(Boolean).join(', ')
+    closed > 0 && (closed === 1 ? 'eine Stelle ist geschlossen' : `${closed} Stellen sind geschlossen`),
+    settled > 0 && (settled === 1 ? 'ein Link ist von dir erledigt' : `${settled} Links sind von dir erledigt`),
+    failed > 0 && `bei ${failed === 1 ? 'einem Link' : `${failed} Links`} hat das Lesen nicht geklappt`,
+  ].filter(Boolean).join(', ').replace(/^./, (first) => first.toUpperCase())
   return (
     <section aria-labelledby="batch-title" className="flex flex-col gap-3.5 rounded-xl border bg-card p-5">
       <div>
         <h2 id="batch-title" className="text-lg font-bold">
-          {results.length - failed - closed} von {results.length} Links gespeichert
+          {results.length - notStored} von {results.length} Links gespeichert
         </h2>
         {notes && (
           <p className="mt-1 text-muted-foreground">
-            {notes}.{results.length > failed + closed && ' Die anderen sind gespeichert.'}
+            {notes}.{results.length > notStored && ' Die anderen sind gespeichert.'}
           </p>
         )}
       </div>
@@ -330,10 +366,13 @@ function BatchResults({ results, onText, onPdf }: {
                   ? <CircleAlert className="size-4 text-danger" aria-hidden="true" />
                   : result.outcome === 'closed'
                     ? <CircleSlash className="size-4 text-muted-foreground" aria-hidden="true" />
-                    : <Check className="size-4 text-success" strokeWidth={3} aria-hidden="true" />}
+                    : result.outcome === 'settled'
+                      ? <Flag className="size-4 text-muted-foreground" aria-hidden="true" />
+                      : <Check className="size-4 text-success" strokeWidth={3} aria-hidden="true" />}
                 {outcomeWord(result)}
               </strong>
               <span className="min-w-0 break-all font-mono text-sm">{result.url}</span>
+              {result.outcome === 'settled' && <OpenLinksAnchor />}
               {'posting_id' in result && (
                 <a href={`#/anzeigen/${encodeURIComponent(result.posting_id)}`}
                    className="text-primary underline">Anzeige ansehen</a>
