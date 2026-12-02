@@ -1023,7 +1023,7 @@ The attempts of a closed or failed run row SHALL sit behind a collapsed control 
 - **THEN** the row says that the posting could not be read, offers the text and PDF options, and shows no „Details“
 
 ### Requirement: Filter an alert run by outcome
-A run SHALL offer the filter „Alle (n)“, n being the number of rows, and one filter for each outcome that at least one entry has, named with its count: „hinzugefügt“, „schon gespeichert“, „geschlossen“, „nicht gelesen“, „nicht beurteilbar“. The counts SHALL count a link once and SHALL stay those of the whole run while a filter is active. Exactly one filter SHALL be active, „Alle“ at first; choosing the active filter again SHALL return to „Alle“.
+A run SHALL offer the filter „Alle (n)“, n being the number of rows, and one filter for each outcome that at least one entry has, named with its count: „hinzugefügt“, „schon gespeichert“, „geschlossen“, „nicht gelesen“, „nicht beurteilbar“, „von dir erledigt“. The counts SHALL count a link once and SHALL stay those of the whole run while a filter is active. Exactly one filter SHALL be active, „Alle“ at first; choosing the active filter again SHALL return to „Alle“.
 
 #### Scenario: Filters of a finished run
 - **WHEN** a run of 120 entries ended with 3 added, 40 already stored, 30 closed, 37 not read and 10 not assessable
@@ -1032,6 +1032,10 @@ A run SHALL offer the filter „Alle (n)“, n being the number of rows, and one
 #### Scenario: Back to all
 - **WHEN** the user chooses the active filter again, or „Alle“
 - **THEN** „Alle“ is active and the list shows every row again
+
+#### Scenario: Entries settled by hand
+- **WHEN** a run of ten entries skipped two links settled by hand
+- **THEN** the view offers „2 von dir erledigt“ among its filters
 
 ### Requirement: Rows of a filtered run
 A filter for an outcome SHALL show only the rows with that outcome and no repeat of a link, each with its buttons, plus the rows stored anyway under it („Row stored anyway keeps its place in a filtered run“). „Alle“ SHALL show every row, repeats and entries not started included.
@@ -1163,7 +1167,7 @@ The tab „Offene Links“ SHALL have its own address, so a reload and the link 
 - **THEN** the tab says that the list cannot be read and names the file, and no badge shows
 
 ### Requirement: Count of unsettled links
-The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, and every few seconds while an alert run computes.
+The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and those the user settled by hand. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
 
 #### Scenario: Open links after a run
 - **WHEN** a run has ended with 12 links unsettled and the list was empty before
@@ -1185,6 +1189,10 @@ The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen
 - **WHEN** the user opens „Offene Links“ while a run started on another device computes, and that run ends
 - **THEN** within a few seconds the retry buttons and „Entfernen“ are enabled again and both badges count the links that need attention, without a reload
 
+#### Scenario: Settled links not counted
+- **WHEN** the list holds five links and the user settles two of them by hand
+- **THEN** both badges show 3
+
 ### Requirement: Remove an unsettled link
 Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the link at once and without a confirm step, since no posting or mail changes. The view SHALL announce the removal, update the count and move the focus to the next row, or to the list's heading after the last one. While the computing run has not yet ended a link, its „Entfernen“ SHALL be disabled, with an info icon beside it that says why.
 
@@ -1197,7 +1205,7 @@ Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the li
 - **THEN** the rows of the links still waiting in that run show „Entfernen“ disabled, and their info icon says that the run still has to fetch the link
 
 ### Requirement: Try unsettled links again
-„Offene Links“ SHALL offer „Alle erneut versuchen (n)“ in its head, the only filled button of the view, and „Erneut versuchen“ in each row. Either SHALL start one alert run with those links at once, without a confirm step, and the tab SHALL then show that run in the run view, with „Zurück zu den offenen Links“ once it has ended. While an alert run computes, both SHALL be disabled, each with an info icon that says why.
+„Offene Links“ SHALL offer „Alle erneut versuchen (n)“ in its head, the only filled button of the view, and „Erneut versuchen“ in each open row. Either SHALL start one alert run with those links at once, without a confirm step, and the tab SHALL then show that run in the run view, with „Zurück zu den offenen Links“ once it has ended. „Alle erneut versuchen“ SHALL leave out the links settled by hand. While an alert run computes, both SHALL be disabled, each with an info icon that says why.
 
 #### Scenario: Try all again
 - **WHEN** the list holds five links and the user presses „Alle erneut versuchen (5)“
@@ -1218,6 +1226,83 @@ Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the li
 #### Scenario: Phone
 - **WHEN** the user opens „Offene Links“ at a phone's width
 - **THEN** „Alle erneut versuchen“ spans the width below the head text, and each row's „Erneut versuchen“ and „Entfernen“ stack below its text at full width
+
+#### Scenario: Settled links left out
+- **WHEN** the list holds five open links and two settled by hand
+- **THEN** the head offers „Alle erneut versuchen (5)“, and pressing it starts a run of the five open links
+
+### Requirement: Buttons of an open unsettled link's row
+An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ on its right, each label on one line, with their icons and texts left-aligned. At a phone's width they SHALL stack below the row's text at full width. While the computing run has not yet ended the row's link, „Von Hand erledigen“ SHALL be disabled with the info icon of „Entfernen“.
+
+#### Scenario: Buttons line up
+- **WHEN** the user opens „Offene Links“ on a desktop
+- **THEN** the icons of „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ of a row start at the same left edge, and each label fits on one line
+
+#### Scenario: Three buttons on a phone
+- **WHEN** the user opens „Offene Links“ at a phone's width
+- **THEN** each open row's three buttons stack below its text at full width
+
+#### Scenario: Link still in the run
+- **WHEN** a run computes and the user opens „Offene Links“
+- **THEN** the rows of the links still waiting in that run show „Von Hand erledigen“ disabled, and their info icon says that the run still has to fetch the link
+
+### Requirement: Set an unsettled link's outcome by hand
+„Von Hand erledigen“ SHALL be a button with a flag icon that opens a menu. The menu SHALL ask what the user saw on opening the link, SHALL say that no run fetches the link again afterwards, and SHALL offer „Stelle geschlossen“ and „Seite nicht erreichbar“. Choosing one SHALL set the outcome at once, without a confirm step, move the row into „Von dir erledigt“ and announce it. The menu SHALL work by keyboard.
+
+#### Scenario: Set closed by keyboard
+- **WHEN** the user tabs to „Von Hand erledigen“ of a row, opens the menu with Enter and chooses „Stelle geschlossen“ with the arrow keys and Enter
+- **THEN** the row leaves the open links, „Von dir erledigt“ counts one more, the view announces the change, and both badges count one less
+
+#### Scenario: Side effect named
+- **WHEN** the user opens the menu of „Von Hand erledigen“
+- **THEN** the menu says that no run fetches the link again afterwards
+
+### Requirement: Links settled by hand
+„Offene Links“ SHALL list the links settled by hand below the open links, in a section „Von dir erledigt (n)“ that is collapsed at first, newest first. Its text SHALL say that no run fetches these links again, even when a mail offers them, and that a link entered by hand is still fetched. A row SHALL show the outcome („Geschlossen“ or „Nicht erreichbar“), the title, the link, the source and „von dir erledigt <date>“. Without settled links there SHALL be no section.
+
+#### Scenario: Section after settling
+- **WHEN** the user has settled two links by hand and opens the section
+- **THEN** it lists both with their outcome and the date each was settled, the newest first
+
+#### Scenario: No settled link
+- **WHEN** no link of the list is settled by hand
+- **THEN** „Offene Links“ shows no section „Von dir erledigt“
+
+### Requirement: Undo a hand outcome in the list
+Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL move the link back to the open links with its previous state, at once, without a confirm step, and announce it. At a phone's width the button SHALL span the width below the row's text.
+
+#### Scenario: Undo
+- **WHEN** the user presses „Rückgängig“ on a link that was not read before it was settled
+- **THEN** the link is back among the open links as „Nicht gelesen“, the section counts one less, and both badges count one more
+
+#### Scenario: Phone
+- **WHEN** the user opens the section at a phone's width
+- **THEN** each row's „Rückgängig“ spans the width below its text
+
+### Requirement: Head of the unsettled links tab
+While links are settled by hand, the head of „Offene Links“ SHALL name both counts, „3 offene Links · 2 von dir erledigt“, and the second part SHALL lead to the section „Von dir erledigt“ and open it. Without settled links the head SHALL name the open links only.
+
+#### Scenario: Jump to the section
+- **WHEN** the head reads „3 offene Links · 2 von dir erledigt“ and the user follows its second part
+- **THEN** the section „Von dir erledigt“ is open and in view
+
+#### Scenario: All links settled
+- **WHEN** every link of the list is settled by hand
+- **THEN** the head says that no link is open and that two are settled by you, and the section lists them
+
+### Requirement: Hand-settled entry in the pick list
+In the pick list of a pasted mail and of a mailbox check, an entry whose link the user settled by hand SHALL be marked „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“, SHALL link to „Offene Links“ with „In „Offene Links“ ansehen“, and SHALL be neither selected nor selectable. An entry whose link is also stored SHALL show „Schon gespeichert“ only.
+
+#### Scenario: Mail with a settled link
+- **WHEN** a mail lists five postings and the user set one of their links to „geschlossen“ by hand
+- **THEN** the pick list shows that entry marked „Von dir als geschlossen markiert“, not selected and not selectable, with a link to „Offene Links“
+
+### Requirement: Hand-settled entry in a run
+A run row whose link was skipped because the user settled it by hand SHALL say „Von dir als geschlossen markiert, nicht abgerufen“ or „Von dir als nicht erreichbar markiert, nicht abgerufen“ and SHALL link to „Offene Links“.
+
+#### Scenario: Run that skipped a link
+- **WHEN** a run skipped a link the user had set to „nicht erreichbar“
+- **THEN** its row says „Von dir als nicht erreichbar markiert, nicht abgerufen“ with a link to „Offene Links“
 
 ### Requirement: Text similarity meter
 Where a link was added to a stored posting for a duplicate by text, in an alert run row and in a single-add result, the UI SHALL show a meter labelled „Textähnlichkeit“ on a scale from 80 to 100 %, with both ends labelled, a bar running from orange at 80 to green at 100, a marker at the value, the value as a number beside it, and the hint „Ab 80 % gilt ein Text als ähnlich, 100 % ist derselbe Text.“ Screen readers SHALL hear the label and the value; colour SHALL never be the only cue.
