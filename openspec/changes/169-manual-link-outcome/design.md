@@ -26,7 +26,7 @@ Why the outcome lives on the row and not in a posting: [ADR 0022](../../../docs/
 `UnsettledLink.settled: UnsettledOutcome | None = None`, with `UnsettledOutcome(outcome: Literal["closed", "unreachable"], at: AwareDatetime)`. The schema file is regenerated; the schema version stays `1`, since the field is optional and every file valid today stays valid.
 
 - **`state` stays as it was.** A settled row keeps `unread`, `unclear` or `not_reached`, its tries and attempts. Undo clears `settled` and the row reads as before. Rejected: new states `closed` and `unreachable` replacing `state`. Undo would then need the prior state stored elsewhere.
-- **A settled row counts as settled whatever its `state`.** A row `waiting` and not held (left by a lost run) can be settled; `unsettled()` still reads its `state` as `not_reached`.
+- **A settled row is never `waiting`.** A row `waiting` and not held (left by a lost run) reads as `not_reached` already; settling it writes that state, so `_taken`'s pass over leftover `waiting` rows and `_ended` never touch a settled row.
 
 ### D2 Setting and undoing
 
@@ -34,7 +34,7 @@ Why the outcome lives on the row and not in a posting: [ADR 0022](../../../docs/
 
 - `KeyError` without a row for the key.
 - `LinkInRunError` for a `waiting` row whose key the computing run holds (`_holding`), decided inside the change, the same rule as `remove`. So „Von Hand erledigen“ and „Entfernen“ are refused together.
-- An outcome sets `settled` to `{outcome, at: now}`, also on a row settled already (a later choice wins). `None` clears it and is a no-op on an open row, so an undo on two devices both succeed.
+- An outcome sets `settled` to `{outcome, at: now}`, also on a row settled already (a later choice wins), and turns a `waiting` row (not held, per the guard) `not_reached` (D1). `None` clears it and is a no-op on an open row, so an undo on two devices both succeed.
 
 Lock order is unchanged: `write_gate`, then the `AlertRuns` lock inside `_holding`, as in `remove`.
 
