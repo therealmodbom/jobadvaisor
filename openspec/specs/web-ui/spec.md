@@ -1305,22 +1305,16 @@ The head of „Offene Links“ SHALL name both counts, as in „3 offene Links �
 - **WHEN** every link of the list is settled by hand
 - **THEN** the head says that no link is open and that two are settled by you, and the section lists them
 
-### Requirement: Hand-settled entry in the pick list
-The pick list of a pasted mail and of a mailbox check SHALL mark the entry of a hand-settled link „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“, SHALL link it to „Offene Links“ with „In „Offene Links“ ansehen“, and SHALL neither select it nor let the user select it. An entry whose link is also stored SHALL show „Schon gespeichert“ only.
+### Requirement: Mark of a hand-settled link
+The app SHALL mark a hand-settled link „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“, with the link „In „Offene Links“ ansehen“: in the pick list of a pasted mail or a mailbox check, in a run's row, and in „Anzeige hinzufügen“. A run's row SHALL add „nicht abgerufen“. The pick list SHALL neither select such an entry nor let the user select it. The list import SHALL count such entries as „Übersprungen (von dir erledigt)“.
 
 #### Scenario: Mail with a settled link
 - **WHEN** a mail lists five postings and the user set one of their links to „geschlossen“ by hand
 - **THEN** the pick list shows that entry marked „Von dir als geschlossen markiert“, not selected and not selectable, with a link to „Offene Links“
 
-### Requirement: Hand-settled entry in a run
-The run view SHALL show the row of a skipped hand-settled link with „Von dir als geschlossen markiert, nicht abgerufen“ or „Von dir als nicht erreichbar markiert, nicht abgerufen“ and a link to „Offene Links“.
-
 #### Scenario: Run that skipped a link
 - **WHEN** a run skipped a link that was set to „nicht erreichbar“ by hand
 - **THEN** its row says „Von dir als nicht erreichbar markiert, nicht abgerufen“ with a link to „Offene Links“
-
-### Requirement: Hand-settled link entered in „Anzeige hinzufügen“
-„Anzeige hinzufügen“ SHALL answer a hand-settled link with „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“ and the link „In „Offene Links“ ansehen“: for one link, and in the row of that link among several links. The list import SHALL count such entries as „Übersprungen (von dir erledigt)“.
 
 #### Scenario: One settled link added
 - **WHEN** the user adds a link as one link that is set to „geschlossen“ by hand

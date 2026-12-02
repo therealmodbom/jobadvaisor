@@ -41,10 +41,10 @@ None.
 - `data-repository`: adds „Hand outcome stored on an unsettled link's row“.
 - `posting-intake`:
   - Modifies „Unsettled links kept in a list“ (a run leaves a hand-settled row alone) and „Tries of an unsettled link“ (a skipped link counts no try).
-  - Adds „Outcome of an unsettled link set by hand“, „Hand-settled link not fetched by an alert run“, „Hand-settled link entered by hand“, „Link entered while the unsettled links list is unreadable“, „Hand-settled link marked in a pick list“, „Pick list while the unsettled links list is unreadable“ and „Hand outcome undone“.
+  - Adds „Outcome of an unsettled link set by hand“, „Hand-settled link not fetched“ (alert runs and links entered by hand), „Stored link not reported as settled“, „Unreadable list of unsettled links“, „Hand-settled link marked in a pick list“ and „Hand outcome undone“.
 - `web-ui`:
   - Modifies „Row of an unsettled link“ and „Remove an unsettled link“ (open rows only), „Count of unsettled links“ (settled links not counted), „Try unsettled links again“ (settled links not sent) and „Filter an alert run by outcome“ (one more filter).
-  - Adds „Buttons of an open unsettled link's row“ (third button, alignment), „Set an unsettled link's outcome by hand“, „Links settled by hand“, „Text of the section of settled links“, „Undo a hand outcome in the list“, „Head of the unsettled links tab“, „Hand-settled entry in the pick list“, „Hand-settled entry in a run“ and „Hand-settled link entered in „Anzeige hinzufügen““.
+  - Adds „Buttons of an open unsettled link's row“ (third button, alignment), „Set an unsettled link's outcome by hand“, „Links settled by hand“, „Text of the section of settled links“, „Undo a hand outcome in the list“, „Head of the unsettled links tab“ and „Mark of a hand-settled link“ (pick list, run row, „Anzeige hinzufügen“).
 
 ## Impact
 
