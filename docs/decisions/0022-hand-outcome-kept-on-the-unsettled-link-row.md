@@ -6,7 +6,7 @@ Accepted, 2026-12-02.
 
 ## Context
 
-The user opens a link from „Offene Links“ and sees that the posting is closed or the page is gone ([#169 (Unsettled links, step 2: set a link's outcome by hand)](https://github.com/therealmodbom/jobadvaisor/issues/169)). That finding must stop every later alert run from fetching the link, must mark the link in a later pick list, and must be undoable. A later step ([#166 (Unsettled links, step 4: remember links a run judged closed)](https://github.com/therealmodbom/jobadvaisor/issues/166)) records links a run judged closed for the same purpose. [ADR 0020](0020-unsettled-links-kept-apart-from-their-mail.md) made `unsettled-links.json` the place where a link waits for the user.
+The user opens a link from „Offene Links“ and sees that the posting is closed or the page is gone ([#169 (Unsettled links, step 2: set a link's outcome by hand)](https://github.com/therealmodbom/jobadvaisor/issues/169)). The app must then keep every later alert run from fetching the link, mark the link in a later pick list, and let the user undo the outcome. A later step ([#166 (Unsettled links, step 4: remember links a run judged closed)](https://github.com/therealmodbom/jobadvaisor/issues/166)) records links a run judged closed for the same purpose. [ADR 0020](0020-unsettled-links-kept-apart-from-their-mail.md) made `unsettled-links.json` the place where a link waits for the user.
 
 ## Decision
 
@@ -20,6 +20,6 @@ The hand outcome is a field on the link's own row in `unsettled-links.json`, key
 
 ## Consequences
 
-- One file and one key answer „is this link settled“ for runs, pick lists and the list view.
+- Runs, pick lists and the list view read one file and one key to decide whether a link is settled.
 - #166 fills the same field with its own source of the outcome.
 - An older release rejects a row with the new field (unknown fields fail validation), so a rollback needs the hand outcomes undone first.

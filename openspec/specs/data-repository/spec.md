@@ -297,7 +297,7 @@ A row of the unsettled links SHALL NOT hold the sender, subject or text of any m
 - **THEN** the row's attempt says that the browser fetch failed, without that address or the message
 
 ### Requirement: Hand outcome stored on an unsettled link's row
-A row of the unsettled links list MAY hold an outcome the user set by hand („geschlossen“ or „nicht erreichbar“) and when it was set, beside its state, tries and attempts. The field SHALL be optional and SHALL NOT change the list's schema version, so every list file valid before stays valid.
+A row of the unsettled links list MAY hold a hand outcome („geschlossen“ or „nicht erreichbar“) and the time the user set it, beside its state, tries and attempts. The field SHALL be optional and SHALL NOT change the list's schema version, so every list file valid before stays valid.
 
 #### Scenario: Outcome set by hand
 - **WHEN** the user sets a link that is in the list as not read to „geschlossen“

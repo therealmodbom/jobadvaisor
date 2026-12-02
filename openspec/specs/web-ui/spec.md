@@ -1167,7 +1167,7 @@ The tab „Offene Links“ SHALL have its own address, so a reload and the link 
 - **THEN** the tab says that the list cannot be read and names the file, and no badge shows
 
 ### Requirement: Count of unsettled links
-The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and those the user settled by hand. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
+The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and the hand-settled ones. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
 
 #### Scenario: Open links after a run
 - **WHEN** a run has ended with 12 links unsettled and the list was empty before
@@ -1236,7 +1236,7 @@ Each open row of „Offene Links“ SHALL offer „Entfernen“, which removes t
 - **THEN** the head offers „Alle erneut versuchen (5)“, and pressing it starts a run of the five open links
 
 ### Requirement: Buttons of an open unsettled link's row
-An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ on its right, each label on one line, with their icons and texts left-aligned. At a phone's width they SHALL stack below the row's text at full width. While the computing run has not yet ended the row's link, „Von Hand erledigen“ SHALL be disabled with the info icon of „Entfernen“.
+An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ on its right, each label on one line, with their icons and texts left-aligned. The buttons SHALL stack below the row's text at full width on a phone. „Von Hand erledigen“ SHALL be disabled, with the info icon of „Entfernen“, while the row's link is still waiting in the computing run.
 
 #### Scenario: Buttons line up
 - **WHEN** the user opens „Offene Links“ on a desktop
@@ -1262,7 +1262,7 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 - **THEN** the menu says that no run fetches the link again afterwards
 
 ### Requirement: Links settled by hand
-„Offene Links“ SHALL list the links settled by hand below the open links, in a section „Von dir erledigt (n)“ that is collapsed at first, newest first. Its text SHALL say that no run fetches these links again, even when a mail offers them, and that a link entered by hand is still fetched. A row SHALL show the outcome („Geschlossen“ or „Nicht erreichbar“), the title, the link, the source and „von dir erledigt <date>“. Without settled links there SHALL be no section.
+„Offene Links“ SHALL list the hand-settled links below the open links, newest first, in a section „Von dir erledigt (n)“. The section SHALL be collapsed at first. A row SHALL show the outcome („Geschlossen“ or „Nicht erreichbar“), the title, the link, the source and „von dir erledigt <date>“. The view SHALL show no section when no link is settled by hand.
 
 #### Scenario: Section after settling
 - **WHEN** the user has settled two links by hand and opens the section
@@ -1272,8 +1272,15 @@ An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfern
 - **WHEN** no link of the list is settled by hand
 - **THEN** „Offene Links“ shows no section „Von dir erledigt“
 
+### Requirement: Text of the section of settled links
+The section „Von dir erledigt“ SHALL say that no run fetches its links again, even when a mail offers them, and that the app still fetches such a link when the user enters it by hand.
+
+#### Scenario: Section text
+- **WHEN** the user opens the section „Von dir erledigt“
+- **THEN** its text says that no run fetches these links again and that a link entered by hand is still fetched
+
 ### Requirement: Undo a hand outcome in the list
-Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL move the link back to the open links with its previous state, at once, without a confirm step, and announce it. At a phone's width the button SHALL span the width below the row's text.
+Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL move the link back to the open links with its previous state, at once, without a confirm step, and announce it. The button SHALL span the width below the row's text on a phone.
 
 #### Scenario: Undo
 - **WHEN** the user presses „Rückgängig“ on a link that was not read before it was settled
@@ -1284,7 +1291,7 @@ Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL m
 - **THEN** each row's „Rückgängig“ spans the width below its text
 
 ### Requirement: Head of the unsettled links tab
-While links are settled by hand, the head of „Offene Links“ SHALL name both counts, „3 offene Links · 2 von dir erledigt“, and the second part SHALL lead to the section „Von dir erledigt“ and open it. Without settled links the head SHALL name the open links only.
+The head of „Offene Links“ SHALL name both counts, as in „3 offene Links · 2 von dir erledigt“, while links are settled by hand. Its second part SHALL be a control that opens the section „Von dir erledigt“ and scrolls to it. The head SHALL name the open links only when no link is settled by hand.
 
 #### Scenario: Jump to the section
 - **WHEN** the head reads „3 offene Links · 2 von dir erledigt“ and the user follows its second part
@@ -1299,17 +1306,17 @@ While links are settled by hand, the head of „Offene Links“ SHALL name both 
 - **THEN** the head says that no link is open and that two are settled by you, and the section lists them
 
 ### Requirement: Hand-settled entry in the pick list
-In the pick list of a pasted mail and of a mailbox check, an entry whose link the user settled by hand SHALL be marked „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“, SHALL link to „Offene Links“ with „In „Offene Links“ ansehen“, and SHALL be neither selected nor selectable. An entry whose link is also stored SHALL show „Schon gespeichert“ only.
+The pick list of a pasted mail and of a mailbox check SHALL mark the entry of a hand-settled link „Von dir als geschlossen markiert“ or „Von dir als nicht erreichbar markiert“, SHALL link it to „Offene Links“ with „In „Offene Links“ ansehen“, and SHALL neither select it nor let the user select it. An entry whose link is also stored SHALL show „Schon gespeichert“ only.
 
 #### Scenario: Mail with a settled link
 - **WHEN** a mail lists five postings and the user set one of their links to „geschlossen“ by hand
 - **THEN** the pick list shows that entry marked „Von dir als geschlossen markiert“, not selected and not selectable, with a link to „Offene Links“
 
 ### Requirement: Hand-settled entry in a run
-A run row whose link was skipped because the user settled it by hand SHALL say „Von dir als geschlossen markiert, nicht abgerufen“ or „Von dir als nicht erreichbar markiert, nicht abgerufen“ and SHALL link to „Offene Links“.
+The run view SHALL show the row of a skipped hand-settled link with „Von dir als geschlossen markiert, nicht abgerufen“ or „Von dir als nicht erreichbar markiert, nicht abgerufen“ and a link to „Offene Links“.
 
 #### Scenario: Run that skipped a link
-- **WHEN** a run skipped a link the user had set to „nicht erreichbar“
+- **WHEN** a run skipped a link that was set to „nicht erreichbar“ by hand
 - **THEN** its row says „Von dir als nicht erreichbar markiert, nicht abgerufen“ with a link to „Offene Links“
 
 ### Requirement: Text similarity meter
