@@ -390,7 +390,7 @@ function SettledRow({ link, undoRef, onUndo }: {
           {`${link.source === 'mailbox' ? 'Postfach' : 'Alert-Mail'} · von dir erledigt ${whenLabel(link.settled.at)}`}
         </span>
       </div>
-      <div className={COLUMN}>
+      <div className={cn(COLUMN, 'max-sm:w-full')}>
         <Button type="button" size="sm" variant="outline" ref={undoRef} onClick={onUndo} className={STACKED}>
           <Undo2 className="size-4" aria-hidden="true" />Rückgängig
         </Button>

@@ -465,6 +465,14 @@ test('the three buttons of an open row stack in one 220 px column, their icons a
   expect(buttons[2].parentElement).toBe(buttons[0].parentElement)
 })
 
+test('the column of a settled row spans the row on a phone, so „Rückgängig“ does too', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
+  const column = within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }).parentElement
+  expect(column).toHaveClass('sm:w-[220px]', 'max-sm:w-full')
+})
+
 test('the section „Von dir erledigt (n)“ is closed at first and lists the links with outcome and date, the newest first', async () => {
   serve([link(1), link(3, { settled: handAt('unreachable', NEWER), source: 'paste' }), link(2, { settled: handAt('closed', OLDER) })])
   render(<App />)
