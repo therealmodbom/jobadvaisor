@@ -285,7 +285,7 @@ export type ImportPreview = {
 export type NotImported = {
   row: string
   url: string | null
-  outcome: 'skipped_status' | 'skipped_gone' | 'failed'
+  outcome: 'skipped_status' | 'skipped_gone' | 'skipped_settled' | 'failed'
   reason: string
 }
 
@@ -299,7 +299,7 @@ export type ImportState = {
   error: string | null
   total: number
   done: number
-  counts: { imported: number; duplicate: number; skipped_status: number; skipped_gone: number; failed: number }
+  counts: { imported: number; duplicate: number; skipped_status: number; skipped_gone: number; skipped_settled: number; failed: number }
   not_imported: NotImported[]
   conflicts: ImportConflict[]
   tables_left_out: { name: string; entries: number }[]
@@ -309,14 +309,20 @@ export type ImportState = {
  * none) and its plain `text`. */
 export type AlertMailBody = { html: string | null; text: string }
 
+/** What the user can set on a link of „Offene Links“ by hand: the page showed the posting closed
+ * or not reachable. Same effect (the app never fetches the link), different word. */
+export type HandOutcome = 'closed' | 'unreachable'
+
 /** One posting the finder found in a mail, links already cleaned. `duplicate` names the stored
- * posting the link matches, `login_walled` marks a host the app never fetches, and `ambiguous`
+ * posting the link matches, `settled` the outcome the user set on the link by hand (null with a
+ * `duplicate`), `login_walled` marks a host the app never fetches, and `ambiguous`
  * a link several different postings share. `offered_in` (mailbox pick list only) names the mail
  * of the check that offers the same link first; this copy cannot be picked. */
 export type AlertEntry = {
   url: string
   title: string
   duplicate: { posting_id: string; title: string } | null
+  settled: { outcome: HandOutcome } | null
   login_walled: boolean
   ambiguous: boolean
   offered_in?: { key: string; sender: string; subject: string }
@@ -342,11 +348,13 @@ export type AlertPreview = {
  * posting) its `attempts`, a failed one its `attempts` or an English `reason` (not shown).
  * A failed entry is `unclear` when its closed answer was disputed by refused requests. An entry
  * whose link an earlier entry already put through intake carries that entry's outcome and
- * `same_as`, its index: the link was fetched once. */
+ * `same_as`, its index: the link was fetched once. A `settled` entry is a link the user settled
+ * by hand before the run started: it was not fetched and carries `settled: {outcome}`. */
 export type AlertRunEntry = {
   url: string
   title: string
-  state: 'waiting' | 'running' | 'stored' | 'duplicate' | 'closed' | 'failed'
+  state: 'waiting' | 'running' | 'stored' | 'duplicate' | 'closed' | 'failed' | 'settled'
+  settled?: { outcome: HandOutcome }
   posting_id?: string
   duplicate_by?: 'url' | 'text' | 'similar_text'
   similarity?: number | null
@@ -372,10 +380,12 @@ export type AlertRunState = {
 /** One entry of the `POST /postings/batch` answer, in the order the links were sent. A failed
  * link has `detail` (English, not shown) and, when fetching was tried, its `attempts`. A closed
  * link (gone, and no other source holds the posting) has them too. A duplicate says by what it
- * matched (`duplicate_by`): a duplicate by text added its link to the stored posting. */
+ * matched (`duplicate_by`): a duplicate by text added its link to the stored posting. A link the
+ * user settled by hand is not fetched: `outcome: 'settled'` with `settled: {outcome}`. */
 export type BatchResult =
   | { url: string; outcome: 'stored'; posting_id: string }
   | { url: string; outcome: 'duplicate'; posting_id: string; duplicate_by: 'url' | 'text' | 'similar_text' }
+  | { url: string; outcome: 'settled'; settled: { outcome: HandOutcome } }
   | { url: string; outcome: 'closed' | 'failed'; detail: string; attempts?: Attempt[] }
 
 /** `POST /postings` answer for a stored (201) or duplicate (200) posting. `similarity` is the whole

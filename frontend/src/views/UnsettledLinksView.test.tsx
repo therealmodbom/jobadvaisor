@@ -14,7 +14,7 @@ const ADDED = '2026-11-27T08:00:00Z'
 const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
   url: `https://jobs.example.com/${n}`, title: `Stelle ${n}`, source: 'mailbox', state: 'unread', tries: 1,
   added_at: ADDED, last_tried_at: TRIED, attempts: [{ step: 'plain', outcome: 'HTTP 503' }], reason: null,
-  in_run: false, ...over,
+  settled: null, in_run: false, ...over,
 })
 
 const nav = () => within(screen.getByRole('navigation', { name: 'Hauptnavigation' }))
@@ -22,12 +22,20 @@ const tabs = () => within(screen.getByRole('group', { name: 'Quelle der Anzeige'
 /** The rows of the list: its direct children, since a row holds a list of attempts itself. */
 const rows = () => Array.from(screen.getByRole('list', { name: 'Offene Links' }).children) as HTMLElement[]
 
-/** Serves `GET /unsettled-links` from `list`, which a test may change, and `DELETE` from it too. */
+/** Serves `GET /unsettled-links` from `list`, which a test may change, and `DELETE` and `PATCH` from it too
+ * (a `PATCH` sets or clears `settled` of the row and keeps the order). */
 function serve(list: UnsettledLink[], runId: string | null = null, extra: Parameters<typeof stubApi>[0] = {}) {
   return stubApi({
     'GET /pool': { body: POOL },
     'GET /policy-pack/login-wall-hosts': { body: { hosts: [] } },
     'GET /unsettled-links': () => ({ body: { links: list, run_id: runId } }),
+    'PATCH /unsettled-links': (call) => {
+      const { url, outcome } = call.body as { url: string; outcome: 'closed' | 'unreachable' | null }
+      const row = list.find((item) => item.url === url)
+      if (!row) return { status: 404, body: { error: 'not found' } }
+      row.settled = outcome && { outcome, at: '2026-12-02T09:00:00Z' }
+      return { body: { links: list } }
+    },
     'DELETE /unsettled-links': (call) => {
       const url = (call.body as { url: string }).url
       list.splice(0, list.length, ...list.filter((row) => row.url !== url))
@@ -353,6 +361,264 @@ test('a retry run kept across a reload shows in the tab again', async () => {
   serve([link(1)], 'r1', { 'GET /alert-mails/runs/r1': { body: runOf([link(1)], { 0: 'running' }) } })
   render(<App />)
   expect(await screen.findByRole('button', { name: 'Lauf abbrechen' })).toBeVisible()
+})
+
+// ---- set an outcome by hand, and the section „Von dir erledigt“ ----
+
+const handAt = (outcome: 'closed' | 'unreachable', at: string) => ({ outcome, at })
+const NEWER = '2026-12-01T09:30:00Z'
+const OLDER = '2026-11-29T10:00:00Z'
+/** The rows of the section „Von dir erledigt“. */
+const settledRows = () => Array.from(screen.getByRole('list', { name: 'Von dir erledigt' }).children) as HTMLElement[]
+const sectionSummary = (count: number) => screen.getByText(`Von dir erledigt (${count})`)
+const sectionOf = (count: number) => sectionSummary(count).closest('details')!
+/** Opens the menu „Von Hand erledigen“ of `row` by keyboard: jsdom lacks the pointer APIs Radix wants for a click. */
+async function openSettleMenu(row: HTMLElement) {
+  within(row).getByRole('button', { name: 'Von Hand erledigen' }).focus()
+  await userEvent.keyboard('{Enter}')
+  return screen.findByRole('menu')
+}
+const patches = (calls: { method: string }[]) => calls.filter((call) => call.method === 'PATCH') as { body: unknown }[]
+
+test('setting a link to closed by keyboard moves its row into the section, announces it, lowers both badges and focuses the next row', async () => {
+  const list = [link(1), link(2), link(3)]
+  const calls = serve(list)
+  render(<App />)
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 3 offene Links' })).toBeVisible()
+  const menu = await openSettleMenu(rows()[1])
+  await userEvent.keyboard('{ArrowDown}')
+  expect(within(menu).getByRole('menuitem', { name: 'Seite nicht erreichbar' })).toHaveFocus()
+  await userEvent.keyboard('{ArrowUp}')
+  expect(within(menu).getByRole('menuitem', { name: 'Stelle geschlossen' })).toHaveFocus()
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('heading', { level: 2, name: '2 offene Links · 1 von dir erledigt' })).toBeVisible()
+  expect(patches(calls).map((call) => call.body)).toEqual([{ url: 'https://jobs.example.com/2', outcome: 'closed' }])
+  expect(rows()).toHaveLength(2)
+  expect(sectionSummary(1)).toBeVisible()
+  expect(screen.getByText('„Stelle 2“ als geschlossen markiert.')).toHaveAttribute('role', 'status')
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 2 offene Links' })).toBeVisible()
+  expect(tabs().getByRole('button', { name: 'Offene Links, 2 offene Links' })).toBeVisible()
+  expect(rows()[1]).toHaveTextContent('Stelle 3') // the row after the settled one
+  expect(within(rows()[1]).getByRole('button', { name: 'Von Hand erledigen' })).toHaveFocus()
+})
+
+test('"Seite nicht erreichbar" sends the other outcome and says so; the last open row hands the focus to the heading', async () => {
+  const calls = serve([link(1)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  const heading = await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links · 1 von dir erledigt' })
+  expect(patches(calls).map((call) => call.body)).toEqual([{ url: 'https://jobs.example.com/1', outcome: 'unreachable' }])
+  expect(screen.getByText('„Stelle 1“ als nicht erreichbar markiert.')).toHaveAttribute('role', 'status')
+  expect(heading).toHaveFocus()
+})
+
+test('the menu asks what the user saw and says the app does not fetch the link again', async () => {
+  serve([link(1)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  const menu = await openSettleMenu(rows()[0])
+  expect(menu).toHaveTextContent('Was hast du beim Öffnen des Links gesehen?')
+  expect(menu).toHaveTextContent('Danach ruft die App den Link nicht mehr ab.')
+  expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Stelle geschlossen', 'Seite nicht erreichbar'])
+})
+
+test('settling five links two by two leaves both badges at 3', async () => {
+  serve([1, 2, 3, 4, 5].map((n) => link(n)))
+  render(<App />)
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 5 offene Links' })).toBeVisible()
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{Enter}')
+  await screen.findByRole('heading', { level: 2, name: '4 offene Links · 1 von dir erledigt' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  await screen.findByRole('heading', { level: 2, name: '3 offene Links · 2 von dir erledigt' })
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 3 offene Links' })).toBeVisible()
+  expect(tabs().getByRole('button', { name: 'Offene Links, 3 offene Links' })).toBeVisible()
+})
+
+test('while a run holds a link, all three buttons of its row are disabled and one info icon names them', async () => {
+  serve([link(1), link(2, { state: 'waiting', in_run: true, tries: 0, last_tried_at: null, attempts: [] })], 'r1')
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  const [other, waiting] = rows()
+  for (const name of ['Erneut versuchen', 'Entfernen', 'Von Hand erledigen']) {
+    expect(within(waiting).getByRole('button', { name })).toBeDisabled()
+  }
+  expect(within(waiting).getAllByRole('button', { name: 'Warum sind die Knöpfe gesperrt?' })).toHaveLength(1)
+  expect(within(other).getByRole('button', { name: 'Von Hand erledigen' })).toBeEnabled()
+  expect(within(waiting).getByRole('button', { name: 'Von Hand erledigen' })).toHaveAccessibleDescription(/noch vor sich/)
+  await userEvent.click(within(waiting).getByRole('button', { name: 'Warum sind die Knöpfe gesperrt?' }))
+  expect(within(waiting).getByRole('tooltip')).toHaveTextContent('von Hand erledigen')
+})
+
+test('the three buttons of an open row stack in one 220 px column, their icons and texts left-aligned', async () => {
+  serve([link(1)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  const buttons = ['Erneut versuchen', 'Entfernen', 'Von Hand erledigen'].map((name) => within(rows()[0]).getByRole('button', { name }))
+  for (const button of buttons) expect(button).toHaveClass('justify-start', 'text-left', 'sm:w-full')
+  expect(buttons[0].parentElement).toHaveClass('sm:w-[220px]')
+  expect(buttons[2].parentElement).toBe(buttons[0].parentElement)
+})
+
+test('the section „Von dir erledigt (n)“ is closed at first and lists the links with outcome and date, the newest first', async () => {
+  serve([link(1), link(3, { settled: handAt('unreachable', NEWER), source: 'paste' }), link(2, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(sectionOf(2).open).toBe(false)
+  expect(rows()).toHaveLength(1)
+  await userEvent.click(sectionSummary(2))
+  expect(sectionOf(2).open).toBe(true)
+  const [first, second] = settledRows()
+  expect(first).toHaveTextContent('Nicht erreichbar')
+  expect(first).toHaveTextContent('Stelle 3')
+  expect(first).toHaveTextContent(`Alert-Mail · von dir erledigt ${whenLabel(NEWER)}`)
+  expect(within(first).getByRole('link', { name: /Stelle 3/ })).toHaveAttribute('href', 'https://jobs.example.com/3')
+  expect(second).toHaveTextContent('Geschlossen')
+  expect(second).toHaveTextContent('Stelle 2')
+  expect(second).toHaveTextContent(`Postfach · von dir erledigt ${whenLabel(OLDER)}`)
+  for (const row of settledRows()) expect(row.className).not.toMatch(/danger/)
+})
+
+test('the section says the app does not fetch its links again until the outcome is undone, from a mail or an entry', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  await screen.findByText('Von dir erledigt (1)')
+  expect(sectionOf(1)).toHaveTextContent('Diese Links ruft die App nicht mehr ab, weder aus einer Mail noch wenn du einen selbst einträgst, bis du den Ausgang rückgängig machst.')
+})
+
+test('without a settled link there is no section, and the head names the open links only', async () => {
+  serve([link(1), link(2), link(3)])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 2, name: '3 offene Links' })).toBeVisible()
+  expect(screen.queryByText(/^Von dir erledigt/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /von dir erledigt/ })).toBeNull()
+})
+
+test('a settled row offers „Rückgängig“ and no „Entfernen“', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
+  const [row] = settledRows()
+  expect(within(row).getByRole('button', { name: 'Rückgängig' })).toBeVisible()
+  expect(within(row).queryByRole('button', { name: 'Entfernen' })).toBeNull()
+  expect(within(row).queryByRole('button', { name: 'Erneut versuchen' })).toBeNull()
+  expect(within(row).getByRole('button', { name: 'Rückgängig' })).toHaveClass('max-sm:w-full')
+})
+
+test('„Rückgängig“ opens the link again with its previous state, announces it, raises both badges and focuses the next settled row', async () => {
+  const list = [link(1, { state: 'unread' }), link(2, { settled: handAt('closed', NEWER) }), link(3, { settled: handAt('closed', OLDER) })]
+  const calls = serve(list)
+  render(<App />)
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 1 offener Link' })).toBeVisible()
+  await userEvent.click(sectionSummary(2))
+  await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
+  expect(await screen.findByRole('heading', { level: 2, name: '2 offene Links · 1 von dir erledigt' })).toBeVisible()
+  expect(patches(calls).map((call) => call.body)).toEqual([{ url: 'https://jobs.example.com/2', outcome: null }])
+  expect(rows()[1]).toHaveTextContent('Stelle 2')
+  expect(rows()[1]).toHaveTextContent('Nicht gelesen')
+  expect(sectionSummary(1)).toBeVisible()
+  expect(screen.getByText('„Stelle 2“ ist wieder offen.')).toHaveAttribute('role', 'status')
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 2 offene Links' })).toBeVisible()
+  expect(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' })).toHaveFocus()
+})
+
+test('the last settled row undone hands the focus to the section summary, then the very last one to the heading', async () => {
+  serve([link(1, { settled: handAt('closed', NEWER) }), link(2, { settled: handAt('unreachable', OLDER) })])
+  render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (2)'))
+  await userEvent.click(within(settledRows()[1]).getByRole('button', { name: 'Rückgängig' }))
+  await screen.findByText('Von dir erledigt (1)')
+  expect(sectionSummary(1)).toHaveFocus()
+  await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
+  const heading = await screen.findByRole('heading', { level: 2, name: '2 offene Links' })
+  expect(screen.queryByText(/^Von dir erledigt/)).toBeNull()
+  expect(heading).toHaveFocus()
+})
+
+test('the second part of the head opens the section, scrolls to it and focuses its summary', async () => {
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  try {
+    serve([link(1), link(2, { settled: handAt('closed', OLDER) })])
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: '1 von dir erledigt' }))
+    expect(sectionOf(1).open).toBe(true)
+    expect(sectionSummary(1)).toHaveFocus()
+    expect(scroll).toHaveBeenCalledOnce()
+    expect(window.location.hash).toBe('#/offene-links') // a button, not an anchor: the route stays
+  } finally {
+    delete (Element.prototype as Partial<Element>).scrollIntoView
+  }
+})
+
+test('with every link settled the head says no link is open and how many are settled by you, and no retry is offered', async () => {
+  serve([link(1, { settled: handAt('closed', NEWER) }), link(2, { settled: handAt('unreachable', OLDER) })])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links · 2 von dir erledigt' })).toBeVisible()
+  expect(screen.queryByRole('list', { name: 'Offene Links' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Alle erneut versuchen/ })).toBeNull()
+  expect(settledRows()).toHaveLength(2)
+})
+
+test('"Alle erneut versuchen" counts and sends the open rows only', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const list = [1, 2, 3, 4, 5].map((n) => link(n))
+  list.push(link(6, { settled: handAt('closed', OLDER) }), link(7, { settled: handAt('unreachable', NEWER) }))
+  const calls = serve(list, null, {
+    'POST /alert-mails/runs': { status: 202, body: { run_id: 'r1' } },
+    'GET /alert-mails/runs/r1': { body: runOf(list.slice(0, 5), { 0: 'running' }) },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Alle erneut versuchen (5)' }))
+  await screen.findByRole('button', { name: 'Lauf abbrechen' })
+  const start = calls.find((call) => call.method === 'POST' && call.path === '/alert-mails/runs')!
+  expect((start.body as { entries: { url: string }[] }).entries.map((entry) => entry.url))
+    .toEqual(list.slice(0, 5).map((item) => item.url))
+})
+
+test('a refused set says why: 404 the link is gone, 409 a run holds it, else a retry hint; the row stays open', async () => {
+  serve([link(1), link(2), link(3)], null, {
+    'PATCH /unsettled-links': (call) => {
+      const url = (call.body as { url: string }).url
+      return url.endsWith('/1') ? { status: 404, body: { error: 'not found' } }
+        : url.endsWith('/2') ? { status: 409, body: { error: 'link in run' } }
+          : { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } }
+    },
+  })
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByText('„Stelle 1“ ist nicht mehr in der Liste.')).toHaveAttribute('role', 'status')
+  await openSettleMenu(rows()[1])
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Dieser Link wird gerade von einem Lauf abgerufen. Danach kannst du ihn von Hand erledigen.')
+  await openSettleMenu(rows()[2])
+  await userEvent.keyboard('{Enter}')
+  await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Das Erledigen hat nicht geklappt. Versuch es noch einmal.'))
+  expect(rows()).toHaveLength(3)
+  expect(screen.queryByText(/^Von dir erledigt/)).toBeNull()
+})
+
+test('a refused undo says so and keeps the row in the section', async () => {
+  serve([link(1, { settled: handAt('closed', OLDER) })], null, {
+    'PATCH /unsettled-links': { status: 503, body: { error: 'unsettled links unreadable', detail: 'x' } },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
+  await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Das Rückgängigmachen hat nicht geklappt. Versuch es noch einmal.')
+  expect(settledRows()).toHaveLength(1)
+})
+
+test('the tab with a settled row and its section open has no accessibility violations', async () => {
+  serve([link(1), link(2, { settled: handAt('closed', OLDER) })])
+  const { container } = render(<App />)
+  await userEvent.click(await screen.findByText('Von dir erledigt (1)'))
+  expect(await axe(container)).toHaveNoViolations()
 })
 
 test('the tab has no accessibility violations', async () => {

@@ -74,7 +74,7 @@ test('the import is the source "Liste" of "Anzeige hinzufügen", and the pool re
 const openLink = (n: number, over: object = {}) => ({
   url: `https://jobs.example.com/${n}`, title: `Stelle ${n}`, source: 'mailbox', state: 'unread', tries: 1,
   added_at: '2026-11-27T08:00:00Z', last_tried_at: '2026-11-27T08:05:00Z', attempts: [], reason: null,
-  in_run: false, ...over,
+  settled: null, in_run: false, ...over,
 })
 const links = (count: number) => ({ body: { links: Array.from({ length: count }, (_, index) => openLink(index + 1)), run_id: null } })
 const sourceTabs = () => within(screen.getByRole('group', { name: 'Quelle der Anzeige' }))

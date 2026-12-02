@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Attempt } from '@/api'
+import { api, ApiError, type Attempt, type HandOutcome } from '@/api'
 
 /** One row of `GET /unsettled-links`: a link an alert run could not settle. `state` is its outcome
  * (`waiting`: a computing run still has to fetch it, `in_run` says the same), `tries` the runs
  * that fetched it, `attempts` the last try's steps (no addresses) and `reason` the last try's
- * English reason when no attempt was made (never shown). */
+ * English reason when no attempt was made (never shown). `settled` is the outcome the user set
+ * by hand (and when), null for an open row; such a row keeps its `state` and is never fetched. */
 export type UnsettledLink = {
   url: string
   title: string
@@ -15,8 +16,12 @@ export type UnsettledLink = {
   last_tried_at: string | null
   attempts: Omit<Attempt, 'url'>[]
   reason: string | null
+  settled: { outcome: HandOutcome; at: string } | null
   in_run: boolean
 }
+
+/** The German word of a hand outcome, as in „Von dir als geschlossen markiert“. */
+export const HAND_WORDS: Record<HandOutcome, string> = { closed: 'geschlossen', unreachable: 'nicht erreichbar' }
 
 /** What a view knows of the list: not read yet, the rows with `run_id` (the computing alert run,
  * else null), the file unreadable (503, `detail` is the loader's English problem), or the server
@@ -92,8 +97,8 @@ export function useUnsettledLinks(active = false): UnsettledState {
   return state
 }
 
-/** The number a badge shows: the links that need attention (not waiting in a computing run), or 0
- * while the list is loading, unreadable or unavailable. */
+/** The number a badge shows: the links that need attention (not waiting in a computing run, not
+ * settled by hand), or 0 while the list is loading, unreadable or unavailable. */
 export function countOf(state: UnsettledState): number {
-  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run).length : 0
+  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run && !link.settled).length : 0
 }

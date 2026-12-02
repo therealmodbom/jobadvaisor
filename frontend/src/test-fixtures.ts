@@ -76,7 +76,7 @@ export const mailCheck = (over: Partial<MailboxCheckState> = {}): MailboxCheckSt
 /** The entries of a mailbox mail's preview: `n` new LinkedIn postings, numbered from `from`. */
 export const mailEntries = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({
   url: `https://www.linkedin.com/jobs/view/42000${from + i}`, title: `Stelle ${from + i}`,
-  duplicate: null, login_walled: false, ambiguous: false,
+  duplicate: null, settled: null, login_walled: false, ambiguous: false,
 }))
 
 /** A mail of a pick list with `n` new entries (from `from`), read by the LinkedIn rule. */

@@ -13,7 +13,7 @@ const PLAIN = 'Director Software'
 
 const entry = (n: number, over: Partial<AlertEntry> = {}): AlertEntry => ({
   url: `https://www.linkedin.com/jobs/view/41000001${n}`, title: `Stelle ${n}`,
-  duplicate: null, login_walled: false, ambiguous: false, ...over,
+  duplicate: null, settled: null, login_walled: false, ambiguous: false, ...over,
 })
 
 const preview = (entries: AlertEntry[], over: Partial<AlertPreview> = {}): AlertPreview => ({
