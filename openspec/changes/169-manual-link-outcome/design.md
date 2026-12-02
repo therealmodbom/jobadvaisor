@@ -32,9 +32,12 @@ Why the outcome lives on the row and not in a posting: [ADR 0022](../../../docs/
 
 `AlertRuns.settle(url, outcome)` with `outcome` `"closed"`, `"unreachable"` or `None`, in one `change` like `remove`:
 
+In this order:
+
 - `KeyError` without a row for the key.
+- `None` on a row not settled changes nothing and returns, before the guard: an undo on a second device succeeds even if a retry run took the link meanwhile.
 - `LinkInRunError` for a `waiting` row whose key the computing run holds (`_holding`), decided inside the change, the same rule as `remove`. So „Von Hand erledigen“ and „Entfernen“ are refused together.
-- An outcome sets `settled` to `{outcome, at: now}`, also on a row settled already (a later choice wins), and turns a `waiting` row (not held, per the guard) `not_reached` (D1). `None` clears it and is a no-op on an open row, so an undo on two devices both succeed.
+- An outcome sets `settled` to `{outcome, at: now}`, also on a row settled already (a later choice wins), and turns a `waiting` row (not held, per the guard) `not_reached` (D1). `None` clears it.
 
 Lock order is unchanged: `write_gate`, then the `AlertRuns` lock inside `_holding`, as in `remove`.
 
@@ -43,8 +46,8 @@ Lock order is unchanged: `write_gate`, then the `AlertRuns` lock inside `_holdin
 `start` decides inside its one list write which of its links are settled, and carries that out of the change through a set the closure fills:
 
 1. `_taken` leaves a settled row untouched: no `waiting`, no new title. It reports the keys of the settled rows it met.
-2. After the write, under the lock, each entry with such a key gets `state: "settled"` and `settled: {outcome}` in the run state, and those keys leave `_held`. A settled row is not `waiting`, so `unsettled()`, `remove` and `settle` treat it as not in the run, and the user can undo it while the run computes.
-3. `_run` skips an entry whose state is `settled` before the cancel check of the next one, with no throttle wait, no list write and no `seen` entry. A second entry with the same link is skipped the same way, since it also got `settled` in step 2.
+2. After the write and before `_executor.submit`, under the lock, each entry with such a key gets `state: "settled"` and `settled: {outcome}` in the run state, and those keys leave `_held`. A settled row is not `waiting`, so `unsettled()`, `remove` and `settle` treat it as not in the run, and the user can undo it while the run computes.
+3. `_run` skips an entry whose state is `settled` after the existing `seen` check: it records the entry in `seen` and goes on, with no throttle wait and no list write. A later entry with the same link then takes the existing repeat path and gets the first entry's fields and `same_as`, so the run view counts the link once.
 4. `read` counts `settled` among the ended states (`done`). `_ended` needs no change: a settled row is never `waiting`.
 
 A run whose every entry is settled ends `done` at once. Rejected: dropping the settled entries from the run before it starts. The run would then show fewer entries than the user chose, without a word why. Rejected: checking the list before each fetch. That costs a read per entry, and the guard of D2 already keeps a held link from becoming settled mid-run.
@@ -54,6 +57,7 @@ A run whose every entry is settled ends `done` at once. Rejected: dropping the s
 `preview` reads the list once, beside the postings it reads once already, and gives each entry `settled: {outcome} | null`. An entry with a `duplicate` gets `null`, so „Schon gespeichert“ wins in the data, not only in the view. Both pick lists get the mark, since the mailbox check uses `preview` as its finder.
 
 - **Unreadable list:** `preview` catches the `DataRepositoryError`, logs its type and marks no entry. The pick list still shows; the run's start then refuses with 503 `unsettled links unreadable`, as today. Rejected: failing the preview. A mailbox check would then report every mail as „finder failed“ for a problem of a different file.
+- **Mailbox offers:** `MailboxChecks._marked_offered` leaves a settled entry out of `check.offers`, as it does an ambiguous one, so a later mail with the same link shows its own settled mark instead of „Auch in der Mail von …“.
 - **Stale pick list:** a link settled or undone after the pick list was read keeps the mark it had. D3 is the enforcement: a chosen link that is settled by the time the run starts is skipped and reported.
 
 ### D5 API
@@ -71,10 +75,10 @@ The approved design is the canvas [Offene Links: Ausgang von Hand (#169)](https:
   - Open rows get `SettleMenu`: an outline button „Von Hand erledigen“ with a `Flag` icon and a chevron, opening a Radix `DropdownMenu` as `PoolView`'s pass variants do. The menu has a label (the question and the side effect) and two items („Stelle geschlossen“ with `Ban`, „Seite nicht erreichbar“ with `Unlink`). Choosing an item sends the `PATCH`. While the computing run holds the link, the button is disabled and shares the row's `WhyDisabled`; its label then names all three buttons.
   - Settled rows sit in a `<details>` „Von dir erledigt (n)“, closed at first, below the open list: the outcome word with its icon in the muted colour, title, `OriginalLink`, „Postfach · von dir erledigt <date>“ (or „Alert-Mail“), and an outline button „Rückgängig“ (`Undo2`), which sends the `PATCH` with `null`.
   - **Head:** „3 offene Links · 2 von dir erledigt“. The second part is a button styled as a link, not an `<a href="#…">`: the app routes by the hash, so an in-page anchor would change the route. It opens the `<details>` and moves the focus to its summary.
-  - **Focus and announcement:** after a set, the focus moves to the next open row's „Von Hand erledigen“, else to the list's heading; after an undo, to the next settled row's „Rückgängig“, else to the section's summary. A `role="status"` line announces both, as for a removal. A refused request shows the removal's messages (409: the link is in a run; else a retry hint).
+  - **Focus and announcement:** after a set, the focus moves to the next open row's „Von Hand erledigen“, else to the list's heading; after an undo, to the next settled row's „Rückgängig“, else to the section's summary, else (the last one undone, so no section) to the list's heading. A `role="status"` line announces both, as for a removal. A refused request shows the removal's messages: 404 that the link is no longer in the list, 409 that it is in a run, else a retry hint.
   - **Layout:** a local class for the stacked buttons, `ROW_BUTTON` plus `sm:w-full justify-start text-left`, and the column `sm:w-[220px]` (was 190 px). `ROW_BUTTON` itself stays, since the pick list and the run view use it for single buttons.
 - **`lib/unsettled-links.ts`:** `countOf` leaves settled rows out; the type gains `settled`. „Alle erneut versuchen (n)“ sends the open rows only.
-- **Pick list (`lib/alert.ts`, `components/alert-pick.tsx`):** `locked` and `preselected` treat `settled` as locked. The row shows the badge „Von dir als geschlossen markiert“ or „… nicht erreichbar markiert“ and the link „In „Offene Links“ ansehen“ to `#/offene-links`, after the „Schon gespeichert“ branch, like the existing marks. Its `WhyDisabled` reason says the link is settled by hand.
+- **Pick list (`lib/alert.ts`, `components/alert-pick.tsx`):** `locked` and `preselected` treat `settled` as locked. The row shows the badge „Von dir als geschlossen markiert“ or „… nicht erreichbar markiert“ and the link „In „Offene Links“ ansehen“ to `#/offene-links`, right after the „Schon gespeichert“ branch, so it wins over `offered_in`, `ambiguous` and `login_walled`. Its reason text (the `<span id={why}>` the checkbox names) says the link is settled by hand.
 - **Run view (`lib/alert-run.ts`, `components/alert-run.tsx`):** `OUTCOMES` gains `{id: "settled", word: "von dir erledigt"}` last, `outcomeOf` maps the state, `ended` includes it. `RunRow` shows a neutral row with „Von dir als … markiert, nicht abgerufen“ and the link to „Offene Links“.
 
 ### D7 Evaluation

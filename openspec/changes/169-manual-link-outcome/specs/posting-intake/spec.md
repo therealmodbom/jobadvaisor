@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Unsettled links kept in a list
-Every alert run, from a mailbox check or a pasted mail, SHALL put each of its links into the list of unsettled links as waiting when it starts, before any mail of its pick list counts as handled. A link the user settled by hand SHALL keep its row unchanged. When an entry ends, its link SHALL leave the list if it ended stored, as a duplicate or closed, and SHALL stay with its outcome otherwise: not read (with its attempts, or the reason when no attempt was made) or not judgeable.
+Every alert run, from a mailbox check or a pasted mail, SHALL put each of its links not settled by hand into the list of unsettled links as waiting when it starts, before any mail of its pick list counts as handled. A row settled by hand SHALL stay unchanged. When an entry ends, its link SHALL leave the list if it ended stored, as a duplicate or closed, and SHALL stay with its outcome otherwise: not read (with its attempts, or the reason when no attempt was made) or not judgeable.
 
 #### Scenario: Failed link kept
 - **WHEN** a run reports an entry as failed after rate-limited attempts
@@ -22,6 +22,25 @@ Every alert run, from a mailbox check or a pasted mail, SHALL put each of its li
 #### Scenario: Hand-settled link in a run
 - **WHEN** a run starts with a link the user set to „nicht erreichbar“ a day before
 - **THEN** its row keeps its state, its tries, its title and the hand outcome with its date
+
+### Requirement: Tries of an unsettled link
+A row SHALL count one try each time a run ends an entry with its link, and SHALL record when that was. Entries with the same link in one run SHALL count as one try, and a link the run did not reach or skipped as settled by hand SHALL count none. A link already in the list that a run takes again SHALL keep its row and the date it first entered the list.
+
+#### Scenario: First try
+- **WHEN** a run reports a link as not read that was not in the list before
+- **THEN** its row shows one try, the time of that try, and the date it entered the list
+
+#### Scenario: Tried again
+- **WHEN** a link in the list as not read with one try is taken into a later run, which reports it as not judgeable
+- **THEN** its row shows not judgeable, two tries, the new time of the last try and the unchanged date it first entered the list
+
+#### Scenario: Not reached again
+- **WHEN** a link in the list with one try is taken into a run that is cancelled before it reaches the link
+- **THEN** its row shows not reached and still one try
+
+#### Scenario: Skipped as settled
+- **WHEN** a link settled by hand with one try is taken into a run
+- **THEN** its row still shows one try and the earlier time of its last try
 
 ## ADDED Requirements
 
@@ -45,7 +64,7 @@ The user SHALL be able to set the outcome of a link in the list of unsettled lin
 - **THEN** it is refused as not found
 
 ### Requirement: Hand-settled link not fetched by an alert run
-An alert run SHALL NOT fetch a link the user settled by hand, from a mailbox check, a pasted mail or a retry. It SHALL report the entry as settled by hand, with its outcome, and SHALL count it among the ended entries without a try. A link the user enters as one link, as several links or in a list import SHALL still be fetched, and its row SHALL stay settled.
+An alert run SHALL NOT fetch a link the user settled by hand, from a mailbox check, a pasted mail or a retry. It SHALL report the entry as settled by hand, with its outcome, and SHALL count it among the ended entries without a try; a later entry with the same link SHALL name the first, as for any repeated link. A link the user enters as one link, as several links or in a list import SHALL still be fetched, and its row SHALL stay settled.
 
 #### Scenario: Settled link in a pasted mail's run
 - **WHEN** a run of a pasted mail takes three links, one of them set to „geschlossen“ by hand
@@ -55,12 +74,16 @@ An alert run SHALL NOT fetch a link the user settled by hand, from a mailbox che
 - **WHEN** a run starts whose only link the user set to „nicht erreichbar“
 - **THEN** the run ends at once with that entry reported as settled by hand, and nothing is fetched
 
+#### Scenario: Settled link twice in one run
+- **WHEN** a run takes the same settled link from two mails
+- **THEN** both entries are reported as settled by hand, and the second names the first
+
 #### Scenario: Link entered by hand
 - **WHEN** the user adds a link as one link that is in the list as settled by hand
 - **THEN** the link is fetched as any link, and its row in the list stays settled by hand
 
 ### Requirement: Hand-settled link marked in a pick list
-The entries of a pasted mail and of a mailbox check SHALL say for each link whether the user settled it by hand, and with which outcome. An entry whose link is also stored as a posting SHALL be reported as stored. When the list of unsettled links cannot be read, the entries SHALL carry no such mark, and the run SHALL be refused as for any unreadable list.
+The entries of a pasted mail and of a mailbox check SHALL say for each link whether the user settled it by hand, and with which outcome. An entry whose link is also stored as a posting SHALL be reported as stored. A settled entry SHALL NOT count as offered by its mail, so a later mail with the same link shows its own mark. When the list of unsettled links cannot be read, the entries SHALL carry no such mark, and the run SHALL be refused as for any unreadable list.
 
 #### Scenario: Pasted mail with a settled link
 - **WHEN** the user pastes a mail that offers a link the user set to „geschlossen“
@@ -69,6 +92,10 @@ The entries of a pasted mail and of a mailbox check SHALL say for each link whet
 #### Scenario: Mailbox check with a settled link
 - **WHEN** a mailbox check reads a mail that offers a link the user set to „nicht erreichbar“
 - **THEN** the entry of that link in the pick list is reported as settled by hand, not reachable
+
+#### Scenario: Settled link in two mails
+- **WHEN** a mailbox check reads two mails that both offer a link settled by hand
+- **THEN** the entry of each mail is reported as settled by hand, and neither as offered in the other mail
 
 #### Scenario: Stored and settled
 - **WHEN** a mail offers a link that is stored as a posting and also settled by hand

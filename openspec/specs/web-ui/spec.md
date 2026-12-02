@@ -1145,7 +1145,7 @@ When a run, from a mailbox check or a pasted mail, ends with entries not read, n
 - **THEN** it lists the same links
 
 ### Requirement: Row of an unsettled link
-A row SHALL show its outcome („Wartet“, „Nicht gelesen“, „Nicht beurteilbar“ or „Nicht gestartet“, the run view's word for a link a run did not reach), its title, its link (opening in a new tab), its source („Postfach“ or „Alert-Mail“), in how many runs it was fetched („in 2 Läufen abgerufen“), the date it entered the list and when it was last tried. The attempts of its last try SHALL sit behind „Details: n Versuche“, like those of a run row.
+An open row SHALL show its outcome („Wartet“, „Nicht gelesen“, „Nicht beurteilbar“ or „Nicht gestartet“, the run view's word for a link a run did not reach), its title, its link (opening in a new tab), its source („Postfach“ or „Alert-Mail“), in how many runs it was fetched („in 2 Läufen abgerufen“), the date it entered the list and when it was last tried. The attempts of its last try SHALL sit behind „Details: n Versuche“, like those of a run row.
 
 #### Scenario: Link not reached
 - **WHEN** a run was cancelled before it reached a link that was not in the list before
@@ -1194,7 +1194,7 @@ The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen
 - **THEN** both badges show 3
 
 ### Requirement: Remove an unsettled link
-Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the link at once and without a confirm step, since no posting or mail changes. The view SHALL announce the removal, update the count and move the focus to the next row, or to the list's heading after the last one. While the computing run has not yet ended a link, its „Entfernen“ SHALL be disabled, with an info icon beside it that says why.
+Each open row of „Offene Links“ SHALL offer „Entfernen“, which removes the link at once and without a confirm step, since no posting or mail changes. The view SHALL announce the removal, update the count and move the focus to the next row, or to the list's heading after the last one. While the computing run has not yet ended a link, its „Entfernen“ SHALL be disabled, with an info icon beside it that says why.
 
 #### Scenario: Remove a link
 - **WHEN** the user presses „Entfernen“ on one of three rows
@@ -1203,6 +1203,10 @@ Each row of „Offene Links“ SHALL offer „Entfernen“, which removes the li
 #### Scenario: Link still in the run
 - **WHEN** a run computes and the user opens „Offene Links“
 - **THEN** the rows of the links still waiting in that run show „Entfernen“ disabled, and their info icon says that the run still has to fetch the link
+
+#### Scenario: No removal of a settled link
+- **WHEN** the user opens the section „Von dir erledigt“
+- **THEN** its rows offer „Rückgängig“ and no „Entfernen“
 
 ### Requirement: Try unsettled links again
 „Offene Links“ SHALL offer „Alle erneut versuchen (n)“ in its head, the only filled button of the view, and „Erneut versuchen“ in each open row. Either SHALL start one alert run with those links at once, without a confirm step, and the tab SHALL then show that run in the run view, with „Zurück zu den offenen Links“ once it has ended. „Alle erneut versuchen“ SHALL leave out the links settled by hand. While an alert run computes, both SHALL be disabled, each with an info icon that says why.
@@ -1285,6 +1289,10 @@ While links are settled by hand, the head of „Offene Links“ SHALL name both 
 #### Scenario: Jump to the section
 - **WHEN** the head reads „3 offene Links · 2 von dir erledigt“ and the user follows its second part
 - **THEN** the section „Von dir erledigt“ is open and in view
+
+#### Scenario: Head without settled links
+- **WHEN** the list holds three open links and none settled by hand
+- **THEN** the head names the three open links and nothing settled
 
 #### Scenario: All links settled
 - **WHEN** every link of the list is settled by hand
