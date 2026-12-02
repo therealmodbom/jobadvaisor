@@ -24,7 +24,7 @@ const preview = (entries: AlertEntry[], over: Partial<AlertPreview> = {}): Alert
 const found = (entries: AlertEntry[], over: Partial<AlertPreview> = {}) =>
   ({ 'POST /alert-mails/preview': { body: preview(entries, over) } })
 
-const done = (state: AlertRunState['entries'][number]['state']) => ['stored', 'duplicate', 'closed', 'failed'].includes(state)
+const done = (state: AlertRunState['entries'][number]['state']) => ['stored', 'duplicate', 'closed', 'failed', 'settled'].includes(state)
 
 const run = (entries: AlertRunState['entries'], over: Partial<AlertRunState> = {}): AlertRunState => ({
   run_id: 'r1', status: 'running', error: null, cancel_requested: false, total: entries.length,
@@ -1146,6 +1146,46 @@ test('a filter shows only the rows of its outcome, and choosing it again or "All
   await userEvent.click(filterButton('Alle (9)'))
   expect(filterButton('Alle (9)')).toHaveAttribute('aria-pressed', 'true')
   expect(titlesOf()).toHaveLength(9)
+})
+
+/** Ten rows of a finished run, two of them links the user settled by hand (one a repeat of the first). */
+const WITH_SETTLED = () => run([
+  ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => row(n, 'stored', { posting_id: `p-${n}` })),
+  row(9, 'settled', { settled: { outcome: 'unreachable' } }),
+  row(10, 'settled', { settled: { outcome: 'unreachable' }, same_as: 8 }),
+], { status: 'done' })
+
+test('a row for a link settled by hand says it was marked and not fetched, and links to „Offene Links“', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: run([row(1, 'settled', { settled: { outcome: 'unreachable' } }),
+                                                      row(2, 'settled', { settled: { outcome: 'closed' } })], { status: 'done' }) } })
+  view()
+  const [first, second] = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
+  expect(first).toHaveTextContent('Von dir als nicht erreichbar markiert, nicht abgerufen')
+  expect(second).toHaveTextContent('Von dir als geschlossen markiert, nicht abgerufen')
+  expect(within(first).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(within(first).queryByRole('button', { name: 'Text einfügen' })).toBeNull()
+  expect(first.className).not.toMatch(/danger/)
+  expect(screen.getByRole('heading', { name: '2 von 2 erledigt' })).toBeVisible()
+})
+
+test('the entries settled by hand have the filter "von dir erledigt", counted once per link, and it shows their rows', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: WITH_SETTLED() } })
+  view()
+  await screen.findByRole('group', { name: 'Filter' })
+  expect(filterNames()).toEqual(['Alle (10)', '8 hinzugefügt', '1 von dir erledigt'])
+  await userEvent.click(filterButton('1 von dir erledigt'))
+  expect(statusLine()).toHaveTextContent('Zeigt 1 von 10 Anzeigen: von dir erledigt')
+  expect(titlesOf()).toEqual(['Stelle 9'])
+})
+
+test('a running run counts an entry settled by hand as finished and does not call it "nicht gestartet"', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: run([row(1, 'settled', { settled: { outcome: 'closed' } }), row(2, 'waiting')]) } })
+  view()
+  expect(await screen.findByRole('heading', { name: '1 von 2 erledigt' })).toBeVisible()
+  expect(screen.getByRole('progressbar', { name: 'Fortschritt' })).toHaveAttribute('value', '1')
 })
 
 test('the counts stay those of the whole run while a filter is active', async () => {

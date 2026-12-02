@@ -46,8 +46,9 @@ export function runStore(runKey: string, baseKey: string): RunStore {
   }
 }
 
-/** What a run says about an entry that ended; a failed entry is `unclear` when its link could not be judged. */
-export type Outcome = 'stored' | 'duplicate' | 'closed' | 'unread' | 'unclear'
+/** What a run says about an entry that ended; a failed entry is `unclear` when its link could not be
+ * judged, and a `settled` entry is a link the user settled by hand, which the run did not fetch. */
+export type Outcome = 'stored' | 'duplicate' | 'closed' | 'unread' | 'unclear' | 'settled'
 
 /** Every outcome in the order the filters list them, with the word that names it. */
 export const OUTCOMES: { id: Outcome; word: string }[] = [
@@ -56,7 +57,12 @@ export const OUTCOMES: { id: Outcome; word: string }[] = [
   { id: 'closed', word: 'geschlossen' },
   { id: 'unread', word: 'nicht gelesen' },
   { id: 'unclear', word: 'nicht beurteilbar' },
+  { id: 'settled', word: 'von dir erledigt' },
 ]
+
+/** The states in which an entry has ended: it was added, found stored, closed, failed, or skipped
+ * because the user settled its link by hand. */
+export const ENDED_STATES: AlertRunEntry['state'][] = ['stored', 'duplicate', 'closed', 'failed', 'settled']
 
 /** The outcome of `entry`, or null while it waits or is being added. The one place that splits
  * `failed` by `unclear`, shared by the counts, the filters and the filtered rows. */
@@ -65,6 +71,7 @@ export function outcomeOf(entry: AlertRunEntry): Outcome | null {
     case 'stored':
     case 'duplicate':
     case 'closed':
+    case 'settled':
       return entry.state
     case 'failed':
       return entry.unclear ? 'unclear' : 'unread'

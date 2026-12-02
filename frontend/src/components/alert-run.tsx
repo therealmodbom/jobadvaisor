@@ -1,15 +1,16 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react'
-import { Check, CircleAlert, CircleSlash, Clock, Copy, Info, LoaderCircle } from 'lucide-react'
+import { Check, CircleAlert, CircleSlash, Clock, Copy, Flag, Info, LoaderCircle } from 'lucide-react'
 import { api, ApiError, type AlertRunEntry, type AlertRunState, type PostingPageData } from '@/api'
 import { AttemptList, type ShownAttempt } from '@/components/attempts'
-import { Notice, StartFailed } from '@/components/alert-pick'
+import { Notice, OpenLinksAnchor, StartFailed } from '@/components/alert-pick'
 import { OriginalLink } from '@/components/posting'
 import { Similarity } from '@/components/similarity'
 import { ErrorWithRetry } from '@/components/states'
 import { StoreAsOwn } from '@/components/store-as-own'
 import { Button } from '@/components/ui/button'
 import { PANEL, PASTE_WORDS, ROW, ROW_BUTTON, type RunWords } from '@/lib/alert'
-import { OUTCOMES, outcomeOf, type AlertRun, type Outcome, type RunEntry, type RunRowRef } from '@/lib/alert-run'
+import { ENDED_STATES, OUTCOMES, outcomeOf, type AlertRun, type Outcome, type RunEntry, type RunRowRef } from '@/lib/alert-run'
+import { handMark } from '@/lib/unsettled-links'
 import { cn, isWebUrl } from '@/lib/utils'
 
 /** The run of an alert mail, pasted or read from the mailbox: the state `run` (`useAlertRun`) as
@@ -81,7 +82,7 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
 }) {
   const crashId = useId()
   const runHeadingId = useId()
-  const ended = (entry: AlertRunEntry) => ['stored', 'duplicate', 'closed', 'failed'].includes(entry.state)
+  const ended = (entry: AlertRunEntry) => ENDED_STATES.includes(entry.state)
   const [filter, setFilter] = useState<Outcome | null>(null) // null: „Alle“
   const [pinned, setPinned] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, listed under any filter until it changes
   const [forcedRows, setForcedRows] = useState<ReadonlySet<number>>(new Set()) // rows stored anyway, for the run's whole view
@@ -260,6 +261,9 @@ function labelOf(entry: AlertRunEntry, ended: boolean): { icon: ReactNode; text:
       return { tone: 'text-muted-foreground', text: 'Stelle geschlossen', icon: <CircleSlash className={ICON} aria-hidden="true" /> }
     case 'failed':
       return { tone: 'text-danger', text: entry.unclear ? 'Nicht beurteilbar' : 'Nicht gelesen', icon: <CircleAlert className={ICON} aria-hidden="true" /> }
+    case 'settled':
+      return { tone: 'text-muted-foreground', text: `${entry.settled ? handMark(entry.settled.outcome) : 'Von dir erledigt'}, nicht abgerufen`,
+               icon: <Flag className={ICON} aria-hidden="true" /> }
     case 'running':
       return { text: 'wird abgerufen…', icon: <LoaderCircle className={cn(ICON, 'motion-safe:animate-spin')} aria-hidden="true" /> }
     case 'waiting':
@@ -344,6 +348,7 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
             )}
           </>
         )}
+        {entry.state === 'settled' && <OpenLinksAnchor className="self-start" />}
         {entry.state === 'closed' && (
           <>
             <p className="text-[15px]">Nichts gespeichert.</p>
