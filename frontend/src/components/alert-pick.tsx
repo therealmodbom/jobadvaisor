@@ -5,6 +5,7 @@ import { Badge, OriginalLink } from '@/components/posting'
 import { Button } from '@/components/ui/button'
 import { locked as isLocked, PANEL, ROW, ROW_BUTTON } from '@/lib/alert'
 import type { StartError } from '@/lib/alert-run'
+import { handMark } from '@/lib/unsettled-links'
 import { cn, isWebUrl } from '@/lib/utils'
 
 /** A hint above the pick list, in the muted box of the intake view. */
@@ -58,10 +59,18 @@ export function StartFailed({ error = 'failed', keeps = 'Die Auswahl' }: { error
   )
 }
 
+/** The link „In „Offene Links“ ansehen“ to the source tab where the user can undo a hand outcome.
+ * It sits beside the mark of a hand-settled link: in the pick list, a run's row and the results
+ * of „Anzeige hinzufügen“. */
+export function OpenLinksAnchor({ className }: { className?: string }) {
+  return <a href="#/offene-links" className={cn('text-[15px] text-primary underline', className)}>In „Offene Links“ ansehen</a>
+}
+
 /** One entry of the pick list: a checkbox named by the title, the cleaned link, and what keeps
  * the entry from being picked or preselected (a copy of a link another mail offers names that
- * mail). `id` is the checkbox's ID, unique in the page; the
- * reason below it gets `<id>-why`. */
+ * mail; a link settled by hand shows its mark and the link to „Offene Links“). `id` is the
+ * checkbox's ID, unique in the page; the reason below it gets `<id>-why`. A stored entry shows
+ * „Schon gespeichert“ only, also when its link is settled by hand. */
 export function PickRow({ entry, id, checked, onToggle, onText }: {
   entry: AlertEntry
   id: string
@@ -88,7 +97,18 @@ export function PickRow({ entry, id, checked, onToggle, onText }: {
                className="text-[15px] text-primary underline">Gespeicherte Anzeige ansehen</a>
           </div>
         )}
-        {entry.login_walled && !entry.duplicate && !entry.offered_in && (
+        {entry.settled && !entry.duplicate && (
+          <>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+              <Badge className="bg-muted text-foreground">{handMark(entry.settled.outcome)}</Badge>
+              <OpenLinksAnchor />
+            </div>
+            <span id={why} className="text-sm text-muted-foreground">
+              Von dir erledigt: Der Link wird nicht abgerufen, bis du den Ausgang unter „Offene Links“ rückgängig machst.
+            </span>
+          </>
+        )}
+        {entry.login_walled && !entry.duplicate && !entry.settled && !entry.offered_in && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <Badge className="bg-muted text-foreground">
               <Lock className="size-4" aria-hidden="true" />Seite mit Login-Pflicht
@@ -98,13 +118,13 @@ export function PickRow({ entry, id, checked, onToggle, onText }: {
             </span>
           </div>
         )}
-        {entry.offered_in && !entry.duplicate && !entry.ambiguous && (
+        {entry.offered_in && !entry.duplicate && !entry.settled && !entry.ambiguous && (
           <span id={why} className="text-sm text-muted-foreground">
             Auch in der Mail von {entry.offered_in.sender || 'Unbekannter Absender'}, „{entry.offered_in.subject || 'ohne Betreff'}“.
             Dort auswählbar.
           </span>
         )}
-        {entry.ambiguous && !entry.duplicate && (
+        {entry.ambiguous && !entry.duplicate && !entry.settled && (
           <>
             <Badge className="self-start bg-muted text-foreground">Link nicht eindeutig</Badge>
             <span id={why} className="text-sm text-muted-foreground">

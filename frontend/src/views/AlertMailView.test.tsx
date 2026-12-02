@@ -180,6 +180,57 @@ test('the pick list preselects new entries, marks stored ones and login-walled o
   expect(screen.getByRole('button', { name: '2 Anzeigen hinzufügen' })).toBeEnabled()
 })
 
+test('an entry whose link the user settled by hand is marked, not selected, not selectable and links to „Offene Links“', async () => {
+  stubApi(found([
+    entry(1),
+    entry(2, { settled: { outcome: 'closed' } }),
+    entry(3, { settled: { outcome: 'unreachable' } }),
+    entry(4),
+    entry(5),
+  ]))
+  view()
+  await findStellen()
+  const list = screen.getByRole('list', { name: 'Gefundene Stellen' })
+  const [closed, unreachable] = ['Stelle 2', 'Stelle 3'].map((name) => within(list).getByRole('checkbox', { name }))
+  for (const box of [closed, unreachable]) {
+    expect(box).toBeDisabled()
+    expect(box).not.toBeChecked()
+  }
+  expect(closed).toHaveAccessibleDescription(/Von dir erledigt: Der Link wird nicht abgerufen/)
+  const rowOf = (name: string) => within(list).getByRole('checkbox', { name }).closest('li')!
+  expect(within(rowOf('Stelle 2')).getByText('Von dir als geschlossen markiert')).toBeVisible()
+  expect(within(rowOf('Stelle 3')).getByText('Von dir als nicht erreichbar markiert')).toBeVisible()
+  expect(within(rowOf('Stelle 2')).getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(screen.getByRole('button', { name: '3 Anzeigen hinzufügen' })).toBeEnabled()
+  await userEvent.click(closed) // a click on the disabled box changes nothing
+  expect(screen.getByRole('button', { name: '3 Anzeigen hinzufügen' })).toBeEnabled()
+})
+
+test('a settled entry shows its mark instead of the login-wall, the ambiguity and the other-mail marks', async () => {
+  stubApi(found([
+    entry(1, { settled: { outcome: 'closed' }, login_walled: true, url: 'https://www.xing.com/jobs/x-4711' }),
+    entry(2, { settled: { outcome: 'closed' }, ambiguous: true }),
+    entry(3, { settled: { outcome: 'closed' }, offered_in: { key: 'm1', sender: 'Jobs', subject: 'Neue Stellen' } }),
+  ]))
+  view()
+  await findStellen()
+  expect(screen.queryByText('Seite mit Login-Pflicht')).toBeNull()
+  expect(screen.queryByText('Link nicht eindeutig')).toBeNull()
+  expect(screen.queryByText(/Auch in der Mail von/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Text einfügen' })).toBeNull()
+  expect(screen.getAllByText('Von dir als geschlossen markiert')).toHaveLength(3)
+})
+
+test('an entry that is stored and settled shows „Schon gespeichert“ only', async () => {
+  stubApi(found([entry(1, { duplicate: { posting_id: 'p-1', title: 'Stelle 1' }, settled: { outcome: 'closed' } })]))
+  view()
+  await findStellen()
+  const list = screen.getByRole('list', { name: 'Gefundene Stellen' })
+  expect(within(list).getByText('Schon gespeichert')).toBeVisible()
+  expect(within(list).queryByText(/Von dir als/)).toBeNull()
+  expect(within(list).queryByRole('link', { name: /Offene Links/ })).toBeNull()
+})
+
 test('an entry of the pick list links its address in a new tab, named for the posting, and its checkbox still toggles', async () => {
   stubApi(found([entry(1, { title: 'Data Engineer', url: 'https://jobs.example.com/data-engineer/1' })]))
   view()

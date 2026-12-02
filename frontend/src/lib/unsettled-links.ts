@@ -23,6 +23,10 @@ export type UnsettledLink = {
 /** The German word of a hand outcome, as in „Von dir als geschlossen markiert“. */
 export const HAND_WORDS: Record<HandOutcome, string> = { closed: 'geschlossen', unreachable: 'nicht erreichbar' }
 
+/** „Von dir als geschlossen markiert“: what the app says of a link the user settled by hand, in the
+ * pick list, a run's row and the results of „Anzeige hinzufügen“. */
+export const handMark = (outcome: HandOutcome) => `Von dir als ${HAND_WORDS[outcome]} markiert`
+
 /** What a view knows of the list: not read yet, the rows with `run_id` (the computing alert run,
  * else null), the file unreadable (503, `detail` is the loader's English problem), or the server
  * not answering. */
