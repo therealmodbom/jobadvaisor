@@ -152,7 +152,7 @@ def test_open_links_cover_each_state_and_one_hand_outcome():
 
 
 def test_exactly_one_open_link_is_long_failing():
-    """The demo shows the pill once: 2 tries and a last try 3 days after the link entered the list."""
+    """The demo shows the pill once: 2 tries, the last 3 days after the link entered the list."""
     links = read_unsettled_links(FIXTURE_DIRECTORY).links
     long_failing = [link for link in links if link.settled is None and link.tries >= 2
                     and link.last_tried_at - link.added_at >= timedelta(days=3)]
