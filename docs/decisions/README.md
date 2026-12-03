@@ -30,3 +30,4 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0020 | [Unsettled links kept apart from their mail](0020-unsettled-links-kept-apart-from-their-mail.md) | Accepted |
 | 0021 | [Links added for a text duplicate, recorded apart](0021-links-added-for-a-text-duplicate-recorded-apart.md) | Accepted |
 | 0022 | [Hand outcome kept on the unsettled link's row](0022-hand-outcome-kept-on-the-unsettled-link-row.md) | Accepted |
+| 0023 | [Failed days counted in the browser from stored times](0023-failed-days-counted-in-the-browser-from-stored-times.md) | Accepted |
