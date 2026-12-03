@@ -213,6 +213,10 @@ docker compose pull
 docker compose up -d
 ```
 
+Docker keeps the image of every earlier release, and each one takes several gigabytes. Keep the previous release for a rollback and remove the older ones by tag, for example `docker image rm ghcr.io/therealmodbom/jobadvaisor:v0.1.0`. `docker image ls ghcr.io/therealmodbom/jobadvaisor` lists them.
+
+A `compose.yaml` copied before `init: true` and the `logging` limit were added needs the changed file and the same `docker compose up -d` once; check with `docker inspect -f '{{.HostConfig.Init}}' <container>`, which prints `true`.
+
 A changed `JOBADVAISOR_PORT` needs the same `docker compose up -d`. `docker compose restart` keeps the old port mapping.
 
 The release that adds the backup button needs three one-time steps before `docker compose up -d`. Copy the changed `compose.yaml` together with the new release, create the keys directory as in the first-time setup, and give the data directory to the container's user once, since git run as root on the host may have left root-owned objects in it that the container cannot write:

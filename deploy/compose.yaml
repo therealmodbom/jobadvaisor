@@ -30,6 +30,15 @@ services:
       - /srv/jobadvaisor/state:/state
       # The backup's SSH key and known_hosts file, owned by uid 10001, the key mode 600
       - ${JOBADVAISOR_SSH_DIR:-/srv/jobadvaisor/keys}:/keys:ro
+    # An init process as PID 1 reaps the orphaned children of browser and git subprocesses, which
+    # uvicorn as PID 1 would leave as zombies
+    init: true
+    # Docker keeps container logs forever by default; three files of 10 MB bound them
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     # unless-stopped keeps a deliberate `docker compose stop` stopped across a host reboot
     restart: unless-stopped
     healthcheck:
