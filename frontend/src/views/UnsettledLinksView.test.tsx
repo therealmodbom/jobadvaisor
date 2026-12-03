@@ -679,6 +679,118 @@ test('the tab with a settled row and its section open has no accessibility viola
   expect(await axe(container)).toHaveNoViolations()
 })
 
+// ---- long-failing links ----
+
+/** A long-failing row: two tries, the last 5 days after the link entered the list (or `over`). */
+const longFailing = (n: number, over: Partial<UnsettledLink> = {}) =>
+  link(n, { tries: 2, added_at: '2026-11-28T09:00:00Z', last_tried_at: '2026-12-03T09:00:00Z', ...over })
+const ADVICE = 'Ein weiterer Versuch hilft hier vermutlich nicht. Öffne den Link selbst und erledige ihn von Hand, oder entferne ihn.'
+
+test('a long-failing row shows "Über 9 Tage erfolglos" next to its outcome word, and only that row', async () => {
+  serve([longFailing(1, { added_at: '2026-11-24T09:00:00Z', last_tried_at: '2026-12-03T14:00:00Z' }), link(2, { tries: 2 })])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  const [first, second] = rows()
+  expect(first).toHaveTextContent('Nicht gelesen')
+  expect(within(first).getByText('Über 9 Tage erfolglos')).toBeVisible()
+  expect(within(first).getByText('Über 9 Tage erfolglos').parentElement).toBe(within(first).getByText('Nicht gelesen').parentElement)
+  expect(second).not.toHaveTextContent('erfolglos')
+})
+
+test('the advice on settling a long-failing link by hand shows on that row only', async () => {
+  serve([longFailing(1), link(2)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(rows()[0]).toHaveTextContent(ADVICE)
+  expect(rows()[1]).not.toHaveTextContent('Ein weiterer Versuch hilft hier vermutlich nicht')
+})
+
+test('a long-failing link with an older try comes before a link tried today, each group in the served order', async () => {
+  serve([link(1, { last_tried_at: '2026-12-03T08:05:00Z' }), longFailing(2, { last_tried_at: '2026-12-02T09:00:00Z' }),
+         link(3), longFailing(4)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(rows().map((row) => /Stelle \d/.exec(row.textContent!)![0])).toEqual(['Stelle 2', 'Stelle 4', 'Stelle 1', 'Stelle 3'])
+})
+
+test('a long-failing link a run still has to fetch shows "Wartet", the pill and the advice', async () => {
+  serve([longFailing(1, { state: 'waiting', in_run: true })], 'r1')
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(rows()[0]).toHaveTextContent('Wartet')
+  expect(rows()[0]).toHaveTextContent('Über 5 Tage erfolglos')
+  expect(rows()[0]).toHaveTextContent(ADVICE)
+})
+
+test('a long-failing link settled by hand shows no pill in the section, and the undo shows it long-failing again', async () => {
+  const list = [longFailing(1)]
+  serve(list)
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{Enter}')
+  await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links · 1 von dir erledigt' })
+  await userEvent.click(sectionSummary(1))
+  expect(settledRows()[0]).not.toHaveTextContent('erfolglos')
+  expect(settledRows()[0]).not.toHaveTextContent('Ein weiterer Versuch')
+  await userEvent.click(within(settledRows()[0]).getByRole('button', { name: 'Rückgängig' }))
+  await screen.findByRole('heading', { level: 2, name: '1 offener Link, zum Entscheiden' })
+  expect(rows()[0]).toHaveTextContent('Über 5 Tage erfolglos')
+  expect(rows()[0]).toHaveTextContent(ADVICE)
+})
+
+test('"Alle erneut versuchen" sends the open links in the served order, a long-failing one among them', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const list = [link(1), longFailing(2), link(3)]
+  const calls = serve(list, null, {
+    'POST /alert-mails/runs': { status: 202, body: { run_id: 'r1' } },
+    'GET /alert-mails/runs/r1': { body: runOf(list, { 0: 'running' }) },
+  })
+  render(<App />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Alle erneut versuchen (3)' }))
+  await screen.findByRole('button', { name: 'Lauf abbrechen' })
+  const start = calls.find((call) => call.method === 'POST' && call.path === '/alert-mails/runs')!
+  expect((start.body as { entries: { url: string }[] }).entries.map((entry) => entry.url))
+    .toEqual(list.map((item) => item.url))
+})
+
+test('the head adds the long-failing links: "4 offene Links, 2 davon zum Entscheiden · 1 von dir erledigt"', async () => {
+  serve([link(1), longFailing(2), longFailing(3), link(4), longFailing(5, { settled: handAt('closed', OLDER) })])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 2, name: '4 offene Links, 2 davon zum Entscheiden · 1 von dir erledigt' })).toBeVisible()
+})
+
+test('a single open link that is long-failing reads "1 offener Link, zum Entscheiden"', async () => {
+  serve([longFailing(1)])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 2, name: '1 offener Link, zum Entscheiden' })).toBeVisible()
+})
+
+test('without a long-failing link the head names the open links only', async () => {
+  serve([link(1), link(2, { tries: 2 }), link(3)])
+  render(<App />)
+  const heading = await screen.findByRole('heading', { level: 2, name: '3 offene Links' })
+  expect(heading).not.toHaveTextContent('zum Entscheiden')
+})
+
+test('removing the first long-failing row focuses the next row of the sorted list', async () => {
+  serve([link(1), longFailing(2), longFailing(3)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(rows()[0]).toHaveTextContent('Stelle 2')
+  await userEvent.click(within(rows()[0]).getByRole('button', { name: 'Entfernen' }))
+  await screen.findByRole('heading', { level: 2, name: '2 offene Links, 1 davon zum Entscheiden' })
+  expect(rows()[0]).toHaveTextContent('Stelle 3')
+  expect(within(rows()[0]).getByRole('button', { name: 'Entfernen' })).toHaveFocus()
+})
+
+test('the tab with a long-failing row has no accessibility violations', async () => {
+  serve([longFailing(1), link(2)])
+  const { container } = render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(await axe(container)).toHaveNoViolations()
+})
+
 test('the tab has no accessibility violations', async () => {
   serve([link(1), link(2, { state: 'unclear' }), link(3, { state: 'not_reached', tries: 0, last_tried_at: null, attempts: [] })])
   const { container } = render(<App />)
