@@ -131,7 +131,8 @@ POLICY_PACK = PolicyPack.model_validate({
 
 LINKS_AT = datetime(2026, 5, 26, 8, 0, tzinfo=UTC)  # after the last posting was added
 # The links alert runs could not settle: one per state a failed or unfinished run leaves, plus
-# one the user set to closed by hand. Their hosts do not resolve, so the fetch ladder fails on a
+# one the user set to closed by hand. The "unclear" one is long-failing (2 tries, last try 4 days
+# after it entered the list). Their hosts do not resolve, so the fetch ladder fails on a
 # retry and the intake loop then runs with the model, as for any link the ladder cannot read.
 UNSETTLED_LINKS = UnsettledLinks(schema_version="1", links=[
     UnsettledLink(
@@ -141,7 +142,7 @@ UNSETTLED_LINKS = UnsettledLinks(schema_version="1", links=[
                   UnsettledAttempt(step="rendered", outcome="timeout")]),
     UnsettledLink(
         url="https://careers.example.org/birch/202", title="Flutter Developer · Demo Co. Birch",
-        source="paste", state="unclear", tries=2, added_at=LINKS_AT - timedelta(days=2),
+        source="paste", state="unclear", tries=2, added_at=LINKS_AT - timedelta(days=4),
         last_tried_at=LINKS_AT, reason="Seite ohne Anzeigentext"),
     UnsettledLink(
         url="https://jobs.example.com/alerts/203", title="iOS Developer · Demo Co. Cedar",
