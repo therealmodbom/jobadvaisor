@@ -1336,10 +1336,10 @@ A link settled by hand SHALL NOT show as long-failing. An undo of its hand outco
 - **THEN** the link is back in the open list as long-failing
 
 ### Requirement: Long-failing as a hint only
-Showing a link as long-failing SHALL NOT change what happens to the link. The link SHALL stay open until a run settles it, the user settles it by hand or the user removes it, and „Alle erneut versuchen“ SHALL send it like every other open link.
+Showing a link as long-failing SHALL NOT change what happens to the link. The link SHALL stay open until a run settles it, the user settles it by hand or the user removes it, and „Alle erneut versuchen“ SHALL treat it like every other open link: the run takes the open links in the order the list serves them, up to its cap of 1000 links.
 
 #### Scenario: Retry with a long-failing link
-- **WHEN** the open list holds a long-failing link and the user starts „Alle erneut versuchen“
+- **WHEN** the open list holds 3 links, one of them long-failing, and the user starts „Alle erneut versuchen“
 - **THEN** the run takes the long-failing link with the other open links
 
 #### Scenario: Long-failing link in a run
