@@ -213,7 +213,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Docker keeps the image of every earlier release, and each one takes several gigabytes. Keep the previous release for a rollback and remove the older ones by tag, for example `docker image rm ghcr.io/therealmodbom/jobadvaisor:v0.1.0`. `docker image ls ghcr.io/therealmodbom/jobadvaisor` lists them.
+Docker keeps the image of every earlier release, and over many releases they add up to tens of gigabytes. Keep the previous release for a rollback and remove the older ones by tag, for example `docker image rm ghcr.io/therealmodbom/jobadvaisor:v0.1.0`. `docker image ls ghcr.io/therealmodbom/jobadvaisor` lists them.
 
 A `compose.yaml` copied before `init: true` and the `logging` limit were added needs the changed file and the same `docker compose up -d` once; check with `docker inspect -f '{{.HostConfig.Init}}' <container>`, which prints `true`.
 
