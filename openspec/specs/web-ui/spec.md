@@ -1291,7 +1291,7 @@ Each row of „Von dir erledigt“ SHALL offer „Rückgängig“, which SHALL m
 - **THEN** each row's „Rückgängig“ spans the width below its text
 
 ### Requirement: Head of the unsettled links tab
-The head of „Offene Links“ SHALL name both counts, as in „3 offene Links · 2 von dir erledigt“, while links are settled by hand. Its second part SHALL be a control that opens the section „Von dir erledigt“ and scrolls to it. The head SHALL name the open links only when no link is settled by hand. The head SHALL add the number of marked links to the open count, as in „4 offene Links, 2 davon zum Entscheiden“, while at least one open link is marked.
+The head of „Offene Links“ SHALL name both counts, as in „3 offene Links · 2 von dir erledigt“, while links are settled by hand. Its second part SHALL be a control that opens the section „Von dir erledigt“ and scrolls to it. The head SHALL name the open links only when no link is settled by hand. The head SHALL add the number of marked links to the open count, as in „4 offene Links, 2 davon zum Entscheiden“, while at least one open link is marked, and SHALL read „1 offener Link, zum Entscheiden“ for a single open link that is marked.
 
 #### Scenario: Jump to the section
 - **WHEN** the head reads „3 offene Links · 2 von dir erledigt“ and the user follows its second part
@@ -1311,39 +1311,40 @@ The head of „Offene Links“ SHALL name both counts, as in „3 offene Links �
 
 #### Scenario: One marked link
 - **WHEN** the list holds one open link, and it is marked
-- **THEN** the head reads „1 offener Link, 1 davon zum Entscheiden“
+- **THEN** the head reads „1 offener Link, zum Entscheiden“
 
-### Requirement: Link marked after failures on several days
-„Offene Links“ SHALL mark an open link whose recorded failed tries fall on at least 3 different calendar days. Several failed tries on one calendar day SHALL count as one day.
+### Requirement: Link marked after failing over several days
+„Offene Links“ SHALL mark an open link that failed in at least 2 tries and whose last try lies at least 3 days (72 hours) after the time the link entered the list. The time until now SHALL NOT count, so a link marks itself only with a new failed try.
 
-#### Scenario: Three days
-- **WHEN** an open link failed on 24, 27 and 30 November
+#### Scenario: Two tries far apart
+- **WHEN** a link entered the list two years ago with a failed try and fails again today
 - **THEN** its row carries the mark
 
-#### Scenario: Several tries on two days
-- **WHEN** an open link failed twice on 1 December and once on 2 December
+#### Scenario: Daily tries
+- **WHEN** a link entered the list on 1 December at 10:00 with a failed try and failed again on 2, 3 and 4 December, each at 10:00
+- **THEN** its row carries no mark after the try of 3 December and carries the mark after the try of 4 December
+
+#### Scenario: One old failure
+- **WHEN** a link failed in one try four weeks ago and was not tried since
+- **THEN** its row carries no mark
+
+#### Scenario: Two tries on one day
+- **WHEN** a link entered the list today and failed in two tries today
 - **THEN** its row carries no mark
 
 #### Scenario: Marked link in a run
 - **WHEN** a run takes a marked link and still has to fetch it
 - **THEN** its row shows „Wartet“ and keeps the mark
 
-### Requirement: Calendar day of a failed try
-The app SHALL count a failed try on its calendar day in the browser's time zone, the zone of every date on the row.
-
-#### Scenario: Days in the browser's time zone
-- **WHEN** a browser in Berlin shows a link that failed at 23:30 UTC on 1 December and at 08:00 UTC on 2 and 3 December
-- **THEN** the row counts 2 and 3 December once each and carries no mark
-
 ### Requirement: Mark only on an open link
-A link settled by hand SHALL carry no mark. An undo of its hand outcome SHALL bring the mark back, since the link keeps its failed tries.
+A link settled by hand SHALL carry no mark. An undo of its hand outcome SHALL bring the mark back, since the link keeps its tries and dates.
 
 #### Scenario: Settled by hand
 - **WHEN** the user settles a marked link by hand
 - **THEN** its row in „Von dir erledigt“ carries no mark
 
 #### Scenario: Hand outcome undone
-- **WHEN** the user undoes the hand outcome of a link that failed on three days
+- **WHEN** the user undoes the hand outcome of a link that failed in two tries five days apart
 - **THEN** the link is back in the open list with the mark
 
 ### Requirement: Mark as a hint only
@@ -1354,11 +1355,11 @@ The mark SHALL NOT change what happens to the link. The link SHALL stay open unt
 - **THEN** the run takes the marked link with the other open links
 
 ### Requirement: Words of the mark
-A marked row SHALL show „An n Tagen fehlgeschlagen“ with a calendar icon next to its outcome word, n the number of days. The mark SHALL be text in the row's neutral colour, not a colour alone.
+A marked row SHALL show „Über n Tage erfolglos“ with a calendar icon next to its outcome word, n the whole days between the time the link entered the list and its last try. The mark SHALL be text in the row's neutral colour, not a colour alone.
 
-#### Scenario: Four days
-- **WHEN** an open link failed on four calendar days
-- **THEN** its row shows „An 4 Tagen fehlgeschlagen“ next to its outcome word
+#### Scenario: Nine days
+- **WHEN** a marked link entered the list on 24 November at 09:00 and was last tried on 3 December at 14:00
+- **THEN** its row shows „Über 9 Tage erfolglos“ next to its outcome word
 
 ### Requirement: Advice on a marked row
 A marked row SHALL say „Ein weiterer Versuch hilft hier vermutlich nicht. Öffne den Link selbst und erledige ihn von Hand, oder entferne ihn.“ below its outcome texts.
