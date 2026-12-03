@@ -27,7 +27,7 @@ from test_triage_graph import POLICY_PACK, Harness
 
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
-from jobadvaisor.data.writer import read_mailbox, read_unsettled_links
+from jobadvaisor.data.writer import read_mailbox, read_unsettled_links, update_unsettled_links
 from jobadvaisor.intake.alert_runs import AlertRuns
 from jobadvaisor.intake.fetch import FetchError
 from jobadvaisor.intake.fetch import Page as FetchedPage
@@ -426,6 +426,48 @@ def test_the_next_check_does_not_offer_the_mail_of_the_disputed_link_and_the_lis
     expect(row.get_by_role("button", name="Erneut versuchen")).to_be_enabled()
     expect(row.get_by_role("button", name="Entfernen")).to_be_enabled()
     assert fake.violations == []
+
+
+def test_a_link_that_failed_twice_over_four_days_shows_the_pill_the_advice_and_the_head(
+        page, data_root):
+    """The run left the row with one try. Written as two tries with the link in the list 4 days
+    before its last try, the row shows „Über 4 Tage erfolglos“, the advice and the head's
+    „zum Entscheiden“; at a phone's width the pill stays inside the row. The row is restored
+    afterwards, since later tests assert its tries."""
+    (original,) = read_unsettled_links(data_root).links
+
+    def write(link) -> None:
+        update_unsettled_links(data_root, lambda current: current.model_copy(
+            update={"links": [link]}))
+
+    write(original.model_copy(update={
+        "tries": 2, "added_at": original.last_tried_at - timedelta(days=4)}))
+    try:
+        page.reload()
+        expect(page.get_by_role("heading", name="1 offener Link, zum Entscheiden", exact=True)
+               ).to_be_visible()
+        row = page.get_by_role("list", name="Offene Links").locator("> li").first
+        pill = row.get_by_text("Über 4 Tage erfolglos", exact=True)
+        expect(pill).to_be_visible()
+        expect(row.get_by_text("Ein weiterer Versuch hilft hier vermutlich nicht. Öffne den Link "
+                               "selbst und erledige ihn von Hand, oder entferne ihn.")
+               ).to_be_visible()
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        try:
+            page.wait_for_function("document.getAnimations().length === 0")
+            outer, found = box(row), box(pill)
+            assert found["x"] >= outer["x"] - 1  # the pill stays inside the row
+            assert found["x"] + found["width"] <= outer["x"] + outer["width"] + 1
+            assert page.evaluate(  # the page does not scroll sideways
+                "document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+        finally:
+            page.set_viewport_size({"width": 1280, "height": 720})
+    finally:
+        write(original)
+        page.reload()
+    expect(page.get_by_role("heading", name="1 offener Link", exact=True)).to_be_visible()
+    expect(page.get_by_text("Über 4 Tage erfolglos")).to_have_count(0)
 
 
 def box(locator) -> dict:

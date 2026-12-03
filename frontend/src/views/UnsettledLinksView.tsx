@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Ban, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
+import { Ban, CalendarX, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { api, ApiError, type HandOutcome } from '@/api'
 import { Notice, StartFailed, UNREADABLE_LIST_FILE } from '@/components/alert-pick'
@@ -11,7 +11,7 @@ import { WhyDisabled } from '@/components/why'
 import { PANEL, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { whenLabel } from '@/lib/german'
-import { HAND_WORDS, isUnreadable, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
+import { daysInList, HAND_WORDS, isLongFailing, isUnreadable, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 /** The outcome word of a row, its tone and icon. Capitalised like every outcome word of the list;
@@ -69,8 +69,14 @@ const BUSY_REASON = 'Gerade rechnet ein Lauf. Danach kannst du die Links erneut 
  * once; the row then moves into the section „Von dir erledigt (n)“ below the open list (a
  * `<details>`, closed at first, with „Rückgängig“ per row). The head names both counts, the
  * second part opens the section. Both changes are announced, and the focus follows (`FocusGoal`).
- * „Alle erneut versuchen“ takes the open rows only. `onText` and `onPdf` switch the intake view
- * to the other sources, for an entry of the retry run that could not be read. */
+ * „Alle erneut versuchen“ takes the open rows only, in the order the list serves them.
+ *
+ * The open list shows the long-failing links (`isLongFailing`) first, then the others, each group
+ * in the served order; the rows, the focus moves and the head's count come from that one sorted
+ * array. The head adds „, n davon zum Entscheiden“ (a single open link: „, zum Entscheiden“). A
+ * long-failing link is a hint only: nothing about its retry or removal changes. `onText` and
+ * `onPdf` switch the intake view to the other sources, for an entry of the retry run that could
+ * not be read. */
 export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledState; onText: () => void; onPdf: () => void }) {
   const run = useAlertRun(retryRuns)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -126,10 +132,13 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
     )
   }
 
-  const open = state.links.filter((link) => link.settled === null)
+  const served = state.links.filter((link) => link.settled === null)
+  const first = served.filter(isLongFailing)
+  const open = [...first, ...served.filter((link) => !isLongFailing(link))]
+  const longFailing = first.length
   const settled = state.links.filter((link): link is SettledLink => link.settled !== null)
   const busy = state.runId !== null || run.starting
-  const retried = open.slice(0, MAX_RETRY)
+  const retried = served.slice(0, MAX_RETRY)
 
   /** Runs `request` for `link` at once, without a confirm step: no posting or mail changes.
    * `done` is announced; a link that is gone already (404) counts as done, the focus still moves to
@@ -202,6 +211,7 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
         <div className="min-w-0 flex-[1_1_360px]">
           <h2 id="unsettled-title" ref={headingRef} tabIndex={-1} className="text-lg font-bold">
             {open.length === 0 ? 'Keine offenen Links' : open.length === 1 ? '1 offener Link' : `${open.length} offene Links`}
+            {longFailing > 0 && (open.length === 1 ? ', zum Entscheiden' : `, ${longFailing} davon zum Entscheiden`)}
             {settled.length > 0 && (
               <>
                 {' · '}
@@ -261,7 +271,9 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 }
 
 /** One unsettled link: its outcome, title, link, the meta line (source, runs, since when, last try),
- * what the outcome means where it needs a word, and the attempts of the last try. `busy` (an
+ * what the outcome means where it needs a word, and the attempts of the last try. A long-failing
+ * row (`isLongFailing`) adds the pill „Über n Tage erfolglos“ beside the outcome word and, before
+ * the attempts, the advice to settle the link by hand, also while the row is `in_run`. `busy` (an
  * alert run computes) disables „Erneut versuchen“, and „Entfernen“ and „Von Hand erledigen“ too
  * for a row the run still has to fetch, with one info icon that says why (its label names one
  * button or all three); `removeRef` and `settleRef` hand those buttons to the list, for the focus
@@ -276,6 +288,7 @@ function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle
   onSettle: (outcome: HandOutcome) => void
 }) {
   const whyId = useId()
+  const longFailing = isLongFailing(link)
   const { text, tone, Icon } = LABELS[link.state]
   const runs = link.tries === 0 ? 'noch in keinem Lauf abgerufen'
     : link.tries === 1 ? 'in 1 Lauf abgerufen' : `in ${link.tries} Läufen abgerufen`
@@ -288,8 +301,15 @@ function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle
   return (
     <li className={cn(ROW, 'max-sm:flex-col', link.state === 'waiting' && 'bg-background')}>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <span className={cn('inline-flex items-center gap-1.5 font-bold', tone)}>
-          <Icon className="size-4" aria-hidden="true" />{text}
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={cn('inline-flex items-center gap-1.5 font-bold', tone)}>
+            <Icon className="size-4" aria-hidden="true" />{text}
+          </span>
+          {longFailing && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-foreground/30 px-2.5 text-[13px] font-bold">
+              <CalendarX className="size-3.5" aria-hidden="true" />{`Über ${daysInList(link)} Tage erfolglos`}
+            </span>
+          )}
         </span>
         <span className="font-bold">{link.title}</span>
         <OriginalLink url={link.url} label={link.url} name={link.title} className="self-start font-mono text-sm" />
@@ -305,6 +325,12 @@ function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle
         )}
         {link.state === 'not_reached' && link.tries === 0 && (
           <p className="text-[15px]">Der Lauf wurde beendet, bevor er diesen Link erreicht hat.</p>
+        )}
+        {longFailing && (
+          <p className="text-[15px]">
+            Ein weiterer Versuch hilft hier vermutlich nicht. Öffne den Link selbst und erledige ihn von Hand, oder
+            entferne ihn.
+          </p>
         )}
         <AttemptDetails attempts={link.attempts} />
       </div>

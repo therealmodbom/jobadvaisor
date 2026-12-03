@@ -4,7 +4,7 @@ import type { AlertRunState } from '@/api'
 import { stubApi } from '@/test-api'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { POLL_MS } from '@/lib/run'
-import { countOf, LIST_POLL_MS, notifyUnsettledLinks, useUnsettledLinks, type UnsettledLink } from '@/lib/unsettled-links'
+import { countOf, daysInList, isLongFailing, LIST_POLL_MS, notifyUnsettledLinks, useUnsettledLinks, type UnsettledLink } from '@/lib/unsettled-links'
 
 const link = (n: number, over: Partial<UnsettledLink> = {}): UnsettledLink => ({
   url: `https://jobs.example.com/${n}`, title: `Stelle ${n}`, source: 'mailbox', state: 'unread', tries: 1,
@@ -229,4 +229,43 @@ test('a stored-anyway run of a mailbox run sends the source, any other start sen
   const paste = renderHook(() => useAlertRun(store))
   await act(async () => { await paste.result.current.start(entries) })
   expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ entries })
+})
+
+// ---- long-failing links ----
+
+/** A row entered at `added` with `tries` failed tries, the last at `last`. */
+const failing = (added: string, last: string | null, tries: number, over: Partial<UnsettledLink> = {}) =>
+  link(1, { added_at: added, last_tried_at: last, tries, ...over })
+
+test('two tries two years apart: long-failing', () => {
+  expect(isLongFailing(failing('2024-12-03T09:00:00Z', '2026-12-03T09:00:00Z', 2))).toBe(true)
+})
+
+test('daily tries: not long-failing after 2 days, 71 hours, long-failing from 72 hours', () => {
+  const added = '2026-12-01T10:00:00Z'
+  expect(isLongFailing(failing(added, '2026-12-03T10:00:00Z', 3))).toBe(false)
+  expect(isLongFailing(failing(added, '2026-12-04T09:00:00Z', 4))).toBe(false)
+  expect(daysInList(failing(added, '2026-12-04T09:00:00Z', 4))).toBe(2)
+  expect(isLongFailing(failing(added, '2026-12-04T10:00:00Z', 4))).toBe(true)
+})
+
+test('one old failure is not long-failing, and neither are two tries on one day', () => {
+  expect(isLongFailing(failing('2026-11-05T08:00:00Z', '2026-11-05T08:05:00Z', 1))).toBe(false)
+  expect(isLongFailing(failing('2026-12-03T08:00:00Z', '2026-12-03T18:00:00Z', 2))).toBe(false)
+})
+
+test('a row without a try or with a single try is not long-failing, whatever its age', () => {
+  expect(isLongFailing(failing('2026-11-05T08:00:00Z', null, 0, { state: 'not_reached' }))).toBe(false)
+  expect(isLongFailing(failing('2026-11-05T08:00:00Z', '2026-12-03T08:00:00Z', 1))).toBe(false)
+})
+
+test('a row settled by hand is not long-failing', () => {
+  const row = failing('2026-11-28T08:00:00Z', '2026-12-03T08:00:00Z', 2)
+  expect(isLongFailing(row)).toBe(true)
+  expect(isLongFailing({ ...row, settled: settledAt() })).toBe(false)
+})
+
+test('daysInList counts the whole days from entry to the last try, 0 without a try', () => {
+  expect(daysInList(failing('2026-11-24T09:00:00Z', '2026-12-03T14:00:00Z', 2))).toBe(9)
+  expect(daysInList(failing('2026-11-24T09:00:00Z', null, 0))).toBe(0)
 })
