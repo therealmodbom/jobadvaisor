@@ -74,8 +74,9 @@ const BUSY_REASON = 'Gerade rechnet ein Lauf. Danach kannst du die Links erneut 
  * The open list shows the long-failing links (`isLongFailing`) first, then the others, each group
  * in the served order; the rows, the focus moves and the head's count come from that one sorted
  * array. The head adds „, n davon zum Entscheiden“ (a single open link: „, zum Entscheiden“). A
- * long-failing link is a hint only: nothing about its retry or removal changes. `onText` and `onPdf` switch the intake view
- * to the other sources, for an entry of the retry run that could not be read. */
+ * long-failing link is a hint only: nothing about its retry or removal changes. `onText` and
+ * `onPdf` switch the intake view to the other sources, for an entry of the retry run that could
+ * not be read. */
 export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledState; onText: () => void; onPdf: () => void }) {
   const run = useAlertRun(retryRuns)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -132,8 +133,9 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
   }
 
   const served = state.links.filter((link) => link.settled === null)
-  const open = [...served.filter(isLongFailing), ...served.filter((link) => !isLongFailing(link))]
-  const longFailing = open.filter(isLongFailing).length
+  const first = served.filter(isLongFailing)
+  const open = [...first, ...served.filter((link) => !isLongFailing(link))]
+  const longFailing = first.length
   const settled = state.links.filter((link): link is SettledLink => link.settled !== null)
   const busy = state.runId !== null || run.starting
   const retried = served.slice(0, MAX_RETRY)

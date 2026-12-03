@@ -693,7 +693,12 @@ test('a long-failing row shows "Über 9 Tage erfolglos" next to its outcome word
   const [first, second] = rows()
   expect(first).toHaveTextContent('Nicht gelesen')
   expect(within(first).getByText('Über 9 Tage erfolglos')).toBeVisible()
-  expect(within(first).getByText('Über 9 Tage erfolglos').parentElement).toBe(within(first).getByText('Nicht gelesen').parentElement)
+  const pill = within(first).getByText('Über 9 Tage erfolglos')
+  expect(pill.parentElement).toBe(within(first).getByText('Nicht gelesen').parentElement)
+  // A calendar icon, and the text in the row's neutral colour: no tone class on the pill or its wrapper (the outcome word has one).
+  expect(pill.querySelector('svg')).not.toBeNull()
+  expect(pill.className).not.toMatch(/\btext-(danger|muted-foreground)\b/)
+  expect(pill.parentElement!.className).not.toMatch(/\btext-(danger|muted-foreground)\b/)
   expect(second).not.toHaveTextContent('erfolglos')
 })
 
@@ -773,15 +778,27 @@ test('without a long-failing link the head names the open links only', async () 
   expect(heading).not.toHaveTextContent('zum Entscheiden')
 })
 
+// Served [1, 2, 3] sorts to [1, 3, 2]: the row after Stelle 1 is Stelle 3 in the sorted list, Stelle 2 in the served one.
 test('removing the first long-failing row focuses the next row of the sorted list', async () => {
-  serve([link(1), longFailing(2), longFailing(3)])
+  serve([longFailing(1), link(2), longFailing(3)])
   render(<App />)
   await screen.findByRole('list', { name: 'Offene Links' })
-  expect(rows()[0]).toHaveTextContent('Stelle 2')
+  expect(rows().map((row) => /Stelle \d/.exec(row.textContent!)![0])).toEqual(['Stelle 1', 'Stelle 3', 'Stelle 2'])
   await userEvent.click(within(rows()[0]).getByRole('button', { name: 'Entfernen' }))
   await screen.findByRole('heading', { level: 2, name: '2 offene Links, 1 davon zum Entscheiden' })
   expect(rows()[0]).toHaveTextContent('Stelle 3')
   expect(within(rows()[0]).getByRole('button', { name: 'Entfernen' })).toHaveFocus()
+})
+
+test('setting the first long-failing row by hand focuses the next row of the sorted list', async () => {
+  serve([longFailing(1), link(2), longFailing(3)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await openSettleMenu(rows()[0])
+  await userEvent.keyboard('{Enter}')
+  await screen.findByRole('heading', { level: 2, name: '2 offene Links, 1 davon zum Entscheiden · 1 von dir erledigt' })
+  expect(rows()[0]).toHaveTextContent('Stelle 3')
+  expect(within(rows()[0]).getByRole('button', { name: 'Von Hand erledigen' })).toHaveFocus()
 })
 
 test('the tab with a long-failing row has no accessibility violations', async () => {
