@@ -6,7 +6,7 @@ See proposal.md (Why). `GET /unsettled-links` serves each row of `unsettled-link
 
 `UnsettledLinksView` (`views/UnsettledLinksView.tsx`) splits the rows into `open` and `settled`. Its focus moves after a removal or a hand outcome go to `open[index + 1]`. „Alle erneut versuchen“ sends `open.slice(0, MAX_RETRY)`. `lib/unsettled-links.ts` already exports `handMark` for the mark of a hand-settled link, so this change names its state „long-failing“, not „marked“.
 
-Why the app judges a link by its time in the list and its tries: [ADR 0023](../../../docs/decisions/0023-long-failing-link-judged-by-time-in-the-list-and-tries.md).
+Why the app judges a link by its time in the list and its tries: [ADR 0023](../../../../docs/decisions/0023-long-failing-link-judged-by-time-in-the-list-and-tries.md).
 
 ## Goals / Non-Goals
 
