@@ -7,7 +7,7 @@
 
 ## 1. Frontend (D1, D2)
 
-- [ ] 1.1 `lib/unsettled-links.ts`: `LONG_FAILING_TRIES`, `LONG_FAILING_DAYS`, `daysInList`, `isLongFailing` (D1), with docstrings. Test first: the web-ui scenarios „Two tries far apart“, „Daily tries“ (also 71 hours: not long-failing), „One old failure“ and „Two tries on one day“ on `isLongFailing`, a settled row not long-failing, and `daysInList` of the scenario „Nine days“
+- [x] 1.1 `lib/unsettled-links.ts`: `LONG_FAILING_TRIES`, `LONG_FAILING_DAYS`, `daysInList`, `isLongFailing` (D1), with docstrings. Test first: the web-ui scenarios „Two tries far apart“, „Daily tries“ (also 71 hours: not long-failing), „One old failure“ and „Two tries on one day“ on `isLongFailing`, a settled row not long-failing, and `daysInList` of the scenario „Nine days“
 - [ ] 1.2 `UnsettledLinksView`: the sorted `open` array used for rendering and focus moves, „Alle erneut versuchen“ in the served order, the pill and the advice in `LinkRow`, the head's long-failing count (D2); update the `UnsettledLinksView` and `LinkRow` docstrings. Test first: the web-ui scenarios „Nine days“, „Advice shown“, „Long-failing link with an older try“, „Long-failing link in a run“, „Settled by hand“, „Hand outcome undone“, „Retry with a long-failing link“, „Long-failing links in the head“, „One long-failing link“ and „No long-failing link“; after removing the first long-failing row the focus goes to the next row of the sorted list; „Alle erneut versuchen“ sends the rows in the served order
 
 ## 2. Demo persona and whole-change checks

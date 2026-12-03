@@ -20,6 +20,26 @@ export type UnsettledLink = {
   in_run: boolean
 }
 
+/** The failed tries from which an open link counts as long-failing. */
+export const LONG_FAILING_TRIES = 2
+
+/** The whole days between entering the list and the last try from which an open link counts as long-failing. */
+export const LONG_FAILING_DAYS = 3
+
+/** The whole days between `added_at` and `last_tried_at` of `link` (the time until now does not count),
+ * or 0 for a link without a try. The difference of two instants needs no time zone. */
+export function daysInList(link: UnsettledLink): number {
+  if (!link.last_tried_at) return 0
+  return Math.floor((Date.parse(link.last_tried_at) - Date.parse(link.added_at)) / 86_400_000)
+}
+
+/** Whether `link` is open (not settled by hand), failed in at least `LONG_FAILING_TRIES` tries and
+ * had its last try at least `LONG_FAILING_DAYS` after it entered the list. A hint only: it changes
+ * nothing about what happens to the link. */
+export function isLongFailing(link: UnsettledLink): boolean {
+  return !link.settled && link.tries >= LONG_FAILING_TRIES && daysInList(link) >= LONG_FAILING_DAYS
+}
+
 /** The German word of a hand outcome, as in „Von dir als geschlossen markiert“. */
 export const HAND_WORDS: Record<HandOutcome, string> = { closed: 'geschlossen', unreachable: 'nicht erreichbar' }
 
