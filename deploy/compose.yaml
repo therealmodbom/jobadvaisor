@@ -33,7 +33,8 @@ services:
     # An init process as PID 1 reaps the orphaned children of browser and git subprocesses, which
     # uvicorn as PID 1 would leave as zombies
     init: true
-    # Docker keeps container logs forever by default; three files of 10 MB bound them
+    # Docker's json-file log driver has no size limit by default; three files of 10 MB bound the
+    # container's log
     logging:
       driver: json-file
       options:

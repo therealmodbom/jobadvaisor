@@ -213,11 +213,11 @@ docker compose pull
 docker compose up -d
 ```
 
-Docker keeps the image of every earlier release, and over many releases they add up to tens of gigabytes. Keep the previous release for a rollback and remove the older ones by tag, for example `docker image rm ghcr.io/therealmodbom/jobadvaisor:v0.1.0`. `docker image ls ghcr.io/therealmodbom/jobadvaisor` lists them.
-
-A `compose.yaml` copied before `init: true` and the `logging` limit were added needs the changed file and the same `docker compose up -d` once; check with `docker inspect -f '{{.HostConfig.Init}}' <container>`, which prints `true`.
+Docker keeps the image of every release the server ran, and these images add up to tens of gigabytes over many releases. `docker image ls ghcr.io/therealmodbom/jobadvaisor` lists them. Keep the previous release, so that setting `JOBADVAISOR_TAG` back to it and running `docker compose up -d` rolls back. Remove the older ones by tag, for example `docker image rm ghcr.io/therealmodbom/jobadvaisor:v0.1.0`, or by image ID where the list shows no tag.
 
 A changed `JOBADVAISOR_PORT` needs the same `docker compose up -d`. `docker compose restart` keeps the old port mapping.
+
+A server set up before `deploy/compose.yaml` had `init: true` and the `logging` limit needs one step once: copy the changed `compose.yaml` over the server's and run the same `docker compose up -d`. A file from before the backup button or the healthcheck also needs the steps below and a release that has `/health`. `docker inspect -f '{{.HostConfig.Init}} {{.HostConfig.LogConfig}}' "$(docker compose ps -q jobadvaisor)"` then prints `true {json-file map[max-file:3 max-size:10m]}`.
 
 The release that adds the backup button needs three one-time steps before `docker compose up -d`. Copy the changed `compose.yaml` together with the new release, create the keys directory as in the first-time setup, and give the data directory to the container's user once, since git run as root on the host may have left root-owned objects in it that the container cannot write:
 
