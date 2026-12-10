@@ -31,4 +31,3 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0021 | [Links added for a text duplicate, recorded apart](0021-links-added-for-a-text-duplicate-recorded-apart.md) | Accepted |
 | 0022 | [Hand outcome kept on the unsettled link's row](0022-hand-outcome-kept-on-the-unsettled-link-row.md) | Accepted |
 | 0023 | [Long-failing link judged by its time in the list and its tries](0023-long-failing-link-judged-by-time-in-the-list-and-tries.md) | Accepted |
-| 0024 | [Schema version kept when a value set widens](0024-schema-version-kept-when-a-value-set-widens.md) | Accepted |

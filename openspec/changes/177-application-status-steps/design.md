@@ -9,8 +9,6 @@ See proposal.md (Why). The status values `open | applied | done` are spelled out
 
 `GET /pool` serves the rows of `rank(..., ALL_STATUSES)`. A posting whose status is not in `ALL_STATUSES` would silently drop out of the pool. The keyboard shortcuts of the pool already ignore events from a `select` (`onKey` in `PoolView.tsx`). The demo persona writes its postings at version 1, which has no status.
 
-Why the posting format keeps schema version 2: [ADR 0024](../../../docs/decisions/0024-schema-version-kept-when-a-value-set-widens.md).
-
 ## Goals / Non-Goals
 
 **Goals:**
@@ -23,7 +21,7 @@ Why the posting format keeps schema version 2: [ADR 0024](../../../docs/decision
 
 ### D1 One status type in the backend
 
-`data/models.py` defines `ApplicationStatus = Literal["open", "in_progress", "applied", "interview", "rejected", "done"]`. `Posting.status`, `ImportMapping.values` (as `ApplicationStatus | Literal["skip"]`), the `PATCH` body and `mapped_status` use it. `ALL_STATUSES` becomes `get_args(ApplicationStatus)`. The value `applied` keeps its name, although the UI calls it „wartet auf Antwort“: renaming the stored value would need the migration ADR 0024 avoids. The regenerated `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` follow from the models (ADR 0006).
+`data/models.py` defines `ApplicationStatus = Literal["open", "in_progress", "applied", "interview", "rejected", "done"]`. `Posting.status`, `ImportMapping.values` (as `ApplicationStatus | Literal["skip"]`), the `PATCH` body and `mapped_status` use it. `ALL_STATUSES` becomes `get_args(ApplicationStatus)`. The value `applied` keeps its name, although the UI calls it „wartet auf Antwort“: renaming the stored value would need a migration of every stored posting. The regenerated `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` follow from the models (ADR 0006).
 
 Alternative: a separate tuple next to each use, as today. Rejected: a status missing from one tuple is not served by `GET /pool`, and no error says so.
 
@@ -52,9 +50,15 @@ Everything else is deterministic: regression tests for the model, the API, the i
 
 `scripts/readme_images.py` (`FILTER`), `test_availability_walkthrough.py` and `test_import_walkthrough.py` click a filter button by its name. They pick the option in `#pool-filter` instead, and `test_import_walkthrough.py` picks „Wartet auf Antwort“ where it picked „Beworben“. Tests that pin the label „beworben“ change with it: `test_import_walkthrough.py` (the form choice and the report text), `ImportView.test.tsx`, `PostingPage.test.tsx` and the status announcement in `PoolView.test.tsx`. `test_score_walkthrough.py` checks the filter row and adds `#pool-filter`.
 
+### D6 Schema version stays 2
+
+A posting with a new status keeps schema version 2, and a policy pack whose import mapping names a new status keeps version 1, so every file stored before this change loads unchanged. The decision covers this change only and sets no rule for later changes.
+
+Alternative: version 3 for a posting with a new status. Rejected: an older app rejects a version 3 file as it rejects a version 2 file with an unknown status, so only its error message differs, and the loader would accept three versions for no other gain.
+
 ## Risks / Trade-offs
 
-- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and the field (ADR 0024). → The README's update section says to update every instance first; the proposal names it.
+- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and the field (D6). → The README's update section says to update every instance first; the proposal names it.
 - **The value `applied` and the label „wartet auf Antwort“ differ.** A reader of the JSON files sees `applied`. → The model's docstring and the schema name the meaning of each value.
 - **„abgelehnt“ covers a no from either side.** The user cannot filter for withdrawals of their own. → Accepted in the design review; the rating's note holds the reason.
 - **The filter select takes the keys while it has focus.** The pool shortcuts ignore events from a `select`, so the rating keys, j, k and Enter do nothing there, and a letter picks a filter by its first letter, as in the sort and range selects today. → Tab or a click on a row returns the shortcuts; web-ui „Shortcuts stay off in the select“ pins it.

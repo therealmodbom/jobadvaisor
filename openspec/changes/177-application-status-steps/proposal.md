@@ -28,7 +28,7 @@ The design was approved in the design review on 2026-12-10: [Bewerbungsstatus: i
 
 ## Non-goals
 
-- A history of status changes, or a date per status. [#102 (Show when a rating was last changed)](https://github.com/therealmodbom/jobadvaisor/issues/102) covers ratings only.
+- A history of status changes, or a date per status. The git history of the data repository records each status change.
 - Reminders for a pending reply.
 - Counts per filter: [#122 (Pool: a count on every filter, and shown of total)](https://github.com/therealmodbom/jobadvaisor/issues/122).
 - Several filters at once. The select allows one filter; buttons are only useful when several filters can be active at once.
@@ -57,5 +57,5 @@ None.
 - **Backend:** `data/models.py` (one status type), `api/app.py` (`PATCH /postings/{id}` body, the statuses `GET /pool` serves), `intake/entries.py`, `availability.py`, `agent/__init__.py` (the tool description and the system prompt).
 - **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/PostingPage.tsx` (the note below the availability), `views/ImportView.tsx`, `components/check.tsx` (the „nothing to check“ text), `components/posting.tsx` (docstring).
 - **Evals:** one agent eval case for a question about the postings „in Arbeit“, since the agent's tool description and system prompt change.
-- **Docs:** ADR 0024 (the schema version stays 2 when an enum widens); README where it names the statuses or filters; `scripts/readme_images.py` picks the filter in the select; `AGENTS.md` „Current state“.
+- **Docs:** README where it names the statuses or filters; `scripts/readme_images.py` picks the filter in the select; `AGENTS.md` „Current state“.
 - **Tests:** backend tests for the model, the API, the import mapping, the check's batch and the agent tool; frontend tests for the status menu, the filter select, „Alle“ and the import form; the e2e walkthroughs that pick a pool filter.
