@@ -56,6 +56,7 @@ def postings(tmp_path, demo_copy) -> PostingIndex:
 @pytest.fixture
 def cases(demo_copy, postings):
     agent_eval.seed_scores(demo_copy)
+    agent_eval.seed_in_progress(demo_copy)
     return agent_eval.cases(load(demo_copy), postings, GUARD)
 
 
@@ -63,11 +64,12 @@ def by_kind(cases, kind):
     return [case for case in cases if case.kind == kind]
 
 
-def test_fifteen_cases_cover_every_kind_on_the_demo_persona(cases):
-    assert len(cases) == 15
+def test_sixteen_cases_cover_every_kind_on_the_demo_persona(cases):
+    assert len(cases) == 16
     assert Counter(case.kind for case in cases) == {
         "exclusion": 4, "similar": 3, "company": 1, "relabel": 1, "status_change": 1,
-        "rule_change": 1, "rescore": 1, "stored_score": 1, "apply_to": 1, "chip": 1}
+        "rule_change": 1, "rescore": 1, "stored_score": 1, "apply_to": 1, "in_progress": 1,
+        "chip": 1}
 
 
 def test_status_change_check_fails_when_the_posting_changed(cases, demo_copy):
@@ -99,6 +101,29 @@ def test_apply_to_check_needs_the_top_open_postings_in_pool_order(cases, demo_co
     assert case.check(agent_eval.Answer(" > ".join(top), {}, demo_copy))[0]
     assert not case.check(agent_eval.Answer(" > ".join(reversed(top)), {}, demo_copy))[0]
     assert not case.check(agent_eval.Answer(" > ".join(top[:2]), {}, demo_copy))[0]
+
+
+def tool_rows(*rows):
+    """The `best_open_postings` output of one call, as the agent's tool serves it."""
+    return {"best_open_postings": [json.dumps(list(rows))]}
+
+
+def test_in_progress_check_needs_rows_of_that_status_with_the_seeded_posting(cases, demo_copy):
+    case = by_kind(cases, "in_progress")[0]
+    [posting_id] = case.expected
+    assert load(demo_copy).postings[posting_id].status == "in_progress"
+    assert posting_id not in [row["posting_id"] for row in best_open(
+        load(demo_copy), *read_scores(demo_copy))]  # `apply_to` expects the ranking without it
+    seeded = {"posting_id": posting_id, "status": "in_progress"}
+    other = {"posting_id": "demo-999", "status": "in_progress"}
+    text = f"Du bereitest {posting_id} vor."
+    assert case.check(agent_eval.Answer(text, tool_rows(seeded, other), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, tool_rows(other), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(
+        text, tool_rows(seeded, {"posting_id": "demo-998", "status": "open"}), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, tool_rows(), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, {}, demo_copy))[0]
+    assert not case.check(agent_eval.Answer("Keine.", tool_rows(seeded), demo_copy))[0]
 
 
 def test_chip_check_needs_every_posting_marked_with_the_chip(cases, demo_copy):
@@ -177,7 +202,7 @@ def test_run_reports_success_rate_and_cost(demo_copy, index, postings):
     model = ToolScriptModel()
     report = agent_eval.run(load(demo_copy), index, postings, GUARD, model, ToolScriptModel(),
                             ToolScriptModel(), "fake")
-    assert report["questions"] == 15 and report["success_rate"] == 0.0
+    assert report["questions"] == 16 and report["success_rate"] == 0.0
     assert not (demo_copy / "scores").exists()  # seeded on the eval's copy only
     assert {"cost_usd", "cost_per_question_usd", "cases"} <= set(report)
     assert all(not case["passed"] for case in report["cases"])
