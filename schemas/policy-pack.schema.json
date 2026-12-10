@@ -195,7 +195,7 @@
     },
     "ImportMapping": {
       "additionalProperties": false,
-      "description": "What the columns and values of the user's job list mean for the list import. Column names\nand `values` keys match trimmed and without case. `status_column` and `assessment_column`\nname the columns holding the list's status and the user's own assessment (absent: none).\n`values` maps a status value as the list writes it to the application status it stands for\n(`skip`: the entry is not imported); a value it does not name is open.",
+      "description": "What the columns and values of the user's job list mean for the list import. Column names\nand `values` keys match trimmed and without case. `status_column` and `assessment_column`\nname the columns holding the list's status and the user's own assessment (absent: none).\n`values` maps a status value as the list writes it to the application status it stands for\n(`open`, `in_progress`, `applied` = waiting for a reply, `interview`, `rejected` or `done`,\nas `Posting.status` defines them; `skip`: the entry is not imported); a value it does not\nname is open.",
       "properties": {
         "status_column": {
           "anyOf": [
@@ -223,13 +223,23 @@
         },
         "values": {
           "additionalProperties": {
-            "enum": [
-              "open",
-              "applied",
-              "done",
-              "skip"
-            ],
-            "type": "string"
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "in_progress",
+                  "applied",
+                  "interview",
+                  "rejected",
+                  "done"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "skip",
+                "type": "string"
+              }
+            ]
           },
           "default": {},
           "title": "Values",

@@ -198,6 +198,20 @@ def test_version_2_posting_round_trips():
     assert posting.origin.fit == "8"
 
 
+@pytest.mark.parametrize("status", ["open", "in_progress", "applied", "interview", "rejected",
+                                    "done"])
+def test_version_2_posting_loads_with_each_status(status):
+    posting = Posting.model_validate(with_(POSTING, schema_version="2", status=status))
+    assert posting.status == status
+
+
+@pytest.mark.parametrize("status", ["in_progress", "interview", "rejected"])
+def test_import_mapping_takes_the_new_statuses(status):
+    pack = PolicyPack.model_validate(with_(POLICY_PACK, import_mapping={
+        "values": {"a": status, "b": "applied", "c": "done", "d": "skip"}}))
+    assert pack.import_mapping.values["a"] == status
+
+
 def test_label_stays_at_version_1():
     with pytest.raises(ValidationError, match="schema_version"):
         Label.model_validate({"schema_version": "2", "kind": "rating", "verdict": "positive",

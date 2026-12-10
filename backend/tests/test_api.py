@@ -823,6 +823,17 @@ def test_patch_status_is_stored_and_lifts_a_version_1_posting_to_2(api, root):
     assert rows["p1"]["status"] == "applied"
 
 
+@pytest.mark.parametrize("status", ["open", "in_progress", "applied", "interview", "rejected",
+                                    "done"])
+def test_patch_stores_each_status_at_version_2_and_the_pool_serves_it(api, root, status):
+    response = api.client.patch("/postings/p1", json={"status": status})
+    assert response.status_code == 200 and response.json()["posting"]["status"] == status
+    stored = read_posting(root, "p1")
+    assert (stored.status, stored.schema_version) == (status, "2")
+    rows = {row["posting_id"]: row for row in api.client.get("/pool").json()["rows"]}
+    assert rows["p1"]["status"] == status
+
+
 def test_patch_without_status_keeps_the_version_and_still_corrects(api, root):
     response = api.client.patch("/postings/p1", json={"title": "Renamed"})
     assert response.status_code == 200

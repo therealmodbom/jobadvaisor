@@ -64,15 +64,15 @@ def checkable(posting: Posting, walled: list[str]) -> bool:
 
 
 def check_batch(repository: DataRepository) -> list[str]:
-    """The IDs, in ID order, of the postings a check covers: application status open and at
-    least one stored link a check can fetch (`_links`: on a public host that is not
-    login-walled), whatever the posting's availability and whoever set it, so a closed posting
-    or a hand setting is checked again. A pasted or uploaded posting, with no link, or one
-    whose links are all malformed or non-public, is never covered. The API announces this count
-    and a check starts with exactly this batch."""
+    """The IDs, in ID order, of the postings a check covers: application status open or
+    `in_progress` and at least one stored link a check can fetch (`_links`: on a public host
+    that is not login-walled), whatever the posting's availability and whoever set it, so a
+    closed posting or a hand setting is checked again. A pasted or uploaded posting, with no
+    link, or one whose links are all malformed or non-public, is never covered. The API
+    announces this count and a check starts with exactly this batch."""
     walled = login_wall_hosts(repository.policy_pack)
     return sorted(posting_id for posting_id, posting in repository.postings.items()
-                  if posting.status == "open" and checkable(posting, walled))
+                  if posting.status in ("open", "in_progress") and checkable(posting, walled))
 
 
 def check_posting(posting: Posting, walled: list[str], *, http: httpx.Client | None = None,

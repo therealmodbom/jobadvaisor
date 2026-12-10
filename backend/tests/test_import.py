@@ -108,6 +108,15 @@ def test_a_fresh_import_counts_each_entry_and_marks_the_stored_postings(api, sit
         ("available", "check")}
 
 
+def test_a_value_mapped_to_a_new_status_is_stored_as_that_status(api, site):
+    http, root = api
+    mapping = MAPPING | {"values": MAPPING["values"] | {
+        "Bewerbung raus": "in_progress", "Absage": "rejected"}}
+    import_text(http, fixture_list(site), mapping)
+    statuses = sorted((p.origin.status, p.status) for p in load(root).postings.values())
+    assert ("Bewerbung raus", "in_progress") in statuses and ("Absage", "rejected") in statuses
+
+
 def test_the_report_lists_the_entries_that_were_not_imported_in_list_order(api, site):
     http, _ = api
     state = run_import(http, site)

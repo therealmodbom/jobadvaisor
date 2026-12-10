@@ -206,7 +206,7 @@ def test_requests_to_one_host_are_spaced():
 
 # --- check_batch: which postings a check covers
 
-def test_the_batch_covers_open_postings_with_a_link_whatever_their_availability(tmp_path):
+def test_the_batch_covers_open_and_in_progress_postings_with_a_link_in_any_availability(tmp_path):
     root = tmp_path
     write_json(root / "profile.json", {"schema_version": "1", "summary": "Developer"})
     write_json(root / "policy-pack.json", POLICY_PACK)
@@ -216,6 +216,10 @@ def test_the_batch_covers_open_postings_with_a_link_whatever_their_availability(
                 availability={**BY_USER, "set_by": "check", "state": "unknown"})
     add_posting(root, "applied", "Engineer 3", schema_version="2", status="applied", **urls)
     add_posting(root, "done", "Engineer 4", schema_version="2", status="done", **urls)
+    add_posting(root, "interview", "Engineer 10", schema_version="2", status="interview", **urls)
+    add_posting(root, "rejected", "Engineer 11", schema_version="2", status="rejected", **urls)
+    add_posting(root, "in-progress", "Engineer 12", schema_version="2", status="in_progress",
+                **urls)
     add_posting(root, "closed", "Engineer 5", **urls,
                 availability={**BY_USER, "set_by": "check", "state": "closed"})
     add_posting(root, "by-user", "Engineer 6", **urls, availability=BY_USER)
@@ -224,7 +228,7 @@ def test_the_batch_covers_open_postings_with_a_link_whatever_their_availability(
     add_posting(root, "walled-and-open", "Engineer 9",
                 urls=["https://www.xing.com/jobs/2", OTHER])
     assert check_batch(load(root)) == [
-        "by-check", "by-user", "closed", "never-checked", "walled-and-open"]
+        "by-check", "by-user", "closed", "in-progress", "never-checked", "walled-and-open"]
 
 
 @pytest.mark.parametrize(("urls", "expected"), [
