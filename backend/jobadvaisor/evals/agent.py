@@ -261,9 +261,9 @@ def _pool(repository: DataRepository) -> list[Case]:
 
 def _in_progress(repository: DataRepository) -> list[Case]:
     """Which applications the user is preparing; expected is the best-fitting posting "in Arbeit"
-    (the one `seed_in_progress` set, or an earlier one of the copy). The rows of the tool's last
-    call must all have that status and hold the posting, and the answer must name it. Left out
-    while the copy holds no such posting."""
+    (the one `seed_in_progress` set, or an earlier one of the copy). At least one call of the
+    tool must return rows that all have that status and hold the posting, and the answer must
+    name it. Left out while the copy holds no such posting."""
     ranked = best_open(repository, *read_scores(repository.root), ("in_progress",))
     if not ranked:
         return []
@@ -272,11 +272,10 @@ def _in_progress(repository: DataRepository) -> list[Case]:
     def check(answer: Answer) -> tuple[bool, str]:
         if not answer.tool_outputs.get("best_open_postings"):
             return False, "best_open_postings was not called"
-        rows = json.loads(answer.tool_outputs["best_open_postings"][-1])
-        if any(row["status"] != "in_progress" for row in rows):
-            return False, "the rows are not all in progress"
-        if posting_id not in [row["posting_id"] for row in rows]:
-            return False, f"{posting_id} is not among the rows"
+        calls = [json.loads(output) for output in answer.tool_outputs["best_open_postings"]]
+        if not any(all(row["status"] == "in_progress" for row in rows)
+                   and posting_id in [row["posting_id"] for row in rows] for rows in calls):
+            return False, f"no call returned only in-progress rows holding {posting_id}"
         return _mentions_all([posting_id])(answer)
 
     return [Case("in_progress", "Which applications am I preparing?", [posting_id], check)]

@@ -126,6 +126,22 @@ def test_in_progress_check_needs_rows_of_that_status_with_the_seeded_posting(cas
     assert not case.check(agent_eval.Answer("Keine.", tool_rows(seeded), demo_copy))[0]
 
 
+def test_in_progress_check_passes_when_any_call_qualifies(cases, demo_copy):
+    case = by_kind(cases, "in_progress")[0]
+    [posting_id] = case.expected
+    seeded = {"posting_id": posting_id, "status": "in_progress"}
+    default = {"posting_id": "demo-998", "status": "open"}
+    text = f"Du bereitest {posting_id} vor."
+
+    def calls(*rows):
+        return {"best_open_postings": [json.dumps(list(call)) for call in rows]}
+
+    assert case.check(agent_eval.Answer(text, calls([seeded], [default]), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, calls([default], [default]), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, calls([seeded, default], [default]),
+                                            demo_copy))[0]
+
+
 def test_chip_check_needs_every_posting_marked_with_the_chip(cases, demo_copy):
     case = by_kind(cases, "chip")[0]
     marked = sorted(posting_id for posting_id, label in load(demo_copy).labels.items()

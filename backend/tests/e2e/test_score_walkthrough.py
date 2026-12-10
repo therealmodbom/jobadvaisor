@@ -169,8 +169,10 @@ def test_the_score_range_narrows_the_pool_and_resets_at_desktop_and_phone_width(
     von = page.get_by_role("combobox", name="von", exact=True)
     bis = page.get_by_role("combobox", name="bis", exact=True)
     expect(pool_row(page, RATED)).to_be_visible()
-    row = filt.bounding_box(), text.bounding_box()
-    assert row[0]["x"] < row[1]["x"] and abs(row[0]["y"] - row[1]["y"]) < 20  # first in one row
+    filter_box = filt.bounding_box()
+    others = [text.bounding_box(), von.bounding_box(), page.locator("#pool-sort").bounding_box()]
+    assert all(filter_box["x"] < box["x"] for box in others)  # first of the controls
+    assert abs(filter_box["y"] - others[0]["y"]) < 20  # in one row with the text filter
     try:
         bis.select_option(label="ohne Score")
         expect(pool_row(page, FRESH)).to_be_visible()

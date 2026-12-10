@@ -119,7 +119,7 @@ def test_a_value_mapped_to_a_new_status_is_stored_as_that_status(api, site):
     recorded = {p.origin.status: [c.status for c in p.status_changes or []]
                 for p in load(root).postings.values()}
     assert recorded["Absage"] == ["rejected"] and recorded["Bewerbung raus"] == ["in_progress"]
-    assert recorded["offen"] == []
+    assert all(not p.status_changes for p in load(root).postings.values() if p.status == "open")
 
 
 def test_the_report_lists_the_entries_that_were_not_imported_in_list_order(api, site):

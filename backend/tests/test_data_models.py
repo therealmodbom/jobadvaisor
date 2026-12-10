@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import pytest
@@ -333,6 +334,15 @@ def test_the_same_status_again_records_nothing(tmp_path):
     update_posting(tmp_path, posting_id, {"status": "open"})
     assert read_posting(tmp_path, posting_id).status_changes is None
     update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    assert [c.status for c in read_posting(tmp_path, posting_id).status_changes] == ["in_progress"]
+
+
+def test_a_file_holding_null_changes_takes_a_status_change(tmp_path):
+    """A file with `"status_changes": null` is valid; the change is recorded as the first."""
+    posting_id = create_posting(tmp_path, "p", Posting.model_validate(POSTING))
+    path = tmp_path / "postings" / f"{posting_id}.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"status_changes": None}))
     update_posting(tmp_path, posting_id, {"status": "in_progress"})
     assert [c.status for c in read_posting(tmp_path, posting_id).status_changes] == ["in_progress"]
 

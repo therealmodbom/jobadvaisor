@@ -81,14 +81,14 @@ export function StatusControl({ id, title, value, saving, failed, onStatus }: {
  * only login-walled or non-public links) is never checked, so its note promises no check
  * ("kein prüfbarer Link, wird nicht geprüft", "von dir gesetzt am …"). A check covers postings with
  * application status open or "in Arbeit" only, so a hand setting promises the next check only
- * while `open` (application status open or in progress).
+ * while `covered` (application status open or in progress).
  * `onChange` sends the choice. `saving` shows the save (the select stays enabled so keyboard focus is not dropped; a
  * change meanwhile is ignored), `failed` (the choice that did not save) an error with a retry. */
-export function AvailabilityControl({ id, value, checkable, open, saving, failed, onChange }: {
+export function AvailabilityControl({ id, value, checkable, covered, saving, failed, onChange }: {
   id: string
   value: Availability | null
   checkable: boolean
-  open: boolean
+  covered: boolean
   saving: boolean
   failed: AvailabilityChoice | undefined
   onChange: (choice: AvailabilityChoice) => void
@@ -109,7 +109,7 @@ export function AvailabilityControl({ id, value, checkable, open, saving, failed
       <span className="text-[13px] text-muted-foreground">
         {!value ? (checkable ? 'noch nie geprüft' : 'kein prüfbarer Link, wird nicht geprüft')
           : value.set_by === 'check' ? `laut Prüfung vom ${whenLabel(value.set_at)}`
-            : `von dir gesetzt am ${whenLabel(value.set_at)}${checkable && open ? ', die nächste Prüfung prüft neu' : ''}`}
+            : `von dir gesetzt am ${whenLabel(value.set_at)}${checkable && covered ? ', die nächste Prüfung prüft neu' : ''}`}
       </span>
       {saving && <span role="status" className="text-sm text-muted-foreground">wird gespeichert…</span>}
       {failed && (

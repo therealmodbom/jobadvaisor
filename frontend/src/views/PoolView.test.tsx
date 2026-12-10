@@ -2105,10 +2105,14 @@ test('the selected row stays as it was after keys in the filter select', async (
   stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
+  const selected = () => document.querySelector('li.outline-2')?.id
+  const before = selected()
+  expect(before).toBeDefined()
   filterSelect().focus()
   await userEvent.keyboard('jjj{Enter}')
   expect(document.getElementById('row-p1')).not.toHaveFocus()
   expect(filterSelect()).toHaveFocus()
+  expect(selected()).toBe(before)
 })
 
 test('"Filter zurücksetzen" resets the range as well and keeps the sort, visible in the order', async () => {

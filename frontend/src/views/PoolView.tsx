@@ -871,7 +871,8 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
             <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="pool-filter" className="text-sm font-bold">Filter</label>
               <select id="pool-filter" value={filter} onChange={(event) => pick(event.target.value)} className={cn(SELECT, 'max-w-full')}>
-                <option value="all">Alle</option>
+                {FILTERS.filter((entry) => !entry.group)
+                  .map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
                 {FILTER_GROUPS.map((group) => (
                   <optgroup key={group.id} label={group.label}>
                     {FILTERS.filter((entry) => entry.group === group.id)

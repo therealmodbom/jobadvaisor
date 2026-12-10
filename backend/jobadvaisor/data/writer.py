@@ -372,7 +372,7 @@ def update_posting(root: Path, posting_id: str, updates: dict[str, object]) -> P
         stored = json.loads(path.read_text())
         if updates["status"] != stored.get("status", "open"):
             change = {"status": updates["status"], "at": datetime.now(UTC).isoformat()}
-            updates = updates | {"status_changes": [*stored.get("status_changes", []), change]}
+            updates = updates | {"status_changes": [*(stored.get("status_changes") or []), change]}
     return _update_json(path, updates, Posting)
 
 
