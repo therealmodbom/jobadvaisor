@@ -69,8 +69,12 @@ A check SHALL cover every posting whose application status is open or "in Arbeit
 - **THEN** the check finds it closed, its status stays "in Arbeit", and "geschlossen" lists it
 
 #### Scenario: Closed posting checked again
-- **WHEN** a posting is closed, its link now shows the posting again, and the user starts a check
-- **THEN** the check finds it available, and the pool lists it as open again
+- **WHEN** a posting with application status open is closed, its link now shows the posting again, and the user starts a check
+- **THEN** the check finds it available, and the pool lists it under „Offen“ again
+
+#### Scenario: Closed posting in progress checked again
+- **WHEN** a posting with application status „in Arbeit“ is closed, its link now shows the posting again, and the user starts a check
+- **THEN** the check finds it available, the pool lists it under „In Arbeit“ and no longer under „Stelle geschlossen“, and the default view still leaves it out
 
 #### Scenario: Pasted posting not checked
 - **WHEN** a posting was added as pasted text or a PDF and has no link

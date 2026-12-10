@@ -63,4 +63,4 @@ Everything else is deterministic: regression tests for the model, the API, the i
 ## Migration Plan
 
 - Deploy as usual, on every instance that reads the data repository, before the user sets a new status or confirms an import mapping with one. No data migration; schema version unchanged.
-- Rollback: possible while no posting holds a new status. Afterwards the user sets those postings back to an old status first.
+- Rollback: possible while no posting and no import mapping holds a new status. Afterwards the user first sets those postings back to an old status and maps each import mapping value with a new status to an old status or „überspringen“; then the older app loads the data repository again.
