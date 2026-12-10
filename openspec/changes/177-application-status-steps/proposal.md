@@ -23,7 +23,7 @@ This change implements [#177 (Application status: in progress, waiting for a rep
 - **Default view unchanged.** The default view and the agent's list of the best open postings keep listing only open postings. A posting set to „in Arbeit“ leaves the default view.
 - **The availability check also checks postings „in Arbeit“.** „Stelle geschlossen“ lists closed postings with the status open or „in Arbeit“.
 - **The list import maps to every status.** The mapping form offers each status next to „überspringen“.
-- **Status changes are recorded.** Each change of a posting's status is stored with its time, so a later change can compute how long an application took. Postings stored before this change have no entry for their current status, and a status set by an import carries the time of the import.
+- **Status changes are recorded.** Each change of a posting's status is added with its time to the posting's list of status changes, and earlier entries stay, so a later change can compute how long each step of an application took. Postings stored before this change have no entry for their current status, and a status set by an import carries the time of the import.
 
 The design was approved in the design review on 2026-12-10: [Bewerbungsstatus: in Arbeit, wartet auf Antwort, abgelehnt (#177)](https://claude.ai/artifact/5BqB8G9JQ4gymH5qGCQP6w).
 
