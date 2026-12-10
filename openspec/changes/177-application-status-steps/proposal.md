@@ -17,18 +17,19 @@ This change implements [#177 (Application status: in progress, waiting for a rep
   - „abgelehnt“ is new: the application ended with a no, from the employer or from the user.
   - „erledigt“ stays for every other end.
 - **Stored postings keep their status.** A posting stored as „erledigt“ stays „erledigt“, and the user sets another status by hand where it applies. No data migration.
-- **Only a newer app reads the new statuses.** The posting format stays at schema version 2 and allows the new values. An app version older than this change cannot load a data repository that holds a posting or an import mapping with a new status: its loader rejects the whole repository. The new version therefore has to be deployed everywhere the data repository is read before the user sets a new status.
+- **Only a newer app reads the new statuses.** The posting format stays at schema version 2 and allows the new values. An app version older than this change cannot load a data repository that holds a posting with a new status or a recorded status change, or an import mapping with a new status: its loader rejects the whole repository. The new version therefore has to be deployed everywhere the data repository is read before the user changes any status.
 - **One filter select.** The pool's filter buttons become one select „Filter“, first in the filter row. Its first option is „Alle“, followed by three groups: „Zum Entscheiden“ („Offen“, „Noch nicht bewertet“, „Bewertet“), „Bewerbung“ (one filter per status other than open) and „Weitere“ („Stelle geschlossen“, „Herkunft“). „Offen“ stays the default.
 - **„Alle“.** The filter lists every posting, whatever its status, availability or origin. The text filter, the score range and the sort apply to it as to every filter.
 - **Default view unchanged.** The default view and the agent's list of the best open postings keep listing only open postings. A posting set to „in Arbeit“ leaves the default view.
 - **The availability check also checks postings „in Arbeit“.** „Stelle geschlossen“ lists closed postings with the status open or „in Arbeit“.
 - **The list import maps to every status.** The mapping form offers each status next to „überspringen“.
+- **Status changes are recorded.** Each change of a posting's status is stored with its time, so a later change can compute how long an application took. Postings stored before this change have no entry for their current status, and a status set by an import carries the time of the import.
 
 The design was approved in the design review on 2026-12-10: [Bewerbungsstatus: in Arbeit, wartet auf Antwort, abgelehnt (#177)](https://claude.ai/artifact/5BqB8G9JQ4gymH5qGCQP6w).
 
 ## Non-goals
 
-- A history of status changes, or a date per status. The git history of the data repository holds the status of each backup; a status changed twice between two backups keeps only its later value.
+- A view or statistics of the recorded status changes. A later issue builds them on the stored entries.
 - Reminders for a pending reply.
 - Counts per filter: [#122 (Pool: a count on every filter, and shown of total)](https://github.com/therealmodbom/jobadvaisor/issues/122).
 - Several filters at once. The select allows one filter; buttons are only useful when several filters can be active at once.
@@ -48,12 +49,12 @@ None.
 - `posting-pool`: „Application status“ (six values), „Ranking by fit“ and „Filters“ (a filter per status, „Alle“), „What a check covers“ (also „in Arbeit“), „Unknown never reopens a closed posting“ and „Availability of a posting“ (scenario texts).
 - `web-ui`: „Pool view“ and „Score range and sort controls“ (the filter select), „Filter Stelle geschlossen“, „Import view“ (a choice per status), „Posting no check can read, on its page“ (a hand setting of a posting „in Arbeit“ promises the next check), „Availability check button“ (counts postings „in Arbeit“), „Availability on the posting page“ (scenario text); adds „Filter select“ and „Application status menu“.
 - `posting-intake`: „Import from a job list“ (the mapping names every status), „Closed page text stored as closed“ (scenario text).
-- `data-repository`: adds „New statuses need the new app version“ (the schema version stays 2).
+- `data-repository`: adds „New statuses need the new app version“ (the schema version stays 2) and „Status changes stored with the posting“.
 - `job-agent`: „Best-fitting open postings over the pool“ (statuses other than open only when asked), „No silent data changes“ (label in a scenario).
 
 ## Impact
 
-- **Data repository:** a posting's `status` and the values of the import mapping in `policy-pack.json` allow `in_progress`, `interview` and `rejected`. The posting keeps schema version 2 and the policy pack version 1; `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` are regenerated.
+- **Data repository:** a posting's `status` and the values of the import mapping in `policy-pack.json` allow `in_progress`, `interview` and `rejected`, and a posting gains the optional list of its status changes. The posting keeps schema version 2 and the policy pack version 1; `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` are regenerated.
 - **Backend:** `data/models.py` (one status type), `api/app.py` (`PATCH /postings/{id}` body, the statuses `GET /pool` serves), `intake/entries.py`, `availability.py`, `agent/__init__.py` (the tool description and the system prompt).
 - **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/PostingPage.tsx` (the note below the availability), `views/ImportView.tsx`, `components/check.tsx` (the „nothing to check“ text), `components/posting.tsx` (docstring).
 - **Evals:** one agent eval case for a question about the postings „in Arbeit“, since the agent's tool description and system prompt change.

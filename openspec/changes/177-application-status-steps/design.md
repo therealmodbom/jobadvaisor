@@ -56,9 +56,15 @@ A posting with a new status keeps schema version 2, and a policy pack whose impo
 
 Alternative: version 3 for a posting with a new status. Rejected: an older app rejects a version 3 file as it rejects a version 2 file with an unknown status, so only its error message differs, and the loader would accept three versions for no other gain.
 
+### D7 Recorded status changes
+
+`data/models.py` gains `StatusChange` (`status: ApplicationStatus`, `at: AwareDatetime`) and the optional `Posting.status_changes: list[StatusChange] | None`. `update_posting` in `data/writer.py` is the one writer of `status`: the `PATCH` route, the list import and taking the list's status all call it. When `updates` holds a `status` that differs from the status in the file, it appends `{status, at}` with the current UTC time to the file's list in the same write. The field keeps the schema version, like `availability`. No API response or view reads it yet.
+
+Alternative: rely on the git history of the data repository. Rejected: it holds one state per backup, so a status changed twice between two backups loses its first value and the times are the backup times.
+
 ## Risks / Trade-offs
 
-- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and the field (D6). → The README's update section says to update every instance first; the proposal names it.
+- **An older app reads a new status or a recorded change.** Its loader rejects the whole data repository, naming the file and the field (D6). Since D7 records every status change, any status change after the deploy has this effect, not only a new status. → The README's update section says to update every instance first; the proposal names it.
 - **The value `applied` and the label „wartet auf Antwort“ differ.** A reader of the JSON files sees `applied`. → The model's docstring and the schema name the meaning of each value.
 - **„abgelehnt“ covers a no from either side.** The user cannot filter for withdrawals of their own. → Accepted in the design review; the rating's note holds the reason.
 - **The filter select takes the keys while it has focus.** The pool shortcuts ignore events from a `select`, so the rating keys, j, k and Enter do nothing there, and a letter picks a filter by its first letter, as in the sort and range selects today. → Tab or a click on a row returns the shortcuts; web-ui „Shortcuts stay off in the select“ pins it.
@@ -66,5 +72,5 @@ Alternative: version 3 for a posting with a new status. Rejected: an older app r
 
 ## Migration Plan
 
-- Deploy as usual, on every instance that reads the data repository, before the user sets a new status or confirms an import mapping with one. No data migration; schema version unchanged.
-- Rollback: possible while no posting and no import mapping holds a new status. Afterwards the user first sets those postings back to an old status and maps each import mapping value with a new status to an old status or „überspringen“; then the older app loads the data repository again.
+- Deploy as usual, on every instance that reads the data repository, before the user changes any status or confirms an import mapping with a new status. No data migration; schema version unchanged.
+- Rollback: possible while no posting holds a new status or a recorded change and no import mapping holds a new status. Afterwards each such posting needs an old status and no `status_changes`, and each import mapping value with a new status needs an old status or „überspringen“; removing `status_changes` drops the recorded times, so a rollback costs that history.
