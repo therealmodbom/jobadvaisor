@@ -27,6 +27,6 @@
 
 ## 4. Whole-change checks
 
-- [ ] 4.1 Run `uv run --directory backend ruff check`, `uv run --directory backend pytest`, `rtk proxy npm --prefix frontend run lint`, `npm --prefix frontend test` and `npm --prefix frontend run build`. Click through in the browser against the canvas on the demo persona: set each status from a row and from the posting page, every filter including „Alle“, „Filter zurücksetzen“, the import form's choices, and the phone width
+- [x] 4.1 Run `uv run --directory backend ruff check`, `uv run --directory backend pytest`, `rtk proxy npm --prefix frontend run lint`, `npm --prefix frontend test` and `npm --prefix frontend run build`. Click through in the browser against the canvas on the demo persona: set each status from a row and from the posting page, every filter including „Alle“, „Filter zurücksetzen“, the import form's choices, and the phone width
 - [ ] 4.2 Name the cost of one agent eval run, run it after the owner approves, and record the result in the PR (D4)
 - [x] 4.3 Update `AGENTS.md` (Current state: add this change, drop the oldest entry). Verify that neither the README nor `AGENTS.md` names a real posting, employer or status value from a real list
