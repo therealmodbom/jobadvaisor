@@ -45,7 +45,7 @@ The agent SHALL NOT create, change or delete labels, policy rules, profile data,
 - **THEN** the agent points to the rating flow and stores no label itself
 
 #### Scenario: Request to mark as applied
-- **WHEN** the user asks the agent to mark a posting "beworben"
+- **WHEN** the user asks the agent to set a posting to "wartet auf Antwort"
 - **THEN** the agent points to the pool and stores no status itself
 
 #### Scenario: No tool writes an availability

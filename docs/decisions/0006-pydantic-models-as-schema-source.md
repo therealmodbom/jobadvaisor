@@ -23,4 +23,4 @@ No alternative was weighed explicitly. This decision implies rejecting the obvio
 - One definition per entity: the code, the validation and the published schema always agree.
 - Exporters consume the committed schema files without running the app.
 - The schemas' exact shape follows Pydantic's generator output, not hand-tuned JSON Schema.
-- Every model change requires regenerating the schemas, and an incompatible change requires a version bump and an updated supported-version list.
+- Every model change requires regenerating the schemas, and an incompatible change requires a version bump and an updated supported-version list. [ADR 0024](0024-schema-version-kept-when-a-value-set-widens.md) defines which change counts as incompatible.

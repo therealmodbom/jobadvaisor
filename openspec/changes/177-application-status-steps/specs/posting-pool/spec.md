@@ -80,10 +80,21 @@ A check SHALL cover every posting whose application status is open or "in Arbeit
 - **WHEN** a posting's only link is on a login-walled host
 - **THEN** the check does not cover it, and its availability stays as it was
 
+### Requirement: Availability of a posting
+A posting SHALL have an availability apart from its application status: available (the employer still shows it), closed (it is no longer open for applications) or unknown (the last check could not tell). The availability SHALL record when it was set and whether a check or the user set it. A posting without one has never been checked and SHALL count as not closed.
+
+#### Scenario: Never checked
+- **WHEN** a posting was stored before any check ran
+- **THEN** the pool lists it like an available posting, and its page says it was never checked
+
+#### Scenario: Status and availability apart
+- **WHEN** the user sets a posting with application status "wartet auf Antwort" to closed
+- **THEN** its application status stays "wartet auf Antwort"
+
 ## ADDED Requirements
 
 ### Requirement: New statuses need the new app version
-The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a posting with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
+The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a data repository that holds a posting or an import mapping with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
 
 #### Scenario: New status written as version 2
 - **WHEN** the user sets a posting to "im Auswahlverfahren"
@@ -91,4 +102,4 @@ The posting format SHALL keep schema version 2 when it allows the new applicatio
 
 #### Scenario: Update note
 - **WHEN** the user reads the README's section on updating the app
-- **THEN** it says that an app version older than this change cannot load a posting with a new status, and that every instance is updated first
+- **THEN** it says that an app version older than this change cannot load the data repository once a posting or the import mapping holds a new status, and that every instance is updated first

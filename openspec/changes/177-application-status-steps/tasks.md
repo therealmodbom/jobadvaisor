@@ -14,7 +14,7 @@
 
 ## 2. Frontend (D3)
 
-- [ ] 2.1 `api.ts` `Status` and `lib/german.ts` `STATUSES` with the six statuses in menu order. Test first: web-ui „Set in progress from the pool“ and „Posting page shows the new status“; the menu offers the six names in order on a pool row and on the posting page; the import form offers them plus „überspringen“ (web-ui „Map to a new status“)
+- [ ] 2.1 `api.ts` `Status` and `lib/german.ts` `STATUSES` with the six statuses in menu order. Test first: web-ui „Set in progress from the pool“ and „Posting page shows the new status“; the menu offers the six names in order on a pool row and on the posting page; the import form offers them plus „überspringen“ (web-ui „Map to a new status“). `PostingPage.tsx` passes `open` for `open` and `in_progress`; test first: web-ui „Posting in progress set by hand“ and „Applied posting set by hand“
 - [ ] 2.2 `views/PoolView.tsx`: `FILTERS` with groups, the new filters and „Alle“, „Stelle geschlossen“ for `open` and `in_progress`; the select `#pool-filter` labelled „Filter“ replaces the button group and moves first into the filter row; update the `FILTERS` docstring. Test first: web-ui „Pick a filter by keyboard“, „All postings“, „Default filter“, „Closed posting in progress“; posting-pool „One filter per status“, „Posting in progress leaves the ranking“; „Filter zurücksetzen“ returns the select to „Offen“; the select lists „Alle“ and then the groups „Zum Entscheiden“, „Bewerbung“, „Weitere“ in order. Replace the existing tests that click a filter button
 
 ## 3. Callers, docs and eval (D4, D5)

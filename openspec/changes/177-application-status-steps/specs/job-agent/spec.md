@@ -1,5 +1,20 @@
 ## MODIFIED Requirements
 
+### Requirement: No silent data changes
+The agent SHALL NOT create, change or delete labels, policy rules, profile data, application statuses or availabilities on its own, and SHALL NOT start a check of availability. Changes to user data happen only through the rating flow, the pool and the posting page.
+
+#### Scenario: Request to relabel
+- **WHEN** the user asks the agent to mark a posting as positive
+- **THEN** the agent points to the rating flow and stores no label itself
+
+#### Scenario: Request to mark as applied
+- **WHEN** the user asks the agent to set a posting to "wartet auf Antwort"
+- **THEN** the agent points to the pool and stores no status itself
+
+#### Scenario: No tool writes an availability
+- **WHEN** the agent's tools are listed
+- **THEN** none of them writes an availability or starts a check
+
 ### Requirement: Best-fitting open postings over the pool
 The agent SHALL list the best-fitting open postings across the whole pool without a run, in the order of the pool's ranking, each with score, the user's rating, application status and a link to its page. It SHALL leave out postings with any other application status ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt") unless asked, and SHALL list the postings of a status the user names. It SHALL answer questions about stored ratings (chips and notes), for example which postings the user marked "too junior".
 

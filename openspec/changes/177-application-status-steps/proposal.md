@@ -17,7 +17,7 @@ This change implements [#177 (Application status: in progress, waiting for a rep
   - „abgelehnt“ is new: the application ended with a no, from the employer or from the user.
   - „erledigt“ stays for every other end.
 - **Stored postings keep their status.** A posting stored as „erledigt“ stays „erledigt“, and the user sets another status by hand where it applies. No data migration.
-- **Only a newer app reads the new statuses.** The posting format stays at schema version 2 and allows the new values. An app version older than this change cannot load a posting with a new status. The new version therefore has to be deployed everywhere the data repository is read before the user sets a new status.
+- **Only a newer app reads the new statuses.** The posting format stays at schema version 2 and allows the new values. An app version older than this change cannot load a data repository that holds a posting or an import mapping with a new status: its loader rejects the whole repository. The new version therefore has to be deployed everywhere the data repository is read before the user sets a new status.
 - **One filter select.** The pool's filter buttons become one select „Filter“, first in the filter row. Its first option is „Alle“, followed by three groups: „Zum Entscheiden“ („Offen“, „Noch nicht bewertet“, „Bewertet“), „Bewerbung“ (one filter per status other than open) and „Weitere“ („Stelle geschlossen“, „Herkunft“). „Offen“ stays the default.
 - **„Alle“.** The filter lists every posting, whatever its status, availability or origin. The text filter, the score range and the sort apply to it as to every filter.
 - **Default view unchanged.** The default view and the agent's list of the best open postings keep listing only open postings. A posting set to „in Arbeit“ leaves the default view.
@@ -45,16 +45,16 @@ None.
 
 ### Modified Capabilities
 
-- `posting-pool`: „Application status“ (six values), „Ranking by fit“ and „Filters“ (a filter per status, „Alle“), „What a check covers“ (also „in Arbeit“); adds „New statuses need the new app version“.
-- `web-ui`: „Pool view“ and „Score range and sort controls“ (the filter select), „Filter Stelle geschlossen“, „Import view“ (a choice per status).
+- `posting-pool`: „Application status“ (six values), „Ranking by fit“ and „Filters“ (a filter per status, „Alle“), „What a check covers“ (also „in Arbeit“), „Availability of a posting“ (label in a scenario); adds „New statuses need the new app version“.
+- `web-ui`: „Pool view“ and „Score range and sort controls“ (the filter select), „Filter Stelle geschlossen“, „Import view“ (a choice per status), „Posting no check can read, on its page“ (a hand setting of a posting „in Arbeit“ promises the next check); adds „Filter select“ and „Application status menu“.
 - `posting-intake`: „Import from a job list“ (the mapping names every status).
-- `job-agent`: „Best-fitting open postings over the pool“ (statuses other than open only when asked).
+- `job-agent`: „Best-fitting open postings over the pool“ (statuses other than open only when asked), „No silent data changes“ (label in a scenario).
 
 ## Impact
 
-- **Data repository:** a posting's `status` and the values of the import mapping in `policy-pack.json` allow `in_progress`, `interview` and `rejected`. Schema version stays 2; `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` are regenerated.
+- **Data repository:** a posting's `status` and the values of the import mapping in `policy-pack.json` allow `in_progress`, `interview` and `rejected`. The posting keeps schema version 2 and the policy pack version 1; `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` are regenerated.
 - **Backend:** `data/models.py` (one status type), `api/app.py` (`PATCH /postings/{id}` body, the statuses `GET /pool` serves), `intake/entries.py`, `availability.py`, `agent/__init__.py` (the tool description).
-- **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/ImportView.tsx`.
+- **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/PostingPage.tsx` (the note below the availability), `views/ImportView.tsx`.
 - **Evals:** one agent eval case for a question about the postings „in Arbeit“, since the agent's tool description changes.
 - **Docs:** ADR 0024 (the schema version stays 2 when an enum widens); README where it names the statuses or filters; `scripts/readme_images.py` picks the filter in the select; `AGENTS.md` „Current state“.
 - **Tests:** backend tests for the model, the API, the import mapping, the check's batch and the agent tool; frontend tests for the status menu, the filter select, „Alle“ and the import form; the e2e walkthroughs that pick a pool filter.

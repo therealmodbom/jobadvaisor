@@ -29,7 +29,7 @@ Alternative: a separate tuple next to each use, as today. Rejected: `ALL_STATUSE
 
 ### D2 Availability check and pool defaults
 
-`check_batch` covers `posting.status in ("open", "in_progress")`. The pool's default statuses stay `("open",)` in `rank` and `best_open`. `_explorable` (open and not closed) stays as it is, so a posting „in Arbeit“ takes no exploration mark.
+`check_batch` covers `posting.status in ("open", "in_progress")`. The pool's default statuses stay `("open",)` in `rank` and `best_open`. `_explorable` (open and not closed) stays as it is, so a posting „in Arbeit“ takes no exploration mark. The posting page passes `open` to `AvailabilityControl` for the note of a hand setting; it becomes true for `open` and `in_progress`, the statuses `check_batch` covers.
 
 ### D3 Frontend
 
@@ -54,7 +54,7 @@ Everything else is deterministic: regression tests for the model, the API, the i
 
 ## Risks / Trade-offs
 
-- **An older app reads a new status.** It fails to load that posting (ADR 0024). → The README's update section says to update every instance first; the proposal names it.
+- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and `status` (ADR 0024). → The README's update section says to update every instance first; the proposal names it.
 - **The value `applied` and the label „wartet auf Antwort“ differ.** A reader of the JSON files sees `applied`. → The model's docstring and the schema name the meaning of each value.
 - **„abgelehnt“ covers a no from either side.** The user cannot filter for withdrawals of their own. → Accepted in the design review; the rating's note holds the reason.
 - **The README images change.** The pool image shows the select instead of the buttons. → Retake both images in the same PR (AGENTS.md, README screenshot).

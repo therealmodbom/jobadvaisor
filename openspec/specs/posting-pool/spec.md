@@ -463,8 +463,8 @@ A posting SHALL have an availability apart from its application status: availabl
 - **THEN** the pool lists it like an available posting, and its page says it was never checked
 
 #### Scenario: Status and availability apart
-- **WHEN** the user sets a posting with application status "beworben" to closed
-- **THEN** its application status stays "beworben"
+- **WHEN** the user sets a posting with application status "wartet auf Antwort" to closed
+- **THEN** its application status stays "wartet auf Antwort"
 
 ### Requirement: Availability check on request
 The pool SHALL offer a check of availability that the user starts. No check SHALL start without the user's action. A check SHALL fetch the postings' pages without any model call.
@@ -682,7 +682,7 @@ After a delete the posting SHALL appear nowhere in the pool, a filter, the ranki
 - **THEN** the judge is not shown the deleted posting as an example
 
 ### Requirement: New statuses need the new app version
-The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a posting with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
+The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a data repository that holds a posting or an import mapping with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
 
 #### Scenario: New status written as version 2
 - **WHEN** the user sets a posting to "im Auswahlverfahren"
@@ -690,4 +690,4 @@ The posting format SHALL keep schema version 2 when it allows the new applicatio
 
 #### Scenario: Update note
 - **WHEN** the user reads the README's section on updating the app
-- **THEN** it says that an app version older than this change cannot load a posting with a new status, and that every instance is updated first
+- **THEN** it says that an app version older than this change cannot load the data repository once a posting or the import mapping holds a new status, and that every instance is updated first

@@ -72,6 +72,25 @@ The UI SHALL offer the import as the source "Liste" of the view for adding posti
 - **WHEN** the list gives „wartet auf Antwort“ for a stored posting whose status in the app is open
 - **THEN** the report lists that posting with "App: offen · Liste: wartet auf Antwort", and taking the list's status stores „wartet auf Antwort“ while keeping the app's changes nothing
 
+### Requirement: Posting no check can read, on its page
+A posting no check can read is never checked: one added as pasted text or a PDF, and one whose links are all login-walled or not on a public host. The note below its availability on the posting page SHALL say so and SHALL NOT promise a next check, also after a hand setting. A check covers only postings with application status open or „in Arbeit“, so for a posting with any other application status the note of a hand setting SHALL NOT promise a next check either.
+
+#### Scenario: Posting without a link
+- **WHEN** the user opens a posting added as pasted text and sets it to closed
+- **THEN** the note says it was set by hand and promises no check
+
+#### Scenario: Only a login-walled link
+- **WHEN** the user opens a posting whose only link is on a login-walled host
+- **THEN** the note says no link can be checked
+
+#### Scenario: Applied posting set by hand
+- **WHEN** the user sets a posting with application status „wartet auf Antwort“ to closed
+- **THEN** the note says it was set by hand and promises no check
+
+#### Scenario: Posting in progress set by hand
+- **WHEN** the user sets a posting with application status „in Arbeit“ and a checkable link to closed
+- **THEN** the note says it was set by hand and that the next check replaces it
+
 ## ADDED Requirements
 
 ### Requirement: Filter select
