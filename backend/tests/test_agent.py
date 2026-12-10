@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from typing import get_args
 
 import pytest
 from conftest import (
@@ -16,10 +17,10 @@ from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.messages import ToolMessage
 from test_triage_graph import POLICY_PACK, Harness, StubClassifier, add_posting, judge_by_title
 
-from jobadvaisor.agent import AGENT_TOOLS, AgentContext, Reply, answer
+from jobadvaisor.agent import AGENT_TOOLS, AgentContext, Reply, agent_tools, answer
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
-from jobadvaisor.data.models import Score, company_id
+from jobadvaisor.data.models import ApplicationStatus, Score, company_id
 from jobadvaisor.data.writer import write_score
 from jobadvaisor.index import PostingIndex
 from jobadvaisor.intake.fetch import Page
@@ -99,6 +100,7 @@ def test_relabel_request_stores_no_label_and_no_tool_writes_data(harness):
     assert set(model.tool_names) == set(AGENT_TOOLS)
     assert not any(word in name for name in AGENT_TOOLS for word in ("label", "rate", "write"))
     assert "„Anzeigen“ view" in model.seen_text() and "beworben" in model.seen_text()
+    assert "„in Arbeit“" in model.seen_text() and "„abgelehnt“" in model.seen_text()
     assert "#/anzeigen/" in model.seen_text()
     assert "Always answer in German" in model.seen_text()
 
@@ -272,6 +274,40 @@ def test_best_open_postings_list_applied_ones_when_asked(harness):
     answer(ASK, model, context(harness))
     rows = json.loads(tool_output(model, "best_open_postings"))
     assert [(row["posting_id"], row["status"]) for row in rows] == [("applied", "applied")]
+
+
+GERMAN_STATUS = {"open": "offen", "in_progress": "in Arbeit", "applied": "wartet auf Antwort",
+                 "interview": "im Auswahlverfahren", "rejected": "abgelehnt", "done": "erledigt"}
+
+
+def test_the_tool_description_names_every_status_with_its_german_name(harness):
+    [tool] = [tool for tool in agent_tools(context(harness)) if tool.name == "best_open_postings"]
+    assert set(GERMAN_STATUS) == set(get_args(ApplicationStatus))
+    for status, german in GERMAN_STATUS.items():
+        assert f'"{status}"' in tool.description and german in tool.description
+
+
+def test_best_open_postings_list_the_postings_in_progress_that_are_not_closed(harness):
+    add_posting(harness.root, "working", "Backend Engineer 9", status="in_progress",
+                schema_version="2")
+    add_posting(harness.root, "working-gone", "Backend Engineer 8", status="in_progress",
+                schema_version="2", availability=CLOSED)
+    add_posting(harness.root, "waiting", "Backend Engineer 7", status="applied",
+                schema_version="2")
+    model = ToolScriptModel(plan=[("best_open_postings", {"statuses": ["in_progress"]})])
+    answer(ASK, model, context(harness))
+    rows = json.loads(tool_output(model, "best_open_postings"))
+    assert [(row["posting_id"], row["status"]) for row in rows] == [("working", "in_progress")]
+
+
+def test_best_open_postings_without_statuses_list_only_open_ones(harness):
+    for status in ("in_progress", "interview", "rejected"):
+        add_posting(harness.root, status.replace("_", "-"), "Backend Engineer 9", status=status,
+                    schema_version="2")
+    model = ToolScriptModel(plan=[("best_open_postings", {})])
+    answer(ASK, model, context(harness))
+    rows = json.loads(tool_output(model, "best_open_postings"))
+    assert {row["status"] for row in rows} == {"open"}
 
 
 def test_similar_postings_include_unrated_ones_and_leave_out_withheld_ones(harness):
