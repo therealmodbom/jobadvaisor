@@ -167,7 +167,7 @@ def test_the_form_shows_the_tables_and_takes_the_mapping(page, app_url, first_li
     expect(values.get_by_role("combobox")).to_have_count(len(MAPPING))
     expect(values.get_by_text("neu")).to_have_count(0)  # nothing is stored yet: all would be new
     expect(values.get_by_label(ABSAGE)).to_have_count(1)
-    page.get_by_label("Bewerbung raus", exact=True).select_option(label="beworben")
+    page.get_by_label("Bewerbung raus", exact=True).select_option(label="wartet auf Antwort")
     values.get_by_label(ABSAGE).select_option(label="erledigt")
     page.get_by_label("kein Interesse", exact=True).select_option(label="erledigt")
     page.get_by_label("Stelle weg", exact=True).select_option(label="überspringen")
@@ -219,7 +219,7 @@ def test_the_pool_shows_the_imported_postings_by_origin(page, app_url, data_root
     # Without the filter the open view lists the 3 open imports and the manual posting.
     expect(headings).to_have_count(4)
     expect(page.get_by_role("link", name=MANUAL_TITLE, exact=True)).to_be_visible()
-    page.get_by_role("button", name="Herkunft").click()
+    page.select_option("#pool-filter", label="Herkunft")
     expected = sorted(titles_by_url(data_root).values())
     assert len(expected) == 5 and MANUAL_TITLE not in expected
     expect(headings).to_have_count(5)
@@ -281,21 +281,21 @@ def test_a_differing_status_is_decided_per_posting(page, app_url, data_root, sit
                                         exact=True)
                     for page_name in ("static", "import-rejected"))
     expect(section.get_by_role("listitem")).to_have_count(2)
-    expect(opened).to_contain_text("App: offen · Liste: beworben")
+    expect(opened).to_contain_text("App: offen · Liste: wartet auf Antwort")
     expect(kept).to_contain_text("App: erledigt · Liste: offen")
 
     opened.get_by_role("button", name="Aus Liste übernehmen").click()
-    expect(opened.get_by_role("status")).to_have_text("Übernommen: beworben")
+    expect(opened.get_by_role("status")).to_have_text("Übernommen: wartet auf Antwort")
     kept.get_by_role("button", name="App behalten").click()
     expect(kept).to_contain_text("App-Status bleibt: erledigt")
 
     page.goto(f"{app_url}/#/pool")
-    page.get_by_role("button", name="Beworben", exact=True).click()
+    page.select_option("#pool-filter", label="Wartet auf Antwort")
     expect(page.get_by_role("link", name=titles[f"{site}/static.html"], exact=True)
            ).to_be_visible()
     expect(page.get_by_role("link", name=titles[f"{site}/import-rejected.html"],
                             exact=True)).to_have_count(0)
-    page.get_by_role("button", name="Erledigt", exact=True).click()
+    page.select_option("#pool-filter", label="Erledigt")
     expect(page.get_by_role("link", name=titles[f"{site}/import-rejected.html"],
                             exact=True)).to_be_visible()
 

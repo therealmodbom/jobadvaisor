@@ -159,13 +159,18 @@ def test_an_excluded_posting_has_a_disabled_button_with_its_reason(page, app_url
 def test_the_score_range_narrows_the_pool_and_resets_at_desktop_and_phone_width(
         page, app_url, data_root):
     """Without a score file `fresh` is unscored again: "ohne Score" lists only it, 0 to 0 lists
-    nothing, "Filter zurücksetzen" lists the open postings; the controls fit a 390 px page."""
+    nothing, "Filter zurücksetzen" lists the open postings; the controls fit a 390 px page,
+    "Filter" first among them."""
     (data_root / "scores/fresh.json").unlink()
     page.goto(f"{app_url}/#/pool")
     page.reload()
+    filt = page.locator("#pool-filter")
+    text = page.get_by_label("Titel oder Firma")
     von = page.get_by_role("combobox", name="von", exact=True)
     bis = page.get_by_role("combobox", name="bis", exact=True)
     expect(pool_row(page, RATED)).to_be_visible()
+    row = filt.bounding_box(), text.bounding_box()
+    assert row[0]["x"] < row[1]["x"] and abs(row[0]["y"] - row[1]["y"]) < 20  # first in one row
     try:
         bis.select_option(label="ohne Score")
         expect(pool_row(page, FRESH)).to_be_visible()
@@ -181,8 +186,9 @@ def test_the_score_range_narrows_the_pool_and_resets_at_desktop_and_phone_width(
         bis.select_option(label="ohne Score")
         expect(pool_row(page, FRESH)).to_be_visible()
         expect(pool_row(page, RATED)).to_have_count(0)
-        for control in (von, bis, page.get_by_role("combobox", name="Sortierung")):
+        for control in (filt, von, bis, page.get_by_role("combobox", name="Sortierung")):
             expect(control).to_be_in_viewport()
+        assert filt.bounding_box()["y"] < text.bounding_box()["y"]  # stacked, "Filter" on top
         assert page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth")
     finally:  # later tests share the page: desktop width and the full range again

@@ -144,7 +144,7 @@ def take_images(row: dict, problems: list[str]) -> None:
             page.screenshot(path=OUT / name)
 
         page.goto(f"{URL}/#/pool")
-        page.get_by_role("button", name=FILTER).click()
+        page.select_option("#pool-filter", label=FILTER)
         first = page.get_by_role("list", name="Anzeigen").get_by_role("listitem").first
         expect(first.locator(f"a[href='#/anzeigen/{row['posting_id']}']")).to_be_visible()
         shoot("pool.png")
