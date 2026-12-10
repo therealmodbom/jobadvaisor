@@ -9,7 +9,10 @@ export const CATEGORIES: Record<string, string> = {
 }
 
 /** The application statuses with their German names, in menu order. */
-export const STATUSES: [Status, string][] = [['open', 'offen'], ['applied', 'beworben'], ['done', 'erledigt']]
+export const STATUSES: [Status, string][] = [
+  ['open', 'offen'], ['in_progress', 'in Arbeit'], ['applied', 'wartet auf Antwort'],
+  ['interview', 'im Auswahlverfahren'], ['rejected', 'abgelehnt'], ['done', 'erledigt'],
+]
 
 /** The German names of `categories`, joined by commas. */
 export function categoryNames(categories: string[]): string {

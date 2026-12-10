@@ -123,10 +123,39 @@
       ],
       "title": "Origin",
       "type": "object"
+    },
+    "StatusChange": {
+      "additionalProperties": false,
+      "description": "One change of a posting's application status: the `status` it was set to and `at`, when.",
+      "properties": {
+        "status": {
+          "enum": [
+            "open",
+            "in_progress",
+            "applied",
+            "interview",
+            "rejected",
+            "done"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "at"
+      ],
+      "title": "StatusChange",
+      "type": "object"
     }
   },
   "additionalProperties": false,
-  "description": "`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.\nVersions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without\nan origin. New postings are written as version 2. `status` is the user's application status.\n`urls` holds the submitted URL first when `source_type` is url. `guard` absent means never\nscreened; `availability` absent means never checked (it does not change the schema version);\n`added_urls` names the links of `urls` (each by exact string) added for a duplicate by text\nafter the posting was stored, absent or null when there are none (no schema version change\neither); `legacy_decision` is written only by an exporter. Unresolved `title`, `company` or\n`location_raw` hold \"unknown\".",
+  "description": "`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.\nVersions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without\nan origin. New postings are written as version 2. `status` is the user's application status\n(every value keeps version 2): `open` (the default), `in_progress` (the user prepares an\napplication), `applied` (applied, no reply yet; the UI says „wartet auf Antwort“),\n`interview` (the employer invited the user, until an offer or a rejection), `rejected` (the\napplication ended with a no, from either side) or `done` (every other end).\n`status_changes` lists each change of `status` with its time, oldest first; absent means none\nrecorded (it does not change the schema version).\n`urls` holds the submitted URL first when `source_type` is url. `guard` absent means never\nscreened; `availability` absent means never checked (it does not change the schema version);\n`added_urls` names the links of `urls` (each by exact string) added for a duplicate by text\nafter the posting was stored, absent or null when there are none (no schema version change\neither); `legacy_decision` is written only by an exporter. Unresolved `title`, `company` or\n`location_raw` hold \"unknown\".",
   "if": {
     "properties": {
       "source_type": {
@@ -202,11 +231,29 @@
       "default": "open",
       "enum": [
         "open",
+        "in_progress",
         "applied",
+        "interview",
+        "rejected",
         "done"
       ],
       "title": "Status",
       "type": "string"
+    },
+    "status_changes": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/StatusChange"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Status Changes"
     },
     "origin": {
       "anyOf": [

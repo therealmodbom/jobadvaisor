@@ -83,8 +83,8 @@ export type Label = {
 /** A reason chip of the policy pack; no polarity fits either verdict. */
 export type ReasonChip = { id: string; label: string; polarity: 'positive' | 'negative' | null }
 
-/** The application status of a posting. */
-export type Status = 'open' | 'applied' | 'done'
+/** The application status of a posting. `applied` is shown as "wartet auf Antwort". */
+export type Status = 'open' | 'in_progress' | 'applied' | 'interview' | 'rejected' | 'done'
 
 /** Whether a posting is still open for applications: a check or the user set `state` at `set_at`
  * (ISO timestamp). `unknown` is what a check stores when it could not tell. A pool row carries

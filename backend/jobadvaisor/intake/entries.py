@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from jobadvaisor.data.models import ImportMapping
+from jobadvaisor.data.models import ApplicationStatus, ImportMapping
 
 DEFAULT_TABLE = "Tabelle"
 MAX_VALUES = 30  # a column with more distinct values is no status or assessment column
@@ -154,9 +154,10 @@ def preview(markdown: str) -> dict:
                        if len(values) <= MAX_VALUES}}
 
 
-def mapped_status(mapping: ImportMapping, value: str | None) -> Literal[
-        "open", "applied", "done", "skip"]:
-    """The status `mapping.values` gives the list's status `value` (trimmed, without case);
-    open for an empty or unnamed value."""
+def mapped_status(mapping: ImportMapping, value: str | None) -> ApplicationStatus | Literal[
+        "skip"]:
+    """The application status `mapping.values` gives the list's status `value` (trimmed,
+    without case), or `skip` for an entry that is not imported; open for an empty or unnamed
+    value."""
     known = {_norm(key): status for key, status in mapping.values.items()}
     return known.get(_norm(value), "open") if value else "open"

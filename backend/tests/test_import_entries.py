@@ -1,7 +1,9 @@
+from typing import get_args, get_type_hints
+
 import httpx
 import pytest
 
-from jobadvaisor.data.models import ImportMapping
+from jobadvaisor.data.models import ApplicationStatus, ImportMapping
 from jobadvaisor.intake.entries import (
     mapped_status,
     parse_entries,
@@ -117,6 +119,25 @@ def test_column_names_and_values_match_trimmed_and_without_case():
 
     assert entry.status == "Offen"
     assert mapped_status(mapping, entry.status) == "applied"
+
+
+@pytest.mark.parametrize("status", ["in_progress", "interview", "rejected"])
+def test_a_value_maps_to_a_new_status(status):
+    mapping = ImportMapping(status_column="Stand", values={"Unterlagen in Vorbereitung": status})
+    assert mapped_status(mapping, "unterlagen in vorbereitung") == status
+
+
+def test_mapped_status_declares_every_application_status_and_skip():
+    parts = get_args(get_type_hints(mapped_status)["return"])  # ApplicationStatus | Literal["skip"]
+    assert {value for part in parts for value in get_args(part)} == {
+        *get_args(ApplicationStatus), "skip"}
+
+
+def test_a_mapping_stored_with_the_old_statuses_loads_and_maps_as_before():
+    mapping = ImportMapping.model_validate_json(
+        '{"status_column": "Stand", "values": {"raus": "applied", "Absage": "done"}}')
+    assert (mapped_status(mapping, "raus"), mapped_status(mapping, "Absage")) == (
+        "applied", "done")
 
 
 def test_an_unmapped_or_empty_value_is_open():

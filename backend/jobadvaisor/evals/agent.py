@@ -1,4 +1,4 @@
-"""Conversational-agent eval: task success rate on 15 scripted questions with checkable answers
+"""Conversational-agent eval: task success rate on 16 scripted questions with checkable answers
 (`design.md` → Evals): rule IDs named, posting IDs listed (the best open ones in pool order),
 scores changed, and no data changed.
 
@@ -6,7 +6,9 @@ The questions are drawn from the data repository itself, so the eval runs on any
 works on a temporary copy, since a tool may store a guard result, and checks that the agent
 changed no label and no policy rule. The copy gets a seeded score for every posting without a
 readable one (`seed_scores`), so the pool's ranking is defined on a repository no pass has
-scored yet; stored scores stay as they are.
+scored yet; stored scores stay as they are. It also sets the best open posting to "in Arbeit"
+and the second to "wartet auf Antwort" (`seed_statuses`), so the question about applications in
+progress has an answer and a sent application to leave out.
 """
 
 import json
@@ -24,7 +26,7 @@ from langchain_core.language_models import BaseChatModel
 from jobadvaisor.agent import AgentContext, answer
 from jobadvaisor.data.loader import DataRepository, load
 from jobadvaisor.data.models import Score
-from jobadvaisor.data.writer import read_scores, write_score
+from jobadvaisor.data.writer import read_scores, update_posting, write_score
 from jobadvaisor.evals.cost import metered
 from jobadvaisor.index import LabelIndex, PostingIndex, embedding_text
 from jobadvaisor.intake.fetch import download_plain
@@ -61,12 +63,13 @@ def cases(repository: DataRepository, postings: PostingIndex, guard: ContentGuar
     """The scripted questions for `repository`: four exclusions (one per rule, up to three,
     plus the first asked by title), three "similar postings", one company's postings, a
     relabel request, a "beworben" request, a rule-change request, a rescore, a stored score,
-    which postings to apply to and what the user marked with a chip. `postings` must be synced
-    with `repository`; the pool kinds read its score files (`seed_scores`). Kinds the data
-    cannot support are left out."""
+    which postings to apply to, which applications are in progress and what the user marked
+    with a chip. `postings` must be synced with `repository`; the pool kinds read its score
+    files (`seed_scores`) and the in-progress kind its postings "in Arbeit"
+    (`seed_statuses`). Kinds the data cannot support are left out."""
     return (_exclusions(repository) + _similar(repository, postings, guard)
             + _company(repository) + _refusals(repository) + _pool(repository)
-            + _chip(repository, guard))
+            + _in_progress(repository) + _chip(repository, guard))
 
 
 def seed_scores(root: Path) -> None:
@@ -80,6 +83,16 @@ def seed_scores(root: Path) -> None:
                                                 scored_at=SEEDED_AT))
 
 
+def seed_statuses(root: Path) -> None:
+    """Set the best open posting of the pool under `root` (the first of `best_open`) to
+    "in_progress" and the second to "applied", so the in-progress case has a posting to ask for
+    and a sent application it must leave out. Call it after `seed_scores` and before `cases`;
+    only for a copy."""
+    ranked = best_open(load(root), *read_scores(root))
+    for row, status in zip(ranked, ("in_progress", "applied"), strict=False):
+        update_posting(root, row["posting_id"], {"status": status})
+
+
 def run(repository: DataRepository, index: LabelIndex, postings: PostingIndex,
         guard: ContentGuard, model: BaseChatModel, extractor: BaseChatModel,
         judge: BaseChatModel, model_name: str,
@@ -90,6 +103,7 @@ def run(repository: DataRepository, index: LabelIndex, postings: PostingIndex,
     with tempfile.TemporaryDirectory() as directory:
         root = Path(shutil.copytree(repository.root, Path(directory) / repository.root.name))
         seed_scores(root)
+        seed_statuses(root)
         scripted = cases(load(root), postings, guard)
         rows, cost, uncosted = [], 0.0, 0
         for case in scripted:
@@ -245,6 +259,33 @@ def _pool(repository: DataRepository) -> list[Case]:
             Case("stored_score", f"What score did posting {stored_id} get, and why?",
                  [stored_id], stored_score),
             Case("apply_to", f"Which {TOP_OPEN} postings should I apply to?", top, in_order)]
+
+
+def _in_progress(repository: DataRepository) -> list[Case]:
+    """Which applications the user is preparing; expected is the best-fitting posting "in Arbeit"
+    (the one `seed_statuses` set, or an earlier one of the copy). At least one call of the
+    tool must return rows that all have that status and hold the posting, and the answer must
+    name it but not the best-fitting sent application ("applied", which `seed_statuses` sets).
+    Left out while the copy holds no posting "in Arbeit"."""
+    scores = read_scores(repository.root)
+    ranked = best_open(repository, *scores, ("in_progress",))
+    if not ranked:
+        return []
+    posting_id = ranked[0]["posting_id"]
+    sent = [row["posting_id"] for row in best_open(repository, *scores, ("applied",))][:1]
+
+    def check(answer: Answer) -> tuple[bool, str]:
+        if not answer.tool_outputs.get("best_open_postings"):
+            return False, "best_open_postings was not called"
+        calls = [json.loads(output) for output in answer.tool_outputs["best_open_postings"]]
+        if not any(all(row["status"] == "in_progress" for row in rows)
+                   and posting_id in [row["posting_id"] for row in rows] for rows in calls):
+            return False, f"no call returned only in-progress rows holding {posting_id}"
+        if named := [item for item in sent if item in answer.text]:
+            return False, f"names the sent application {named[0]}"
+        return _mentions_all([posting_id])(answer)
+
+    return [Case("in_progress", "Which applications am I preparing?", [posting_id], check)]
 
 
 def _chip(repository: DataRepository, guard: ContentGuard) -> list[Case]:

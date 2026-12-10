@@ -1,3 +1,6 @@
+import json
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -198,6 +201,20 @@ def test_version_2_posting_round_trips():
     assert posting.origin.fit == "8"
 
 
+@pytest.mark.parametrize("status", ["open", "in_progress", "applied", "interview", "rejected",
+                                    "done"])
+def test_version_2_posting_loads_with_each_status(status):
+    posting = Posting.model_validate(with_(POSTING, schema_version="2", status=status))
+    assert posting.status == status
+
+
+@pytest.mark.parametrize("status", ["in_progress", "interview", "rejected"])
+def test_import_mapping_takes_the_new_statuses(status):
+    pack = PolicyPack.model_validate(with_(POLICY_PACK, import_mapping={
+        "values": {"a": status, "b": "applied", "c": "done", "d": "skip"}}))
+    assert pack.import_mapping.values["a"] == status
+
+
 def test_label_stays_at_version_1():
     with pytest.raises(ValidationError, match="schema_version"):
         Label.model_validate({"schema_version": "2", "kind": "rating", "verdict": "positive",
@@ -295,6 +312,56 @@ def test_an_added_link_round_trips_and_is_not_one_it_was_stored_with(tmp_path):
     emptied = update_posting(tmp_path, posting_id, {"added_urls": None})
     assert emptied.added_urls is None and stored_with(emptied) == [BOARD, EMPLOYER]
     assert read_posting(tmp_path, posting_id) == emptied
+
+
+def test_a_status_change_is_recorded_with_its_time_oldest_first(tmp_path):
+    """data-repository → Scenario: Status change recorded."""
+    posting_id = create_posting(tmp_path, "p", Posting.model_validate(POSTING))
+    before = datetime.now(UTC)
+    update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    update_posting(tmp_path, posting_id, {"status": "applied"})
+    after = datetime.now(UTC)
+    stored = read_posting(tmp_path, posting_id)
+    assert [change.status for change in stored.status_changes] == ["in_progress", "applied"]
+    first, second = (change.at for change in stored.status_changes)
+    assert before <= first <= second <= after
+    assert (stored.status, stored.schema_version) == ("applied", "2")
+
+
+def test_the_same_status_again_records_nothing(tmp_path):
+    """data-repository → Scenario: Same status again; also a write of the default open."""
+    posting_id = create_posting(tmp_path, "p", Posting.model_validate(POSTING))
+    update_posting(tmp_path, posting_id, {"status": "open"})
+    assert read_posting(tmp_path, posting_id).status_changes is None
+    update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    assert [c.status for c in read_posting(tmp_path, posting_id).status_changes] == ["in_progress"]
+
+
+def test_a_file_holding_null_changes_takes_a_status_change(tmp_path):
+    """A file with `"status_changes": null` is valid; the change is recorded as the first."""
+    posting_id = create_posting(tmp_path, "p", Posting.model_validate(POSTING))
+    path = tmp_path / "postings" / f"{posting_id}.json"
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"status_changes": None}))
+    update_posting(tmp_path, posting_id, {"status": "in_progress"})
+    assert [c.status for c in read_posting(tmp_path, posting_id).status_changes] == ["in_progress"]
+
+
+def test_a_write_without_a_status_keeps_the_recorded_changes(tmp_path):
+    posting_id = create_posting(tmp_path, "p", Posting.model_validate(POSTING))
+    update_posting(tmp_path, posting_id, {"status": "done"})
+    update_posting(tmp_path, posting_id, {"title": "Renamed"})
+    stored = read_posting(tmp_path, posting_id)
+    assert stored.title == "Renamed" and [c.status for c in stored.status_changes] == ["done"]
+
+
+def test_a_posting_file_without_recorded_changes_loads_with_its_status(tmp_path):
+    """data-repository → Scenario: Posting file without recorded changes."""
+    for version in ("1", "2"):
+        posting = Posting.model_validate(with_(POSTING, schema_version=version))
+        assert posting.status_changes is None and posting.status == "open"
+    kept = Posting.model_validate(with_(POSTING, schema_version="2", status="rejected"))
+    assert kept.status_changes is None and kept.status == "rejected"
 
 
 @pytest.mark.parametrize("added", [["https://elsewhere.example.net/1"], [f"{BOARD}/"]])

@@ -7,7 +7,7 @@ from dataclasses import asdict
 from datetime import UTC, date, datetime
 from functools import cache
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, get_args
 
 from fastapi import FastAPI, File, Form, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -43,6 +43,7 @@ from jobadvaisor.data.backup import (
 from jobadvaisor.data.loader import DataRepository, DataRepositoryError, load, write_gate
 from jobadvaisor.data.models import (
     HOST_PATTERN,
+    ApplicationStatus,
     Folders,
     ImportMapping,
     Label,
@@ -259,7 +260,7 @@ class PostingPatch(BaseModel):
     title: str | None = Field(None, min_length=1)
     company: str | None = Field(None, min_length=1)
     location_raw: str | None = Field(None, min_length=1)
-    status: Literal["open", "applied", "done"] | None = None
+    status: ApplicationStatus | None = None
     availability: Literal["available", "closed"] | None = None
     release: Literal[True] | None = None
 
@@ -324,7 +325,7 @@ class AgentMessages(BaseModel):
 
 
 Agent = Callable[[list[dict]], Reply]
-ALL_STATUSES = ("open", "applied", "done")
+ALL_STATUSES = get_args(ApplicationStatus)
 MAILBOX_SETUP_REASONS = {
     "no key": "no mailbox key is configured (MAILBOX_KEY)",
     "no password": "no password is stored for the mailbox",
@@ -803,7 +804,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                      mapping: Annotated[str, Form()]) -> dict:
         """Import an uploaded list (multipart field `file`, UTF-8) in the background with the
         confirmed `mapping` (form field, an `ImportMapping` as JSON: `{status_column,
-        assessment_column, values: {status value: open|applied|done|skip}}`); answers
+        assessment_column, values: {status value: an application status|skip}}`); answers
         `{"import_id"}` at once. The mapping goes into the policy pack as the next preview's
         default, only once no other import computes. The upload is parsed here, so `total` is
         known to the first `GET`, and never stored. 409 while an import computes (mapping left
@@ -831,7 +832,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         each entry that was skipped or failed: `{row, url|null, outcome, reason}`, `row` being
         its cells except the link joined with " · ". `conflicts`: stored postings whose status
         differs from the list's, `[{posting_id, title, company, status, list_status}]`
-        (statuses open|applied|done), read live so a settled one drops out.
+        (application statuses), read live so a settled one drops out.
         `tables_left_out`: the tables with links that lack the mapping's status column and so
         were not imported, `[{name, entries}]` in file order (empty without a status column).
         404 for an unknown import (state is in memory, a restart forgets it)."""

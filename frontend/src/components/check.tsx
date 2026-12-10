@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 const HINT_DEFAULT = 'Abbrechen hält nach der aktuellen Anzeige an. Was schon geprüft ist, bleibt gespeichert.'
 const HINT_STOPPING = 'Wird nach der aktuellen Anzeige beendet. Was schon geprüft ist, bleibt gespeichert.'
-const NOTHING_TO_CHECK = 'Nichts zu prüfen: Keine offene Anzeige hat einen Link, den die Prüfung abrufen kann.'
+const NOTHING_TO_CHECK = 'Nichts zu prüfen: Keine offene Anzeige und keine Anzeige in Arbeit hat einen Link, den die Prüfung abrufen kann.'
 /** The ID of the progress hint, which the cancel button names as its description. */
 const HINT_ID = 'check-why'
 

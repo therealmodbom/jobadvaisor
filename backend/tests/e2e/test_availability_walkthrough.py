@@ -149,7 +149,7 @@ def test_a_check_reports_the_postings_it_closed(page, app_url, data_root, reques
 
 def test_both_postings_are_listed_under_the_filter_stelle_geschlossen(page, app_url):
     page.goto(f"{app_url}/#/pool")
-    page.get_by_role("button", name="Stelle geschlossen").click()
+    page.select_option("#pool-filter", label="Stelle geschlossen")
     expect(pool_row(page, GONE)).to_be_visible()
     expect(pool_row(page, MOVED)).to_be_visible()
     expect(pool_row(page, GONE).get_by_text("Stelle geschlossen")).to_be_visible()
@@ -162,7 +162,7 @@ def test_a_closed_posting_can_still_be_rated(page, app_url, data_root):
     with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith("/rating")):
         rate.click()  # the button shows the choice at once; the pool reads it once it is saved
     page.goto(f"{app_url}/#/pool")
-    page.get_by_role("button", name="Stelle geschlossen").click()
+    page.select_option("#pool-filter", label="Stelle geschlossen")
     expect(pool_row(page, MOVED).get_by_role("button", name=f"Ja, auf jeden Fall: {MOVED_TITLE}")
            ).to_have_attribute("aria-pressed", "true")
     assert load(data_root).labels[MOVED].verdict == "positive"
@@ -181,7 +181,7 @@ def test_reopening_by_hand_says_the_next_check_checks_again(page, app_url, data_
     assert availability(data_root, GONE).state == "available"
     assert availability(data_root, GONE).set_by == "user"
     page.goto(f"{app_url}/#/pool")
-    page.get_by_role("button", name="Stelle geschlossen").click()
+    page.select_option("#pool-filter", label="Stelle geschlossen")
     expect(pool_row(page, MOVED)).to_be_visible()
     expect(pool_row(page, GONE)).to_have_count(0)
 
@@ -202,6 +202,6 @@ def test_a_second_check_closes_the_reopened_posting_again(page, app_url, data_ro
     assert load(data_root).labels[MOVED].verdict == "positive"
     assert len(requested) - before == covered  # every posting again, no marker target sent
     assert not any("linkedin.com" in url for url in requested)
-    page.get_by_role("button", name="Stelle geschlossen").click()
+    page.select_option("#pool-filter", label="Stelle geschlossen")
     expect(pool_row(page, GONE)).to_be_visible()
     expect(pool_row(page, MOVED)).to_be_visible()

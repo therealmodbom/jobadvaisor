@@ -136,16 +136,21 @@ class Feature(Entity):
         return self
 
 
+ApplicationStatus = Literal["open", "in_progress", "applied", "interview", "rejected", "done"]
+
+
 class ImportMapping(Entity):
     """What the columns and values of the user's job list mean for the list import. Column names
     and `values` keys match trimmed and without case. `status_column` and `assessment_column`
     name the columns holding the list's status and the user's own assessment (absent: none).
     `values` maps a status value as the list writes it to the application status it stands for
-    (`skip`: the entry is not imported); a value it does not name is open."""
+    (`open`, `in_progress`, `applied` = waiting for a reply, `interview`, `rejected` or `done`,
+    as `Posting.status` defines them; `skip`: the entry is not imported); a value it does not
+    name is open."""
 
     status_column: str | None = None
     assessment_column: str | None = None
-    values: dict[str, Literal["open", "applied", "done", "skip"]] = {}
+    values: dict[str, ApplicationStatus | Literal["skip"]] = {}
 
 
 class ClosedRule(Entity):
@@ -224,10 +229,23 @@ class Availability(Entity):
     set_by: Literal["check", "user"]
 
 
+class StatusChange(Entity):
+    """One change of a posting's application status: the `status` it was set to and `at`, when."""
+
+    status: ApplicationStatus
+    at: AwareDatetime
+
+
 class Posting(Entity):
     """`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.
     Versions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without
-    an origin. New postings are written as version 2. `status` is the user's application status.
+    an origin. New postings are written as version 2. `status` is the user's application status
+    (every value keeps version 2): `open` (the default), `in_progress` (the user prepares an
+    application), `applied` (applied, no reply yet; the UI says „wartet auf Antwort“),
+    `interview` (the employer invited the user, until an offer or a rejection), `rejected` (the
+    application ended with a no, from either side) or `done` (every other end).
+    `status_changes` lists each change of `status` with its time, oldest first; absent means none
+    recorded (it does not change the schema version).
     `urls` holds the submitted URL first when `source_type` is url. `guard` absent means never
     screened; `availability` absent means never checked (it does not change the schema version);
     `added_urls` names the links of `urls` (each by exact string) added for a duplicate by text
@@ -250,7 +268,8 @@ class Posting(Entity):
     urls: list[str] = []
     added_at: AwareDatetime
     presented_at: AwareDatetime | None = None
-    status: Literal["open", "applied", "done"] = "open"
+    status: ApplicationStatus = "open"
+    status_changes: list[StatusChange] | None = None
     origin: Origin | None = None
     guard: Guard | None = None
     availability: Availability | None = None

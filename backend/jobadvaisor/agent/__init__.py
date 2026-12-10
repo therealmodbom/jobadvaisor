@@ -57,8 +57,9 @@ INSTRUCTIONS = (
     "changed, with the old and new score; rescoring stores nothing, and do not promise that "
     "a pass will store the new scores. You cannot create, change or delete labels, exclusion "
     "rules, the profile or a posting's application status: when asked to rate or relabel, say that "
-    "ratings are given in the „Anzeigen“ view; when asked to mark a posting „beworben“ or "
-    "„erledigt“, say that the status is set in the „Anzeigen“ view; rules live in the Policy "
+    "ratings are given in the „Anzeigen“ view; when asked to set a posting's application "
+    "status, for example „beworben“, „in Arbeit“ or „abgelehnt“, say that the status is set in "
+    "the „Anzeigen“ view; rules live in the Policy "
     "Pack. Change nothing then. Always answer in German, whatever language the user or a "
     "posting uses, and keep posting IDs, rule IDs and scores as the tools return them. "
     + " ".join(DATA_RULE.format(tag=tag) for tag in ("posting", "page", "results"))
@@ -195,8 +196,12 @@ def agent_tools(context: AgentContext) -> list:
         """The best-fitting postings of the whole pool, in the pool's ranking (rated positive
         first, then unrated by stored score), each with score, the user's rating, application
         status and its page address; postings rated negative, excluded, held or closed and the
-        pool's exploration picks are left out. Only open postings unless `statuses` names others
-        ("open", "applied" = beworben, "done" = erledigt). At most 20."""
+        pool's exploration picks are left out. Only open postings unless `statuses` names others:
+        "open" = offen, "in_progress" = in Arbeit (the user prepares the application, not sent
+        yet), "applied" = wartet auf Antwort (beworben: sent, no reply yet),
+        "interview" = im Auswahlverfahren (sent, the employer is selecting),
+        "rejected" = abgelehnt, "done" = erledigt. Pass only the statuses the question asks for.
+        At most 20."""
         ranked = pool.best_open(repository, *scores(), tuple(statuses or ["open"]))
         rows = []
         for row in ranked[:max(1, min(limit, MAX_LISTED))]:
