@@ -28,7 +28,7 @@ The design was approved in the design review on 2026-12-10: [Bewerbungsstatus: i
 
 ## Non-goals
 
-- A history of status changes, or a date per status. The git history of the data repository records each status change.
+- A history of status changes, or a date per status. The git history of the data repository holds the status of each backup; a status changed twice between two backups keeps only its later value.
 - Reminders for a pending reply.
 - Counts per filter: [#122 (Pool: a count on every filter, and shown of total)](https://github.com/therealmodbom/jobadvaisor/issues/122).
 - Several filters at once. The select allows one filter; buttons are only useful when several filters can be active at once.
