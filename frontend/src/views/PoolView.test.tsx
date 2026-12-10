@@ -32,6 +32,10 @@ async function titles() {
 
 const row = (title: string) => within(screen.getByRole('heading', { name: title }).closest('li')!)
 
+/** The select "Filter" and a pick of one of its options by its name. */
+const filterSelect = () => screen.getByRole('combobox', { name: 'Filter' })
+const pickFilter = (name: string) => userEvent.selectOptions(filterSelect(), name)
+
 /** Advance the fake poll timer and let the pending answers settle. */
 const tick = () => act(() => vi.advanceTimersByTimeAsync(POLL_MS))
 
@@ -41,7 +45,7 @@ test('the default filter lists the open rows in server order', async () => {
   expect(await titles()).toEqual(['Data Analyst (m/w/d)', 'Data Engineer (m/w/d)', 'Datenjournalist (m/w/d)',
     'Neue Stelle (m/w/d)', 'Junior Controller (m/w/d)', 'Vertrieb Innendienst (m/w/d)', 'Analyst (m/w/d)',
     'Buchhalter (m/w/d)', 'Importierte Stelle (m/w/d)'])
-  expect(screen.getByRole('button', { name: 'Offen' })).toHaveAttribute('aria-pressed', 'true')
+  expect(filterSelect()).toHaveDisplayValue('Offen')
 })
 
 test('a row shows score, rating, status, link and the exploration mark', async () => {
@@ -84,21 +88,83 @@ test.each([
   ['Noch nicht bewertet', ['Data Engineer (m/w/d)', 'Datenjournalist (m/w/d)', 'Neue Stelle (m/w/d)',
     'Vertrieb Innendienst (m/w/d)', 'Analyst (m/w/d)', 'Buchhalter (m/w/d)', 'Importierte Stelle (m/w/d)']],
   ['Bewertet', ['Data Analyst (m/w/d)', 'Junior Controller (m/w/d)']],
-  ['Beworben', ['Projektleiter (m/w/d)']],
+  ['Wartet auf Antwort', ['Projektleiter (m/w/d)']],
   ['Erledigt', ['Berater (m/w/d)']],
 ])('filter %s shows the right rows', async (name, expected) => {
   stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name }))
+  await pickFilter(name)
   expect(await titles()).toEqual(expected)
+})
+
+test('one filter per status lists only the postings with that status', async () => {
+  stubApi({ 'GET /pool': { body: poolWith({ rows: [
+    makeRow('o', 'Offene Stelle (m/w/d)'),
+    makeRow('w', 'Stelle in Arbeit (m/w/d)', { status: 'in_progress' }),
+    makeRow('a', 'Stelle wartet (m/w/d)', { status: 'applied' }),
+    makeRow('i', 'Stelle im Verfahren (m/w/d)', { status: 'interview' }),
+    makeRow('r', 'Stelle abgelehnt (m/w/d)', { status: 'rejected' }),
+    makeRow('d', 'Stelle erledigt (m/w/d)', { status: 'done' })] }) } })
+  render(<PoolView />)
+  expect(await titles()).toEqual(['Offene Stelle (m/w/d)'])
+  const expected: [string, string][] = [['In Arbeit', 'Stelle in Arbeit (m/w/d)'], ['Wartet auf Antwort', 'Stelle wartet (m/w/d)'],
+    ['Im Auswahlverfahren', 'Stelle im Verfahren (m/w/d)'], ['Abgelehnt', 'Stelle abgelehnt (m/w/d)'], ['Erledigt', 'Stelle erledigt (m/w/d)']]
+  for (const [name, title] of expected) {
+    await pickFilter(name)
+    expect(await titles()).toEqual([title])
+  }
+})
+
+test('the filter select sits first in the filter row and lists "Alle", then the three groups in order', async () => {
+  stubApi({ 'GET /pool': { body: POOL } })
+  render(<PoolView />)
+  await titles()
+  const select = filterSelect()
+  expect(select).toHaveAccessibleName('Filter')
+  expect(screen.queryByRole('group', { name: 'Filter' })).toBeNull()
+  const fields = [select, screen.getByLabelText('Titel oder Firma'), von(), sortSelect()]
+  expect(fields.every((field, index) => index === 0 || (fields[index - 1].compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true)
+  expect(Array.from(select.children).map((child) => child.tagName === 'OPTGROUP'
+    ? [child.getAttribute('label'), Array.from(child.children).map((option) => option.textContent)] : child.textContent)).toEqual([
+    'Alle',
+    ['Zum Entscheiden', ['Offen', 'Noch nicht bewertet', 'Bewertet']],
+    ['Bewerbung', ['In Arbeit', 'Wartet auf Antwort', 'Im Auswahlverfahren', 'Abgelehnt', 'Erledigt']],
+    ['Weitere', ['Stelle geschlossen', 'Herkunft']]])
+})
+
+test('a filter is picked in the select and focus stays on it', async () => {
+  stubApi({ 'GET /pool': { body: poolWith({ rows: [
+    makeRow('o', 'Offene Stelle (m/w/d)'), makeRow('r', 'Stelle abgelehnt (m/w/d)', { status: 'rejected' })] }) } })
+  render(<PoolView />)
+  await titles()
+  await pickFilter('Abgelehnt')
+  expect(await titles()).toEqual(['Stelle abgelehnt (m/w/d)'])
+  expect(filterSelect()).toHaveFocus()
+})
+
+test('"Alle" lists every posting of a company, whatever its status, availability or origin', async () => {
+  const closed = { state: 'closed' as const, set_at: '2026-11-20T13:05:00+00:00', set_by: 'check' as const }
+  stubApi({ 'GET /pool': { body: poolWith({ rows: [
+    makeRow('o', 'Offene Stelle (m/w/d)', { company: 'Zielfirma' }),
+    makeRow('c', 'Geschlossene Stelle (m/w/d)', { company: 'Zielfirma', availability: closed }),
+    makeRow('a', 'Stelle wartet (m/w/d)', { company: 'Zielfirma', status: 'applied' }),
+    makeRow('r', 'Stelle abgelehnt (m/w/d)', { company: 'Zielfirma', status: 'rejected' }),
+    makeRow('i', 'Importierte Stelle (m/w/d)', { company: 'Zielfirma', origin: { table: 'jobs_alt', fit: null, status: null } }),
+    makeRow('x', 'Fremde Stelle (m/w/d)', { company: 'Andere' })] }) } })
+  render(<PoolView />)
+  await titles()
+  await pickFilter('Alle')
+  await userEvent.type(screen.getByLabelText('Titel oder Firma'), 'zielfirma')
+  expect(await titles()).toEqual(['Offene Stelle (m/w/d)', 'Geschlossene Stelle (m/w/d)', 'Stelle wartet (m/w/d)',
+    'Stelle abgelehnt (m/w/d)', 'Importierte Stelle (m/w/d)'])
 })
 
 test('the Herkunft filter shows the imported rows of every status and hides the rest', async () => {
   stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Herkunft' }))
+  await pickFilter('Herkunft')
   expect(await titles()).toEqual(['Importierte Stelle (m/w/d)', 'Projektleiter (m/w/d)', 'Berater (m/w/d)'])
 })
 
@@ -966,7 +1032,7 @@ test('changing the status sends the PATCH and the row leaves the default view', 
   await userEvent.selectOptions(row('Data Engineer (m/w/d)').getByRole('combobox'), 'applied')
   await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Data Engineer (m/w/d)' })).toBeNull())
   expect(calls.find((call) => call.method === 'PATCH')!.body).toEqual({ status: 'applied' })
-  await userEvent.click(screen.getByRole('button', { name: 'Beworben' }))
+  await pickFilter('Wartet auf Antwort')
   expect(await titles()).toEqual(['Data Engineer (m/w/d)', 'Projektleiter (m/w/d)'])
 })
 
@@ -1061,11 +1127,11 @@ test('an empty filter result offers to reset the filters', async () => {
   stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Erledigt' }))
+  await pickFilter('Erledigt')
   await userEvent.type(screen.getByLabelText('Titel oder Firma'), 'xyz')
   await userEvent.click(await screen.findByRole('button', { name: 'Filter zurücksetzen' }))
   expect(screen.getByLabelText('Titel oder Firma')).toHaveValue('')
-  expect(screen.getByRole('button', { name: 'Offen' })).toHaveAttribute('aria-pressed', 'true')
+  expect(filterSelect()).toHaveDisplayValue('Offen')
   expect(await titles()).toHaveLength(9)
 })
 
@@ -1484,7 +1550,7 @@ test('Enter with no further unrated posting says so, every time', async () => {
   stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(button('Bewertet'))
+  await pickFilter('Bewertet')
   ;(document.activeElement as HTMLElement).blur()
   await userEvent.keyboard('{Enter}')
   const first = (await screen.findByText(/Keine weitere unbewertete Anzeige/)).textContent
@@ -1539,12 +1605,12 @@ test('a posting rated in "Noch nicht bewertet" stays there until the filter chan
   stubApi({ 'GET /pool': { body: POOL }, 'PUT /postings/p2/rating': rateRoute('p2') })
   render(<PoolView />)
   await titles()
-  await userEvent.click(button('Noch nicht bewertet'))
+  await pickFilter('Noch nicht bewertet')
   await userEvent.click(button(`Ja, auf jeden Fall: ${ENGINEER}`))
   await vi.waitFor(() => expect(button(`Ja, auf jeden Fall: ${ENGINEER}`)).toHaveAttribute('aria-pressed', 'true'))
   expect(await titles()).toContain(ENGINEER)
-  await userEvent.click(button('Bewertet'))
-  await userEvent.click(button('Noch nicht bewertet'))
+  await pickFilter('Bewertet')
+  await pickFilter('Noch nicht bewertet')
   expect(await titles()).not.toContain(ENGINEER)
 })
 
@@ -1589,6 +1655,8 @@ test('a row offers the six statuses in order, and "in Arbeit" is stored at once'
   expect(calls.find((call) => call.method === 'PATCH')!.body).toEqual({ status: 'in_progress' })
   expect(await screen.findByText(`${ENGINEER}: Bewerbungsstatus in Arbeit. Die Anzeige ist nicht mehr in dieser Ansicht.`)).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: ENGINEER })).toBeNull()
+  await pickFilter('In Arbeit')
+  expect(await titles()).toEqual([ENGINEER])
 })
 
 /** The answer of `POST /postings/{id}/score` for `base`: the posting page, of which the pool reads
@@ -1735,9 +1803,9 @@ test('the score range lists only the rows within it, combined with the state and
   await userEvent.selectOptions(von(), '7')
   await userEvent.selectOptions(bis(), '9')
   expect(await titles()).toEqual([DATA_ANALYST, ENGINEER])
-  await userEvent.click(button('Noch nicht bewertet'))
+  await pickFilter('Noch nicht bewertet')
   expect(await titles()).toEqual([ENGINEER])
-  await userEvent.click(button('Offen'))
+  await pickFilter('Offen')
   await userEvent.type(screen.getByLabelText('Titel oder Firma'), 'analyst')
   expect(await titles()).toEqual([DATA_ANALYST])
 })
@@ -1819,8 +1887,8 @@ test('sorted by rating, a row rated here moves to its place when the state filte
   await userEvent.click(button(`Ja, auf jeden Fall: ${ENGINEER}`))
   await vi.waitFor(() => corrections(4))
   expect(await titles()).toEqual(before)
-  await userEvent.click(button('Bewertet'))
-  await userEvent.click(button('Offen'))
+  await pickFilter('Bewertet')
+  await pickFilter('Offen')
   expect((await titles())[0]).toEqual(ENGINEER)
 })
 
@@ -2021,16 +2089,26 @@ test('J, K and Enter follow the sorted order', async () => {
   await vi.waitFor(() => expect(document.getElementById('row-c')).toHaveFocus())
 })
 
-test('keys typed into the range and sort selects trigger no shortcut', async () => {
+test('keys typed into the filter, range and sort selects trigger no shortcut', async () => {
   const calls = stubApi({ 'GET /pool': { body: POOL } })
   render(<PoolView />)
   await titles()
-  for (const select of [von, bis, sortSelect]) {
+  for (const select of [filterSelect, von, bis, sortSelect]) {
     select().focus()
-    await userEvent.keyboard('2j')
+    await userEvent.keyboard('2j{Enter}')
   }
   expect(puts(calls)).toHaveLength(0)
   expect(document.activeElement).toBe(sortSelect())
+})
+
+test('the selected row stays as it was after keys in the filter select', async () => {
+  stubApi({ 'GET /pool': { body: POOL } })
+  render(<PoolView />)
+  await titles()
+  filterSelect().focus()
+  await userEvent.keyboard('jjj{Enter}')
+  expect(document.getElementById('row-p1')).not.toHaveFocus()
+  expect(filterSelect()).toHaveFocus()
 })
 
 test('"Filter zurücksetzen" resets the range as well and keeps the sort, visible in the order', async () => {
@@ -2066,7 +2144,7 @@ test('a status change still removes a row rated here from the list it no longer 
   stubApi({ 'GET /pool': { body: POOL }, 'PUT /postings/p2/rating': rateRoute('p2'), 'PATCH /postings/p2': { body: {} } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(button('Noch nicht bewertet'))
+  await pickFilter('Noch nicht bewertet')
   await userEvent.selectOptions(von(), '7')
   await userEvent.selectOptions(bis(), '9')
   expect(await titles()).toEqual([ENGINEER])
@@ -2082,7 +2160,7 @@ test('a status change removes a row scored here that lies outside the range', as
     'POST /postings/n1/score': { body: scoreAnswer(baseRow('n1'), { state: 'scored', score: 9 }, { counter: AFTER }) } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(button('Noch nicht bewertet'))
+  await pickFilter('Noch nicht bewertet')
   await userEvent.selectOptions(bis(), NO_SCORE)
   await userEvent.click(row(NEW).getByRole('button', { name: 'Score berechnen' }))
   await vi.waitFor(() => corrections(4))
@@ -2240,7 +2318,7 @@ test('with nothing to check the button is inert and an info icon says why', asyn
   const calls = stubApi({ 'GET /pool': { body: poolWith({ next_check: { total: 0 } }) } })
   render(<PoolView />)
   const button = await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (0)' })
-  const reason = 'Nichts zu prüfen: Keine offene Anzeige hat einen Link, den die Prüfung abrufen kann.'
+  const reason = 'Nichts zu prüfen: Keine offene Anzeige und keine Anzeige in Arbeit hat einen Link, den die Prüfung abrufen kann.'
   expect(button).toHaveAttribute('aria-disabled', 'true')
   expect(button).toHaveAccessibleDescription(reason)
   const icon = screen.getByRole('button', { name: 'Warum ist Prüfen nicht möglich?' })
@@ -2551,14 +2629,6 @@ const closedAvailability = { state: 'closed' as const, set_at: '2026-11-20T13:05
 const CLOSED_POOL = poolWith({ rows: POOL.rows.map((entry) => (
   ['p1', 'p2', 'imp1', 'app1'].includes(entry.posting_id) ? { ...entry, availability: closedAvailability } : entry)) })
 
-test('the filters list "Stelle geschlossen" before "Herkunft"', async () => {
-  stubApi({ 'GET /pool': { body: POOL } })
-  render(<PoolView />)
-  await titles()
-  const names = within(screen.getByRole('group', { name: 'Filter' })).getAllByRole('button').map((button) => button.textContent)
-  expect(names).toEqual(['Offen', 'Noch nicht bewertet', 'Bewertet', 'Beworben', 'Erledigt', 'Stelle geschlossen', 'Herkunft'])
-})
-
 test('closed postings leave Offen, Noch nicht bewertet and Bewertet and show under their own filter', async () => {
   stubApi({ 'GET /pool': { body: CLOSED_POOL } })
   render(<PoolView />)
@@ -2566,11 +2636,11 @@ test('closed postings leave Offen, Noch nicht bewertet and Bewertet and show und
   expect(open).not.toContain('Data Analyst (m/w/d)')
   expect(open).not.toContain('Data Engineer (m/w/d)')
   expect(open).not.toContain('Importierte Stelle (m/w/d)')
-  await userEvent.click(screen.getByRole('button', { name: 'Noch nicht bewertet' }))
+  await pickFilter('Noch nicht bewertet')
   expect(await titles()).not.toContain('Data Engineer (m/w/d)')
-  await userEvent.click(screen.getByRole('button', { name: 'Bewertet' }))
+  await pickFilter('Bewertet')
   expect(await titles()).toEqual(['Junior Controller (m/w/d)'])
-  await userEvent.click(screen.getByRole('button', { name: 'Stelle geschlossen' }))
+  await pickFilter('Stelle geschlossen')
   expect(await titles()).toEqual(['Data Analyst (m/w/d)', 'Data Engineer (m/w/d)', 'Importierte Stelle (m/w/d)'])
 })
 
@@ -2585,7 +2655,7 @@ test('a closed row carries the mark, an available, unknown or unchecked one does
   for (const title of ['Verfügbare Stelle (m/w/d)', 'Unbekannte Stelle (m/w/d)', 'Ungeprüfte Stelle (m/w/d)']) {
     expect(row(title).queryByText('Stelle geschlossen')).toBeNull()
   }
-  await userEvent.click(screen.getByRole('button', { name: 'Beworben' }))
+  await pickFilter('Wartet auf Antwort')
   await titles()
   expect(row('Geschlossene Stelle (m/w/d)').getByText('Stelle geschlossen')).toBeVisible()
 })
@@ -2594,18 +2664,33 @@ test('a closed imported posting is listed and marked under Herkunft', async () =
   stubApi({ 'GET /pool': { body: CLOSED_POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Herkunft' }))
+  await pickFilter('Herkunft')
   expect(await titles()).toContain('Importierte Stelle (m/w/d)')
   expect(row('Importierte Stelle (m/w/d)').getByText('Stelle geschlossen')).toBeVisible()
   expect(row('Projektleiter (m/w/d)').getByText('Stelle geschlossen')).toBeVisible()
 })
 
-test('the closed filter keeps only closed postings with application status open', async () => {
+test('the closed filter keeps only closed postings with application status open or in progress', async () => {
   stubApi({ 'GET /pool': { body: CLOSED_POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Stelle geschlossen' }))
+  await pickFilter('Stelle geschlossen')
   expect(await titles()).not.toContain('Projektleiter (m/w/d)')
+})
+
+test('a closed posting in progress is listed under "Stelle geschlossen" and "In Arbeit", marked in both', async () => {
+  stubApi({ 'GET /pool': { body: poolWith({ rows: [
+    makeRow('w', 'Geschlossene Stelle in Arbeit (m/w/d)', { status: 'in_progress', availability: closedAvailability }),
+    makeRow('v', 'Verfügbare Stelle in Arbeit (m/w/d)', { status: 'in_progress' })] }) } })
+  render(<PoolView />)
+  await screen.findByRole('combobox', { name: 'Filter' })
+  await pickFilter('Stelle geschlossen')
+  expect(await titles()).toEqual(['Geschlossene Stelle in Arbeit (m/w/d)'])
+  expect(row('Geschlossene Stelle in Arbeit (m/w/d)').getByText('Stelle geschlossen')).toBeVisible()
+  await pickFilter('In Arbeit')
+  expect(await titles()).toEqual(['Geschlossene Stelle in Arbeit (m/w/d)', 'Verfügbare Stelle in Arbeit (m/w/d)'])
+  expect(row('Geschlossene Stelle in Arbeit (m/w/d)').getByText('Stelle geschlossen')).toBeVisible()
+  expect(row('Verfügbare Stelle in Arbeit (m/w/d)').queryByText('Stelle geschlossen')).toBeNull()
 })
 
 test('a closed posting can be rated from its filter and stays marked', async () => {
@@ -2613,7 +2698,7 @@ test('a closed posting can be rated from its filter and stays marked', async () 
     'PUT /postings/p2/rating': (call) => ratingAnswer({ ...baseRow('p2'), availability: closedAvailability }, call.body as RatingBody) })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Stelle geschlossen' }))
+  await pickFilter('Stelle geschlossen')
   await titles()
   await userEvent.click(screen.getByRole('button', { name: 'Ja, auf jeden Fall: Data Engineer (m/w/d)' }))
   await vi.waitFor(() => expect(calls.some((call) => call.method === 'PUT')).toBe(true))
@@ -2625,7 +2710,7 @@ test('the application status is labelled Bewerbungsstatus in a row', async () =>
   stubApi({ 'GET /pool': { body: CLOSED_POOL } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Stelle geschlossen' }))
+  await pickFilter('Stelle geschlossen')
   await titles()
   const closed = row('Data Engineer (m/w/d)')
   expect(closed.getByText('Stelle geschlossen')).toBeVisible()
@@ -2637,7 +2722,7 @@ test('the pool with closed rows has no accessibility violations', async () => {
   stubApi({ 'GET /pool': { body: CLOSED_POOL } })
   const { container } = render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Stelle geschlossen' }))
+  await pickFilter('Stelle geschlossen')
   await titles()
   expect(await axe(container)).toHaveNoViolations()
 })
@@ -2669,7 +2754,7 @@ test('after a confirmed delete the row is gone, the pool reloads and the filters
                           'DELETE /postings/p2': () => { deleted = true; return { status: 204 } } })
   render(<PoolView />)
   await titles()
-  await userEvent.click(screen.getByRole('button', { name: 'Noch nicht bewertet' }))
+  await pickFilter('Noch nicht bewertet')
   await userEvent.type(screen.getByRole('searchbox', { name: 'Titel oder Firma' }), 'Dat')
   expect(await titles()).toEqual(['Data Engineer (m/w/d)', 'Datenjournalist (m/w/d)'])
   await userEvent.click(trash('Data Engineer (m/w/d)'))
@@ -2678,7 +2763,7 @@ test('after a confirmed delete the row is gone, the pool reloads and the filters
   await userEvent.click(within(dialog).getByRole('button', { name: 'Endgültig löschen' }))
   await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Data Engineer (m/w/d)' })).toBeNull())
   expect(await titles()).toEqual(['Datenjournalist (m/w/d)'])
-  expect(screen.getByRole('button', { name: 'Noch nicht bewertet' })).toHaveAttribute('aria-pressed', 'true')
+  expect(filterSelect()).toHaveDisplayValue('Noch nicht bewertet')
   expect(screen.getByRole('searchbox', { name: 'Titel oder Firma' })).toHaveValue('Dat')
   expect(calls.filter((call) => call.method === 'DELETE').map((call) => call.path)).toEqual(['/postings/p2'])
   await vi.waitFor(() => expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2))

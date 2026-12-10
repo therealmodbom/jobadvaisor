@@ -65,17 +65,30 @@ const verdictOf = (row: PoolRow) => row.label?.verdict ?? null
 /** The posting's availability is closed (a check or the user set it; unknown is not closed). */
 const isClosed = (row: PoolRow) => row.availability?.state === 'closed'
 
-/** The filters; each keeps the rows it shows, in the server's order. "Offen", "Noch nicht
- * bewertet" and "Bewertet" leave closed postings out, "Stelle geschlossen" lists the closed ones
- * with application status open, and "Herkunft" keeps every imported row whatever its status. */
-const FILTERS: { id: string; label: string; keep: (row: PoolRow) => boolean }[] = [
-  { id: 'open', label: 'Offen', keep: (row) => row.status === 'open' && !isClosed(row) },
-  { id: 'unrated', label: 'Noch nicht bewertet', keep: (row) => row.status === 'open' && !isClosed(row) && verdictOf(row) === null },
-  { id: 'rated', label: 'Bewertet', keep: (row) => row.status === 'open' && !isClosed(row) && verdictOf(row) !== null },
-  { id: 'applied', label: 'Beworben', keep: (row) => row.status === 'applied' },
-  { id: 'done', label: 'Erledigt', keep: (row) => row.status === 'done' },
-  { id: 'closed', label: 'Stelle geschlossen', keep: (row) => row.status === 'open' && isClosed(row) },
-  { id: 'imported', label: 'Herkunft', keep: (row) => row.origin !== null },
+/** The groups of the filter select, in order; a filter names its group in `group`. */
+const FILTER_GROUPS = [
+  { id: 'decide', label: 'Zum Entscheiden' },
+  { id: 'application', label: 'Bewerbung' },
+  { id: 'more', label: 'Weitere' },
+] as const
+
+/** The filters; each keeps the rows it shows, in the server's order. "Alle" (no group) keeps
+ * every row. "Offen", "Noch nicht bewertet" and "Bewertet" leave closed postings out, one filter
+ * per other application status keeps its postings whatever their availability, "Stelle
+ * geschlossen" lists the closed ones with application status open or in progress, and "Herkunft"
+ * keeps every imported row whatever its status. */
+const FILTERS: { id: string; label: string; group?: (typeof FILTER_GROUPS)[number]['id']; keep: (row: PoolRow) => boolean }[] = [
+  { id: 'all', label: 'Alle', keep: () => true },
+  { id: 'open', label: 'Offen', group: 'decide', keep: (row) => row.status === 'open' && !isClosed(row) },
+  { id: 'unrated', label: 'Noch nicht bewertet', group: 'decide', keep: (row) => row.status === 'open' && !isClosed(row) && verdictOf(row) === null },
+  { id: 'rated', label: 'Bewertet', group: 'decide', keep: (row) => row.status === 'open' && !isClosed(row) && verdictOf(row) !== null },
+  { id: 'in_progress', label: 'In Arbeit', group: 'application', keep: (row) => row.status === 'in_progress' },
+  { id: 'applied', label: 'Wartet auf Antwort', group: 'application', keep: (row) => row.status === 'applied' },
+  { id: 'interview', label: 'Im Auswahlverfahren', group: 'application', keep: (row) => row.status === 'interview' },
+  { id: 'rejected', label: 'Abgelehnt', group: 'application', keep: (row) => row.status === 'rejected' },
+  { id: 'done', label: 'Erledigt', group: 'application', keep: (row) => row.status === 'done' },
+  { id: 'closed', label: 'Stelle geschlossen', group: 'more', keep: (row) => (row.status === 'open' || row.status === 'in_progress') && isClosed(row) },
+  { id: 'imported', label: 'Herkunft', group: 'more', keep: (row) => row.origin !== null },
 ]
 
 /** The scoring pass: starts it, polls it while it runs, remembers its ID across a reload.
@@ -855,6 +868,18 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
         <>
           <h2 className="sr-only">Anzeigen</h2>
           <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <label htmlFor="pool-filter" className="text-sm font-bold">Filter</label>
+              <select id="pool-filter" value={filter} onChange={(event) => pick(event.target.value)} className={cn(SELECT, 'max-w-full')}>
+                <option value="all">Alle</option>
+                {FILTER_GROUPS.map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {FILTERS.filter((entry) => entry.group === group.id)
+                      .map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
             <div className="flex flex-col gap-1">
               <label htmlFor="pool-text" className="text-sm font-bold">Titel oder Firma</label>
               <Input id="pool-text" type="search" value={text} onChange={(event) => setText(event.target.value)} className="w-64 bg-card" />
@@ -884,15 +909,6 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
                 {SORTS.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select>
             </div>
-          </div>
-          <div role="group" aria-label="Filter" className="flex flex-wrap gap-1.5">
-            {FILTERS.map((entry) => (
-              <button key={entry.id} type="button" aria-pressed={filter === entry.id} onClick={() => pick(entry.id)}
-                      className={cn('min-h-11 rounded-lg border px-3.5 font-bold',
-                        filter === entry.id ? 'border-primary bg-primary text-primary-foreground' : 'bg-card')}>
-                {entry.label}
-              </button>
-            ))}
           </div>
           {shown.length === 0 ? (
             <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-card p-5">
