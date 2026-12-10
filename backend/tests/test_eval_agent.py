@@ -56,7 +56,7 @@ def postings(tmp_path, demo_copy) -> PostingIndex:
 @pytest.fixture
 def cases(demo_copy, postings):
     agent_eval.seed_scores(demo_copy)
-    agent_eval.seed_in_progress(demo_copy)
+    agent_eval.seed_statuses(demo_copy)
     return agent_eval.cases(load(demo_copy), postings, GUARD)
 
 
@@ -124,6 +124,21 @@ def test_in_progress_check_needs_rows_of_that_status_with_the_seeded_posting(cas
     assert not case.check(agent_eval.Answer(text, tool_rows(), demo_copy))[0]
     assert not case.check(agent_eval.Answer(text, {}, demo_copy))[0]
     assert not case.check(agent_eval.Answer("Keine.", tool_rows(seeded), demo_copy))[0]
+
+
+def test_in_progress_check_fails_when_a_sent_application_is_listed_or_named(cases, demo_copy):
+    case = by_kind(cases, "in_progress")[0]
+    [posting_id] = case.expected
+    waiting = [row["posting_id"] for row in best_open(
+        load(demo_copy), *read_scores(demo_copy), ("applied",))]
+    assert waiting  # seeded, so a call that also asks for "applied" returns another status
+    seeded = {"posting_id": posting_id, "status": "in_progress"}
+    sent = {"posting_id": waiting[0], "status": "applied"}
+    text = f"Du bereitest {posting_id} vor."
+    assert case.check(agent_eval.Answer(text, tool_rows(seeded), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(text, tool_rows(seeded, sent), demo_copy))[0]
+    assert not case.check(agent_eval.Answer(f"{text} {waiting[0]} wartet auf Antwort.",
+                                            tool_rows(seeded), demo_copy))[0]
 
 
 def test_in_progress_check_passes_when_any_call_qualifies(cases, demo_copy):

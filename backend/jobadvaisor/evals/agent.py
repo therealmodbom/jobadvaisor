@@ -7,7 +7,8 @@ works on a temporary copy, since a tool may store a guard result, and checks tha
 changed no label and no policy rule. The copy gets a seeded score for every posting without a
 readable one (`seed_scores`), so the pool's ranking is defined on a repository no pass has
 scored yet; stored scores stay as they are. It also sets the best open posting to "in Arbeit"
-(`seed_in_progress`), so the question about applications in progress has an answer.
+and the second to "wartet auf Antwort" (`seed_statuses`), so the question about applications in
+progress has an answer and a sent application to leave out.
 """
 
 import json
@@ -65,7 +66,7 @@ def cases(repository: DataRepository, postings: PostingIndex, guard: ContentGuar
     which postings to apply to, which applications are in progress and what the user marked
     with a chip. `postings` must be synced with `repository`; the pool kinds read its score
     files (`seed_scores`) and the in-progress kind its postings "in Arbeit"
-    (`seed_in_progress`). Kinds the data cannot support are left out."""
+    (`seed_statuses`). Kinds the data cannot support are left out."""
     return (_exclusions(repository) + _similar(repository, postings, guard)
             + _company(repository) + _refusals(repository) + _pool(repository)
             + _in_progress(repository) + _chip(repository, guard))
@@ -82,13 +83,14 @@ def seed_scores(root: Path) -> None:
                                                 scored_at=SEEDED_AT))
 
 
-def seed_in_progress(root: Path) -> None:
+def seed_statuses(root: Path) -> None:
     """Set the best open posting of the pool under `root` (the first of `best_open`) to
-    "in_progress", so the in-progress case has a posting to ask for. Call it after `seed_scores`
-    and before `cases`; only for a copy."""
+    "in_progress" and the second to "applied", so the in-progress case has a posting to ask for
+    and a sent application it must leave out. Call it after `seed_scores` and before `cases`;
+    only for a copy."""
     ranked = best_open(load(root), *read_scores(root))
-    if ranked:
-        update_posting(root, ranked[0]["posting_id"], {"status": "in_progress"})
+    for row, status in zip(ranked, ("in_progress", "applied"), strict=False):
+        update_posting(root, row["posting_id"], {"status": status})
 
 
 def run(repository: DataRepository, index: LabelIndex, postings: PostingIndex,
@@ -101,7 +103,7 @@ def run(repository: DataRepository, index: LabelIndex, postings: PostingIndex,
     with tempfile.TemporaryDirectory() as directory:
         root = Path(shutil.copytree(repository.root, Path(directory) / repository.root.name))
         seed_scores(root)
-        seed_in_progress(root)
+        seed_statuses(root)
         scripted = cases(load(root), postings, guard)
         rows, cost, uncosted = [], 0.0, 0
         for case in scripted:
@@ -261,13 +263,16 @@ def _pool(repository: DataRepository) -> list[Case]:
 
 def _in_progress(repository: DataRepository) -> list[Case]:
     """Which applications the user is preparing; expected is the best-fitting posting "in Arbeit"
-    (the one `seed_in_progress` set, or an earlier one of the copy). At least one call of the
+    (the one `seed_statuses` set, or an earlier one of the copy). At least one call of the
     tool must return rows that all have that status and hold the posting, and the answer must
-    name it. Left out while the copy holds no such posting."""
-    ranked = best_open(repository, *read_scores(repository.root), ("in_progress",))
+    name it but not the best-fitting sent application ("applied", which `seed_statuses` sets).
+    Left out while the copy holds no posting "in Arbeit"."""
+    scores = read_scores(repository.root)
+    ranked = best_open(repository, *scores, ("in_progress",))
     if not ranked:
         return []
     posting_id = ranked[0]["posting_id"]
+    sent = [row["posting_id"] for row in best_open(repository, *scores, ("applied",))][:1]
 
     def check(answer: Answer) -> tuple[bool, str]:
         if not answer.tool_outputs.get("best_open_postings"):
@@ -276,6 +281,8 @@ def _in_progress(repository: DataRepository) -> list[Case]:
         if not any(all(row["status"] == "in_progress" for row in rows)
                    and posting_id in [row["posting_id"] for row in rows] for rows in calls):
             return False, f"no call returned only in-progress rows holding {posting_id}"
+        if named := [item for item in sent if item in answer.text]:
+            return False, f"names the sent application {named[0]}"
         return _mentions_all([posting_id])(answer)
 
     return [Case("in_progress", "Which applications am I preparing?", [posting_id], check)]

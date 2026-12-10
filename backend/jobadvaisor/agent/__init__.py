@@ -197,9 +197,11 @@ def agent_tools(context: AgentContext) -> list:
         first, then unrated by stored score), each with score, the user's rating, application
         status and its page address; postings rated negative, excluded, held or closed and the
         pool's exploration picks are left out. Only open postings unless `statuses` names others:
-        "open" = offen, "in_progress" = in Arbeit, "applied" = wartet auf Antwort (beworben),
-        "interview" = im Auswahlverfahren, "rejected" = abgelehnt, "done" = erledigt. At most
-        20."""
+        "open" = offen, "in_progress" = in Arbeit (the user prepares the application, not sent
+        yet), "applied" = wartet auf Antwort (beworben: sent, no reply yet),
+        "interview" = im Auswahlverfahren (sent, the employer is selecting),
+        "rejected" = abgelehnt, "done" = erledigt. Pass only the statuses the question asks for.
+        At most 20."""
         ranked = pool.best_open(repository, *scores(), tuple(statuses or ["open"]))
         rows = []
         for row in ranked[:max(1, min(limit, MAX_LISTED))]:

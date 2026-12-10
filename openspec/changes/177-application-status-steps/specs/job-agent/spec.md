@@ -24,7 +24,7 @@ The agent SHALL list the best-fitting open postings across the whole pool withou
 
 #### Scenario: Applications in progress
 - **WHEN** the user asks which applications they are preparing
-- **THEN** the answer lists the postings with the status "in Arbeit" that are not closed, with score, rating and a link each, and no open posting
+- **THEN** the answer lists the postings with the status "in Arbeit" that are not closed, with score, rating and a link each, and no open posting and no sent application („wartet auf Antwort“, „im Auswahlverfahren“)
 
 #### Scenario: Ratings by chip
 - **WHEN** the user asks which postings they marked with a chip
