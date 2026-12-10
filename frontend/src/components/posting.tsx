@@ -79,8 +79,9 @@ export function StatusControl({ id, title, value, saving, failed, onStatus }: {
  * and by whom ("laut Prüfung vom …", "von dir gesetzt am …, die nächste Prüfung prüft neu") or that
  * it was never checked. A posting no check can read (`checkable` false: pasted text, a PDF, or
  * only login-walled or non-public links) is never checked, so its note promises no check
- * ("kein prüfbarer Link, wird nicht geprüft", "von dir gesetzt am …"). A check covers open postings
- * only, so a hand setting promises the next check only while `open` (application status open).
+ * ("kein prüfbarer Link, wird nicht geprüft", "von dir gesetzt am …"). A check covers postings with
+ * application status open or "in Arbeit" only, so a hand setting promises the next check only
+ * while `open` (application status open or in progress).
  * `onChange` sends the choice. `saving` shows the save (the select stays enabled so keyboard focus is not dropped; a
  * change meanwhile is ignored), `failed` (the choice that did not save) an error with a retry. */
 export function AvailabilityControl({ id, value, checkable, open, saving, failed, onChange }: {

@@ -167,7 +167,16 @@ test('changing the status sends a PATCH and shows the new status', async () => {
   render(<PostingPage postingId="p1" />)
   await userEvent.selectOptions(await screen.findByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
   expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({ status: 'applied' })
-  expect(await screen.findByDisplayValue('beworben')).toBeVisible()
+  expect(await screen.findByDisplayValue('wartet auf Antwort')).toBeVisible()
+})
+
+test('the status menu offers the six statuses in order and shows the stored one', async () => {
+  stubApi({ 'GET /postings/p1': { body: page({ row: row('p1', 'Data Analyst (m/w/d)', { status: 'interview' }) }) } })
+  render(<PostingPage postingId="p1" />)
+  const select = await screen.findByRole('combobox', { name: /Bewerbungsstatus/ })
+  expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(
+    ['offen', 'in Arbeit', 'wartet auf Antwort', 'im Auswahlverfahren', 'abgelehnt', 'erledigt'])
+  expect(select).toHaveDisplayValue('im Auswahlverfahren')
 })
 
 test('a failed status change shows an error, keeps the old status and retries', async () => {
@@ -426,13 +435,19 @@ test.each([[null, 'kein prüfbarer Link, wird nicht geprüft'],
     expect(screen.queryByText(/Prüfung/)).toBeNull()
   })
 
-test.each(['applied', 'done'] as const)(
-  'a hand setting on a posting with status %s promises no check, which covers open postings only', async (status) => {
+test.each(['applied', 'interview', 'rejected', 'done'] as const)(
+  'a hand setting on a posting with status %s promises no check, which covers open and in-progress postings only', async (status) => {
     stubApi({ 'GET /postings/p1': { body: withAvailability(availability('closed', 'user', '2026-11-20T12:40:00+00:00'), { status }) } })
     render(<PostingPage postingId="p1" />)
     expect(await screen.findByText('von dir gesetzt am 20.11.2026, 13:40')).toBeVisible()
     expect(screen.queryByText(/nächste Prüfung/)).toBeNull()
   })
+
+test('a hand setting on a posting in progress says the next check replaces it', async () => {
+  stubApi({ 'GET /postings/p1': { body: withAvailability(availability('closed', 'user', '2026-11-20T12:40:00+00:00'), { status: 'in_progress' }) } })
+  render(<PostingPage postingId="p1" />)
+  expect(await screen.findByText('von dir gesetzt am 20.11.2026, 13:40, die nächste Prüfung prüft neu')).toBeVisible()
+})
 
 test('a closed posting set by a check says when the check found it', async () => {
   stubApi({ 'GET /postings/p1': { body: withAvailability(availability('closed', 'check')) } })

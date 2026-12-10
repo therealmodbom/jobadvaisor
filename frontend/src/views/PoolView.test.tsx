@@ -1575,7 +1575,20 @@ test('a finished status change tells that the row left the view', async () => {
   render(<PoolView />)
   await titles()
   await userEvent.selectOptions(row(ENGINEER).getByRole('combobox'), 'applied')
-  expect(await screen.findByText(`${ENGINEER}: Bewerbungsstatus beworben. Die Anzeige ist nicht mehr in dieser Ansicht.`)).toBeInTheDocument()
+  expect(await screen.findByText(`${ENGINEER}: Bewerbungsstatus wartet auf Antwort. Die Anzeige ist nicht mehr in dieser Ansicht.`)).toBeInTheDocument()
+})
+
+test('a row offers the six statuses in order, and "in Arbeit" is stored at once', async () => {
+  const calls = stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': { body: {} } })
+  render(<PoolView />)
+  await titles()
+  const select = row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ })
+  expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(
+    ['offen', 'in Arbeit', 'wartet auf Antwort', 'im Auswahlverfahren', 'abgelehnt', 'erledigt'])
+  await userEvent.selectOptions(select, 'in_progress')
+  expect(calls.find((call) => call.method === 'PATCH')!.body).toEqual({ status: 'in_progress' })
+  expect(await screen.findByText(`${ENGINEER}: Bewerbungsstatus in Arbeit. Die Anzeige ist nicht mehr in dieser Ansicht.`)).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: ENGINEER })).toBeNull()
 })
 
 /** The answer of `POST /postings/{id}/score` for `base`: the posting page, of which the pool reads
