@@ -36,22 +36,26 @@ The system SHALL list every stored posting in one pool, with title, company, loc
 - **THEN** the page shows its full text, its original link, its score, reasoning and rating
 
 ### Requirement: Ranking by fit
-The pool SHALL rank postings by fit: postings the user rated positive first, then unrated postings by latest score, highest first; postings rated negative, excluded postings and postings held by the content guard last. Postings with application status "beworben" or "erledigt", and closed postings, SHALL be left out by default.
+The pool SHALL rank postings by fit: postings the user rated positive first, then unrated postings by latest score, highest first; postings rated negative, excluded postings and postings held by the content guard last. Postings with an application status other than open, and closed postings, SHALL be left out by default.
 
 #### Scenario: Rated positive on top
 - **WHEN** a posting scored 4 is rated positive and another scored 9 is unrated
 - **THEN** the rated posting is listed above the unrated one
 
 #### Scenario: Applied postings leave the ranking
-- **WHEN** the user sets a posting to "beworben"
+- **WHEN** the user sets a posting to "wartet auf Antwort"
 - **THEN** the default view no longer lists it, and a filter still shows it
+
+#### Scenario: Posting in progress leaves the ranking
+- **WHEN** the user sets a posting to "in Arbeit"
+- **THEN** the default view no longer lists it, and the filter "In Arbeit" shows it
 
 #### Scenario: Closed postings leave the ranking
 - **WHEN** a check finds an open posting closed
 - **THEN** the default view no longer lists it, and the filter „geschlossen“ shows it in its rank order
 
 ### Requirement: Filters
-The pool SHALL be filterable by text in title or company and by state, including "noch nicht bewertet" (no rating from the user), "bewertet", "beworben", "erledigt" and "geschlossen" (closed postings with application status open), and by origin ("Herkunft": imported postings of every status and availability). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
+The pool SHALL be filterable by text in title or company and by state: "noch nicht bewertet" (no rating from the user), "bewertet", one state per application status other than open ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt"), "geschlossen" (closed postings with application status open or "in Arbeit"), origin ("Herkunft": imported postings of every status and availability) and "Alle" (every posting). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
 
 #### Scenario: Text filter
 - **WHEN** the user types a company name into the text filter
@@ -69,12 +73,24 @@ The pool SHALL be filterable by text in title or company and by state, including
 - **WHEN** an unrated posting is closed and the user picks "noch nicht bewertet"
 - **THEN** it is not listed, and "geschlossen" lists it
 
+#### Scenario: One filter per status
+- **WHEN** the pool holds one posting for each application status and the user picks "im Auswahlverfahren"
+- **THEN** only the posting with the status "im Auswahlverfahren" is listed
+
 ### Requirement: Application status
-Every posting SHALL carry an application status the user sets: open (the default), "beworben" or "erledigt". Only the user sets it, and it SHALL be stored in the data repository.
+Every posting SHALL carry an application status the user sets: open (the default), "in Arbeit" (the user prepares an application), "wartet auf Antwort" (the user applied, and the employer has not replied yet), "im Auswahlverfahren" (the employer invited the user, until an offer or a rejection), "abgelehnt" (the application ended with a no, from the employer or from the user) or "erledigt" (every other end). Only the user sets it, and it SHALL be stored in the data repository. A posting stored with the status "beworben" SHALL read as "wartet auf Antwort", and a posting stored as "erledigt" SHALL keep that status.
 
 #### Scenario: Mark as applied
-- **WHEN** the user marks a posting "beworben"
+- **WHEN** the user marks a posting "wartet auf Antwort"
 - **THEN** the status is stored and survives a restart
+
+#### Scenario: New status stored
+- **WHEN** the user sets a posting to "abgelehnt"
+- **THEN** the status is stored and survives a restart
+
+#### Scenario: Stored posting keeps its status
+- **WHEN** the data repository holds a posting stored as "erledigt" before this change
+- **THEN** the posting loads with the status "erledigt"
 
 ### Requirement: Scoring pass on request
 The pool SHALL offer a pass that the user starts, in one of two variants. „Anzeigen ohne Score scoren“ scores every posting without a score, rated or not. „Alle Anzeigen neu scoren“ scores every posting, rated or not, with or without a score. Neither variant SHALL score a posting an exclusion rule matches, the content guard holds, or that is closed. No pass SHALL start without the user's action. A pass SHALL announce how many postings it will score before it starts.
@@ -476,11 +492,15 @@ The system SHALL run one check at a time. A request to start a check while one r
 - **THEN** no second check starts, and the answer names the running one
 
 ### Requirement: What a check covers
-A check SHALL cover every posting whose application status is open and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is.
+A check SHALL cover every posting whose application status is open or "in Arbeit" and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is.
 
 #### Scenario: Applied posting not checked
-- **WHEN** a posting has the application status "beworben" and the user starts a check
+- **WHEN** a posting has the application status "wartet auf Antwort" and the user starts a check
 - **THEN** the check does not fetch it and its availability stays as it was
+
+#### Scenario: Posting in progress checked
+- **WHEN** a posting has the application status "in Arbeit", its link now answers that the posting is gone, and the user starts a check
+- **THEN** the check finds it closed, its status stays "in Arbeit", and "geschlossen" lists it
 
 #### Scenario: Closed posting checked again
 - **WHEN** a posting is closed, its link now shows the posting again, and the user starts a check
@@ -660,3 +680,14 @@ After a delete the posting SHALL appear nowhere in the pool, a filter, the ranki
 #### Scenario: No longer a scoring example
 - **WHEN** a rated posting is deleted and a pass scores another posting afterwards
 - **THEN** the judge is not shown the deleted posting as an example
+
+### Requirement: New statuses need the new app version
+The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a posting with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
+
+#### Scenario: New status written as version 2
+- **WHEN** the user sets a posting to "im Auswahlverfahren"
+- **THEN** the stored posting file holds schema version 2 and the status "im Auswahlverfahren"
+
+#### Scenario: Update note
+- **WHEN** the user reads the README's section on updating the app
+- **THEN** it says that an app version older than this change cannot load a posting with a new status, and that every instance is updated first

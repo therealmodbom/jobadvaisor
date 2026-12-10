@@ -119,15 +119,23 @@ The system SHALL detect a posting that is already stored, by URL or by near-iden
 - **THEN** the submitted link counts as that stored posting, before any page is fetched
 
 ### Requirement: Import from a job list
-The system SHALL import postings, on request, from a job list the user keeps elsewhere. The user uploads the list, a Markdown file, in the web UI; no terminal command or script is needed, and the upload is not stored. The system SHALL know no particular list layout: every table in the file that has a column of http(s) links is an entry table, one entry per row, and all other text and tables are ignored. Before an import starts, the user confirms an import mapping: which column holds an entry's status, which of that column's values mean "beworben", "erledigt" or "überspringen", and, optionally, which column holds the user's own assessment of the entry. The mapping SHALL be stored in the data repository and offered prefilled for the next import. Every entry's table (the heading above it), assessment and status SHALL be stored with the posting as an origin mark, and SHALL NOT count as a rating, as a label or as a training example. The application status SHALL be derived from the entry's status through the mapping, not from its table; a value the mapping does not name gives open. Each entry's URL SHALL go through the normal intake, so duplicates, field filling and the content guard apply. A link added to a posting for a duplicate by text SHALL NOT count as one of its links for the origin mark and the status discrepancy.
+The system SHALL import postings, on request, from a job list the user keeps elsewhere. The user uploads the list, a Markdown file, in the web UI; no terminal command or script is needed, and the upload is not stored. The system SHALL know no particular list layout: every table in the file that has a column of http(s) links is an entry table, one entry per row, and all other text and tables are ignored. Before an import starts, the user confirms an import mapping: which column holds an entry's status, which application status ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt" or "erledigt") or "überspringen" each of that column's values means, and, optionally, which column holds the user's own assessment of the entry. The mapping SHALL be stored in the data repository and offered prefilled for the next import. Every entry's table (the heading above it), assessment and status SHALL be stored with the posting as an origin mark, and SHALL NOT count as a rating, as a label or as a training example. The application status SHALL be derived from the entry's status through the mapping, not from its table; a value the mapping does not name gives open. Each entry's URL SHALL go through the normal intake, so duplicates, field filling and the content guard apply. A link added to a posting for a duplicate by text SHALL NOT count as one of its links for the origin mark and the status discrepancy.
 
 #### Scenario: Mapping proposed
 - **WHEN** the user uploads a list
 - **THEN** the system names the entry tables it found, their columns and the distinct values of the status column, with the stored mapping filled in where it applies
 
 #### Scenario: Origin mark kept
-- **WHEN** an entry under the heading "Abgeschlossen" with the status "Absage", which the mapping gives as "erledigt", is imported
-- **THEN** the stored posting carries the table, the assessment and the status as its origin mark, has the application status "erledigt" and has no label
+- **WHEN** an entry under the heading "Abgeschlossen" with the status "Absage", which the mapping gives as "abgelehnt", is imported
+- **THEN** the stored posting carries the table, the assessment and the status as its origin mark, has the application status "abgelehnt" and has no label
+
+#### Scenario: Value mapped to a new status
+- **WHEN** an entry with the status "Unterlagen in Vorbereitung", which the mapping gives as "in Arbeit", is imported
+- **THEN** the stored posting has the application status "in Arbeit"
+
+#### Scenario: Stored mapping without the new statuses
+- **WHEN** the data repository holds a mapping stored before this change, with values mapped to "beworben" and "erledigt"
+- **THEN** the mapping loads unchanged, and those values give "wartet auf Antwort" and "erledigt"
 
 #### Scenario: Value without mapping
 - **WHEN** an entry has a status the mapping does not name
