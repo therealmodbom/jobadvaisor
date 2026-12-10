@@ -91,6 +91,28 @@ A posting no check can read is never checked: one added as pasted text or a PDF,
 - **WHEN** the user sets a posting with application status „in Arbeit“ and a checkable link to closed
 - **THEN** the note says it was set by hand and that the next check replaces it
 
+### Requirement: Availability check button
+The pool view SHALL offer „Verfügbarkeit prüfen“ beside the pass button, naming how many postings the check will cover. When it covers none, the button SHALL be disabled, with a visible, focusable info icon that says why.
+
+#### Scenario: Nothing to check
+- **WHEN** no posting with application status open or „in Arbeit“ has a link the check can fetch
+- **THEN** the button is disabled, and its info icon says there is nothing to check
+
+#### Scenario: Only a posting in progress to check
+- **WHEN** the only posting with a link the check can fetch has the application status „in Arbeit“
+- **THEN** the button reads „Verfügbarkeit prüfen (1)“ and is enabled
+
+### Requirement: Availability on the posting page
+The posting page SHALL show the posting's availability under the title, beside „Bearbeiten“ and the application status, as a field the user can set to closed or to available. Below it the page SHALL say when the availability was set and whether a check or the user set it, or that it was never checked. For a hand setting, the note SHALL say that the next check replaces it.
+
+#### Scenario: Close by hand
+- **WHEN** the user sets an open posting to closed on its page
+- **THEN** the page shows it as closed, set by hand, and the pool lists it under „Stelle geschlossen“ and no longer under „Offen“
+
+#### Scenario: Reopen by hand
+- **WHEN** the user sets a closed posting to available on its page
+- **THEN** the page shows it as available, set by hand, with the note that the next check replaces it
+
 ## ADDED Requirements
 
 ### Requirement: Filter select
@@ -107,6 +129,10 @@ The pool view SHALL offer its state filters as one select labelled „Filter“,
 #### Scenario: Default filter
 - **WHEN** the user opens the pool view
 - **THEN** „Filter“ reads „Offen“
+
+#### Scenario: Shortcuts stay off in the select
+- **WHEN** „Filter“ has focus and the user presses a rating key, j, k or Enter
+- **THEN** no rating is stored and the selected posting stays as it was
 
 ### Requirement: Application status menu
 The application status SHALL be a select on each pool row and on the posting page, offering in this order: „offen“, „in Arbeit“, „wartet auf Antwort“, „im Auswahlverfahren“, „abgelehnt“, „erledigt“. A change of the status SHALL be stored at once, and a row whose new status no longer fits the active filter SHALL leave the list as „Changed postings keep their place“ states.

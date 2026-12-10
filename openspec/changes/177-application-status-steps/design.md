@@ -4,8 +4,8 @@
 
 See proposal.md (Why). The status values `open | applied | done` are spelled out separately in several places:
 
-- **Backend:** `Posting.status` and `ImportMapping.values` in `data/models.py`, the `PATCH /postings/{id}` body and `ALL_STATUSES` in `api/app.py`, `mapped_status` in `intake/entries.py`, `check_batch` in `availability.py`, and the description of the agent tool `best_open_postings` in `agent/__init__.py`.
-- **Frontend:** `Status` in `api.ts`, `STATUSES` in `lib/german.ts`, `FILTERS` and the filter buttons in `views/PoolView.tsx`, and `CHOICES` in `views/ImportView.tsx`, which is built from `STATUSES`.
+- **Backend:** `Posting.status` and `ImportMapping.values` in `data/models.py`, the `PATCH /postings/{id}` body and `ALL_STATUSES` in `api/app.py`, `mapped_status` in `intake/entries.py`, `check_batch` in `availability.py`, and the description of the agent tool `best_open_postings` and the system prompt in `agent/__init__.py`.
+- **Frontend:** `Status` in `api.ts`, `STATUSES` in `lib/german.ts`, `FILTERS` and the filter buttons in `views/PoolView.tsx`, `CHOICES` in `views/ImportView.tsx`, which is built from `STATUSES`, and the „nothing to check“ text in `components/check.tsx`.
 
 `GET /pool` serves the rows of `rank(..., ALL_STATUSES)`. A posting whose status is not in `ALL_STATUSES` would silently drop out of the pool. The keyboard shortcuts of the pool already ignore events from a `select` (`onKey` in `PoolView.tsx`). The demo persona writes its postings at version 1, which has no status.
 
@@ -14,7 +14,7 @@ Why the posting format keeps schema version 2: [ADR 0024](../../../docs/decision
 ## Goals / Non-Goals
 
 **Goals:**
-- One backend definition of the statuses, so a status that one place forgets cannot drop a posting from the pool.
+- One backend definition of the statuses, so `GET /pool` serves a posting of every status.
 
 **Non-Goals:**
 - Statuses in the demo persona. Its postings stay at version 1; the tests set statuses on their own fixtures.
@@ -25,11 +25,11 @@ Why the posting format keeps schema version 2: [ADR 0024](../../../docs/decision
 
 `data/models.py` defines `ApplicationStatus = Literal["open", "in_progress", "applied", "interview", "rejected", "done"]`. `Posting.status`, `ImportMapping.values` (as `ApplicationStatus | Literal["skip"]`), the `PATCH` body and `mapped_status` use it. `ALL_STATUSES` becomes `get_args(ApplicationStatus)`. The value `applied` keeps its name, although the UI calls it „wartet auf Antwort“: renaming the stored value would need the migration ADR 0024 avoids. The regenerated `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` follow from the models (ADR 0006).
 
-Alternative: a separate tuple next to each use, as today. Rejected: `ALL_STATUSES` already shows how a forgotten place loses postings without an error.
+Alternative: a separate tuple next to each use, as today. Rejected: a status missing from one tuple is not served by `GET /pool`, and no error says so.
 
 ### D2 Availability check and pool defaults
 
-`check_batch` covers `posting.status in ("open", "in_progress")`. The pool's default statuses stay `("open",)` in `rank` and `best_open`. `_explorable` (open and not closed) stays as it is, so a posting „in Arbeit“ takes no exploration mark. The posting page passes `open` to `AvailabilityControl` for the note of a hand setting; it becomes true for `open` and `in_progress`, the statuses `check_batch` covers.
+`check_batch` covers `posting.status in ("open", "in_progress")`. The pool's default statuses stay `("open",)` in `rank` and `best_open`. `_explorable` (open and not closed) stays as it is, so a posting „in Arbeit“ takes no exploration mark. The posting page passes `open` to `AvailabilityControl` for the note of a hand setting; it becomes true for `open` and `in_progress`, the statuses `check_batch` covers. The text `NOTHING_TO_CHECK` in `components/check.tsx` names both statuses. `best_open` keeps leaving out closed, negative-rated, excluded and held postings for every status, so the agent omits a closed posting „in Arbeit“ (job-agent „Best-fitting open postings over the pool“).
 
 ### D3 Frontend
 
@@ -40,26 +40,27 @@ The approved design is the canvas [Bewerbungsstatus: in Arbeit, wartet auf Antwo
 - **Filter select:** a native `select` with `id="pool-filter"` and label „Filter“ replaces the button group and moves first into the row of text filter, score range and sort. „Alle“ is a plain `option` before three `optgroup`s built from the groups of `FILTERS`. A native select is keyboard-operable and announces the chosen option without own code; the existing `SELECT` class styles it like the other selects.
 - **„Filter zurücksetzen“** and the default stay `open`.
 
-Alternative: keep the buttons and wrap them. Rejected by the user in the design review: ten buttons take five to six rows on a phone, and buttons only pay off with a multiple choice.
+Alternative: keep the buttons and wrap them. Rejected in the design review: ten buttons take five to six rows on a phone, and buttons are only useful when several filters can be active at once.
 
 ### D4 Evaluation
 
-The description of the agent tool `best_open_postings` lists the statuses the model can pass. That text is model input, so the agent eval (`evals/agent.py`) gains one case: the copy of the data repository sets one top-ranked open posting to `in_progress`, the question asks which applications the user is preparing, and the check passes when the answer names that posting and calls `best_open_postings` with `statuses` holding `in_progress`. Metric: the case passes or fails, like the other agent cases. Data: the eval's copy of the data repository. The paid run covers the agent eval only and runs at the change's wrap-up, after the user approves its cost.
+The description of the agent tool `best_open_postings` lists the statuses the model can pass, and the system prompt names the status words the agent refers to the „Anzeigen“ view (today „beworben“ or „erledigt“; it then names any application status, for example „beworben“, „in Arbeit“ or „abgelehnt“). Both texts are model input, so the agent eval (`evals/agent.py`) gains one case. `run` sets the scored open posting ranked first to `in_progress` in the eval's copy, next to `seed_scores` and before `cases()` computes the expected rows, so the case `apply_to` expects the ranking without it. The question asks which applications the user is preparing. The check passes when the rows of `tool_outputs["best_open_postings"]` all have the status `in_progress` and include that posting, and the answer names it. A copy that already holds postings „in Arbeit“ passes the same check, since it asks only for the seeded posting among rows of that status. Metric: the case passes or fails, like the other agent cases; the case count rises from 15 to 16. Data: the eval's copy of the data repository. The paid run covers the agent eval only and runs at the change's wrap-up, after the owner approves its cost.
 
 Everything else is deterministic: regression tests for the model, the API, the import mapping, `check_batch`, the tool's status filter, the frontend menu, the filter select, „Alle“ and the import form, and the e2e walkthroughs.
 
 ### D5 Callers of the filter buttons
 
-`scripts/readme_images.py` (`FILTER`), `test_availability_walkthrough.py` and `test_import_walkthrough.py` click a filter button by its name. They pick the option in `#pool-filter` instead, and `test_import_walkthrough.py` picks „Wartet auf Antwort“ where it picked „Beworben“.
+`scripts/readme_images.py` (`FILTER`), `test_availability_walkthrough.py` and `test_import_walkthrough.py` click a filter button by its name. They pick the option in `#pool-filter` instead, and `test_import_walkthrough.py` picks „Wartet auf Antwort“ where it picked „Beworben“. Tests that pin the label „beworben“ change with it: `test_import_walkthrough.py` (the form choice and the report text), `ImportView.test.tsx`, `PostingPage.test.tsx` and the status announcement in `PoolView.test.tsx`. `test_score_walkthrough.py` checks the filter row and adds `#pool-filter`.
 
 ## Risks / Trade-offs
 
-- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and `status` (ADR 0024). → The README's update section says to update every instance first; the proposal names it.
+- **An older app reads a new status.** Its loader rejects the whole data repository, naming the file and the field (ADR 0024). → The README's update section says to update every instance first; the proposal names it.
 - **The value `applied` and the label „wartet auf Antwort“ differ.** A reader of the JSON files sees `applied`. → The model's docstring and the schema name the meaning of each value.
 - **„abgelehnt“ covers a no from either side.** The user cannot filter for withdrawals of their own. → Accepted in the design review; the rating's note holds the reason.
+- **The filter select takes the keys while it has focus.** The pool shortcuts ignore events from a `select`, so the rating keys, j, k and Enter do nothing there, and a letter picks a filter by its first letter, as in the sort and range selects today. → Tab or a click on a row returns the shortcuts; web-ui „Shortcuts stay off in the select“ pins it.
 - **The README images change.** The pool image shows the select instead of the buttons. → Retake both images in the same PR (AGENTS.md, README screenshot).
 
 ## Migration Plan
 
-- Deploy as usual, on every instance that reads the data repository, before the user sets a new status. No data migration; schema version unchanged.
+- Deploy as usual, on every instance that reads the data repository, before the user sets a new status or confirms an import mapping with one. No data migration; schema version unchanged.
 - Rollback: possible while no posting holds a new status. Afterwards the user sets those postings back to an old status first.

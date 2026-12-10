@@ -24,14 +24,14 @@ This change implements [#177 (Application status: in progress, waiting for a rep
 - **The availability check also checks postings „in Arbeit“.** „Stelle geschlossen“ lists closed postings with the status open or „in Arbeit“.
 - **The list import maps to every status.** The mapping form offers each status next to „überspringen“.
 
-The user approved the design on 2026-12-10: [Bewerbungsstatus: in Arbeit, wartet auf Antwort, abgelehnt (#177)](https://claude.ai/artifact/5BqB8G9JQ4gymH5qGCQP6w).
+The design was approved in the design review on 2026-12-10: [Bewerbungsstatus: in Arbeit, wartet auf Antwort, abgelehnt (#177)](https://claude.ai/artifact/5BqB8G9JQ4gymH5qGCQP6w).
 
 ## Non-goals
 
 - A history of status changes, or a date per status. [#102 (Show when a rating was last changed)](https://github.com/therealmodbom/jobadvaisor/issues/102) covers ratings only.
 - Reminders for a pending reply.
 - Counts per filter: [#122 (Pool: a count on every filter, and shown of total)](https://github.com/therealmodbom/jobadvaisor/issues/122).
-- Several filters at once. The select allows one filter; buttons only pay off with a multiple choice.
+- Several filters at once. The select allows one filter; buttons are only useful when several filters can be active at once.
 - Search in the posting text. The text filter stays on title and company.
 - The keyboard overview on a phone: [#88 (Pool: keyboard shortcut overview takes too much space, especially on a phone)](https://github.com/therealmodbom/jobadvaisor/issues/88).
 - The list and posting in one view: [#198 (Redesign: read, rate and ask about postings in one view, like a mail program)](https://github.com/therealmodbom/jobadvaisor/issues/198).
@@ -45,16 +45,17 @@ None.
 
 ### Modified Capabilities
 
-- `posting-pool`: „Application status“ (six values), „Ranking by fit“ and „Filters“ (a filter per status, „Alle“), „What a check covers“ (also „in Arbeit“), „Availability of a posting“ (label in a scenario); adds „New statuses need the new app version“.
-- `web-ui`: „Pool view“ and „Score range and sort controls“ (the filter select), „Filter Stelle geschlossen“, „Import view“ (a choice per status), „Posting no check can read, on its page“ (a hand setting of a posting „in Arbeit“ promises the next check); adds „Filter select“ and „Application status menu“.
-- `posting-intake`: „Import from a job list“ (the mapping names every status).
+- `posting-pool`: „Application status“ (six values), „Ranking by fit“ and „Filters“ (a filter per status, „Alle“), „What a check covers“ (also „in Arbeit“), „Unknown never reopens a closed posting“ and „Availability of a posting“ (scenario texts).
+- `web-ui`: „Pool view“ and „Score range and sort controls“ (the filter select), „Filter Stelle geschlossen“, „Import view“ (a choice per status), „Posting no check can read, on its page“ (a hand setting of a posting „in Arbeit“ promises the next check), „Availability check button“ (counts postings „in Arbeit“), „Availability on the posting page“ (scenario text); adds „Filter select“ and „Application status menu“.
+- `posting-intake`: „Import from a job list“ (the mapping names every status), „Closed page text stored as closed“ (scenario text).
+- `data-repository`: adds „New statuses need the new app version“ (the schema version stays 2).
 - `job-agent`: „Best-fitting open postings over the pool“ (statuses other than open only when asked), „No silent data changes“ (label in a scenario).
 
 ## Impact
 
 - **Data repository:** a posting's `status` and the values of the import mapping in `policy-pack.json` allow `in_progress`, `interview` and `rejected`. The posting keeps schema version 2 and the policy pack version 1; `schemas/posting.schema.json` and `schemas/policy-pack.schema.json` are regenerated.
-- **Backend:** `data/models.py` (one status type), `api/app.py` (`PATCH /postings/{id}` body, the statuses `GET /pool` serves), `intake/entries.py`, `availability.py`, `agent/__init__.py` (the tool description).
-- **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/PostingPage.tsx` (the note below the availability), `views/ImportView.tsx`.
-- **Evals:** one agent eval case for a question about the postings „in Arbeit“, since the agent's tool description changes.
+- **Backend:** `data/models.py` (one status type), `api/app.py` (`PATCH /postings/{id}` body, the statuses `GET /pool` serves), `intake/entries.py`, `availability.py`, `agent/__init__.py` (the tool description and the system prompt).
+- **Frontend:** `api.ts`, `lib/german.ts`, `views/PoolView.tsx`, `views/PostingPage.tsx` (the note below the availability), `views/ImportView.tsx`, `components/check.tsx` (the „nothing to check“ text), `components/posting.tsx` (docstring).
+- **Evals:** one agent eval case for a question about the postings „in Arbeit“, since the agent's tool description and system prompt change.
 - **Docs:** ADR 0024 (the schema version stays 2 when an enum widens); README where it names the statuses or filters; `scripts/readme_images.py` picks the filter in the select; `AGENTS.md` „Current state“.
 - **Tests:** backend tests for the model, the API, the import mapping, the check's batch and the agent tool; frontend tests for the status menu, the filter select, „Alle“ and the import form; the e2e walkthroughs that pick a pool filter.

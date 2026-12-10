@@ -55,7 +55,7 @@ The pool SHALL rank postings by fit: postings the user rated positive first, the
 - **THEN** the default view no longer lists it, and the filter „geschlossen“ shows it in its rank order
 
 ### Requirement: Filters
-The pool SHALL be filterable by text in title or company and by state: "noch nicht bewertet" (no rating from the user), "bewertet", one state per application status other than open ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt"), "geschlossen" (closed postings with application status open or "in Arbeit"), origin ("Herkunft": imported postings of every status and availability) and "Alle" (every posting). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
+The pool SHALL be filterable by text in title or company and by state: "offen" (open postings that are not closed), "noch nicht bewertet" (no rating from the user), "bewertet", one state per application status other than open ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt"), "geschlossen" (closed postings with application status open or "in Arbeit"), origin ("Herkunft": imported postings of every status and availability) and "Alle" (every posting). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
 
 #### Scenario: Text filter
 - **WHEN** the user types a company name into the text filter
@@ -609,7 +609,7 @@ When a check finds a closed posting unknown, the posting SHALL stay closed, with
 
 #### Scenario: Closed posting rate limited
 - **WHEN** a closed posting's link answers HTTP 429 during a check
-- **THEN** the posting stays closed with its earlier record, the report counts it as unknown, and the pool still lists it only under „Stelle geschlossen“
+- **THEN** the posting stays closed with its earlier record, the report counts it as unknown, and the pool still lists it under „Stelle geschlossen“ and not under „Offen“
 
 ### Requirement: A hand setting lasts until the next check
 A hand setting SHALL NOT take a posting out of later checks. The next check that reaches the posting SHALL replace the hand setting with its own result, as for any other posting, except that an unknown result keeps a closed posting closed. An intake that adds a live link to the posting SHALL replace it too. A check SHALL NOT replace an availability the user or an intake set after that check started.
@@ -680,14 +680,3 @@ After a delete the posting SHALL appear nowhere in the pool, a filter, the ranki
 #### Scenario: No longer a scoring example
 - **WHEN** a rated posting is deleted and a pass scores another posting afterwards
 - **THEN** the judge is not shown the deleted posting as an example
-
-### Requirement: New statuses need the new app version
-The posting format SHALL keep schema version 2 when it allows the new application statuses: every posting stored before this change loads unchanged, and a posting with a new status is written as version 2. An app version older than this change cannot load a data repository that holds a posting or an import mapping with a new status, so the README SHALL tell the user to update every app instance that reads the data repository before setting a new status.
-
-#### Scenario: New status written as version 2
-- **WHEN** the user sets a posting to "im Auswahlverfahren"
-- **THEN** the stored posting file holds schema version 2 and the status "im Auswahlverfahren"
-
-#### Scenario: Update note
-- **WHEN** the user reads the README's section on updating the app
-- **THEN** it says that an app version older than this change cannot load the data repository once a posting or the import mapping holds a new status, and that every instance is updated first

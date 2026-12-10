@@ -16,7 +16,7 @@ The agent SHALL NOT create, change or delete labels, policy rules, profile data,
 - **THEN** none of them writes an availability or starts a check
 
 ### Requirement: Best-fitting open postings over the pool
-The agent SHALL list the best-fitting open postings across the whole pool without a run, in the order of the pool's ranking, each with score, the user's rating, application status and a link to its page. It SHALL leave out postings with any other application status ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt") unless asked, and SHALL list the postings of a status the user names. It SHALL answer questions about stored ratings (chips and notes), for example which postings the user marked "too junior".
+The agent SHALL list the best-fitting open postings across the whole pool without a run, in the order of the pool's ranking, each with score, the user's rating, application status and a link to its page. It SHALL leave out postings with any other application status ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt") unless asked. For a status the user names, it SHALL list the best-fitting postings of that status and SHALL leave out the same postings as for open ones: closed postings, postings rated negative, excluded postings and postings held by the content guard. It SHALL answer questions about stored ratings (chips and notes), for example which postings the user marked "too junior".
 
 #### Scenario: Which to apply to
 - **WHEN** the user asks which posting they should apply to and no run exists
@@ -24,7 +24,7 @@ The agent SHALL list the best-fitting open postings across the whole pool withou
 
 #### Scenario: Applications in progress
 - **WHEN** the user asks which applications they are preparing
-- **THEN** the answer lists the postings with the status "in Arbeit", with score, rating and a link each, and no open posting
+- **THEN** the answer lists the postings with the status "in Arbeit" that are not closed, with score, rating and a link each, and no open posting
 
 #### Scenario: Ratings by chip
 - **WHEN** the user asks which postings they marked with a chip
