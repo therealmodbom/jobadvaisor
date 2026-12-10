@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -359,11 +360,20 @@ def update_posting(root: Path, posting_id: str, updates: dict[str, object]) -> P
     """Replace the top-level keys in `updates` (JSON values) of `postings/<posting_id>.json`
     under `root` in one write, keeping every other key as the file on disk holds it, and
     return the updated posting. Writing a version 2 field (`status`, `origin`) sets
-    `schema_version` to `"2"`; `availability` and `added_urls` keep the version. Raises like
+    `schema_version` to `"2"`; `availability`, `added_urls` and `status_changes` keep the
+    version. A `status` that differs from the one the file holds now (absent: open) also appends
+    `{status, at}` (current UTC time) to the file's `status_changes`, in the same write, so the
+    entry follows the status as stored and a repeated status adds none. Raises like
     `write_guard`."""
+    path = _posting_path(root, posting_id)
     if updates.keys() & {"status", "origin"}:
         updates = updates | {"schema_version": "2"}
-    return _update_json(_posting_path(root, posting_id), updates, Posting)
+    if "status" in updates:
+        stored = json.loads(path.read_text())
+        if updates["status"] != stored.get("status", "open"):
+            change = {"status": updates["status"], "at": datetime.now(UTC).isoformat()}
+            updates = updates | {"status_changes": [*stored.get("status_changes", []), change]}
+    return _update_json(path, updates, Posting)
 
 
 @_gated

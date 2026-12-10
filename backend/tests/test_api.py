@@ -834,6 +834,17 @@ def test_patch_stores_each_status_at_version_2_and_the_pool_serves_it(api, root,
     assert rows["p1"]["status"] == status
 
 
+def test_patch_records_a_changed_status_once_and_a_repeat_not(api, root):
+    """The menu and „Status der Liste übernehmen“ are the same `PATCH`."""
+    assert api.client.patch("/postings/p1", json={"status": "interview"}).status_code == 200
+    assert api.client.patch("/postings/p1", json={"status": "interview"}).status_code == 200
+    assert api.client.patch("/postings/p1", json={"title": "Renamed"}).status_code == 200
+    assert [c.status for c in read_posting(root, "p1").status_changes] == ["interview"]
+    api.client.patch("/postings/p1", json={"status": "rejected"})
+    assert [c.status for c in read_posting(root, "p1").status_changes] == [
+        "interview", "rejected"]
+
+
 def test_patch_without_status_keeps_the_version_and_still_corrects(api, root):
     response = api.client.patch("/postings/p1", json={"title": "Renamed"})
     assert response.status_code == 200

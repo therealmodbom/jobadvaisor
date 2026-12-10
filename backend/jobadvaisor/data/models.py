@@ -229,6 +229,13 @@ class Availability(Entity):
     set_by: Literal["check", "user"]
 
 
+class StatusChange(Entity):
+    """One change of a posting's application status: the `status` it was set to and `at`, when."""
+
+    status: ApplicationStatus
+    at: AwareDatetime
+
+
 class Posting(Entity):
     """`postings/<id>.json`; the ID is the file name and matches ^[a-z0-9][a-z0-9-]{0,63}$.
     Versions 1 and 2 load; version 1 has no `status` or `origin` and reads as status open without
@@ -237,6 +244,8 @@ class Posting(Entity):
     application), `applied` (applied, no reply yet; the UI says „wartet auf Antwort“),
     `interview` (the employer invited the user, until an offer or a rejection), `rejected` (the
     application ended with a no, from either side) or `done` (every other end).
+    `status_changes` lists each change of `status` with its time, oldest first; absent means none
+    recorded (it does not change the schema version).
     `urls` holds the submitted URL first when `source_type` is url. `guard` absent means never
     screened; `availability` absent means never checked (it does not change the schema version);
     `added_urls` names the links of `urls` (each by exact string) added for a duplicate by text
@@ -260,6 +269,7 @@ class Posting(Entity):
     added_at: AwareDatetime
     presented_at: AwareDatetime | None = None
     status: ApplicationStatus = "open"
+    status_changes: list[StatusChange] | None = None
     origin: Origin | None = None
     guard: Guard | None = None
     availability: Availability | None = None
