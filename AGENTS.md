@@ -95,7 +95,10 @@ Every LLM-backed behavior ships with an automated quality eval in its own change
 
 ## Issue tracking
 
-Open points and deferred work are GitHub Issues in this repository. Labels: `bug`, `enhancement`, `documentation`, `housekeeping`, `priority:high|medium|low`.
+Issue tracker: GitHub (therealmodbom/jobadvaisor, project therealmodbom/4)
+Active issue limit: 5
+
+Open points and deferred work are GitHub Issues in this repository, with the board named in the tracker line above. The tracker holds the valid labels: `gh label list --repo therealmodbom/jobadvaisor`. An agent that has the shared skill `issue-triage` may use it; the skill reads the tracker line above.
 
 ## .env handling
 
