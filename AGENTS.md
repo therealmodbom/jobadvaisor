@@ -97,7 +97,7 @@ Every LLM-backed behavior ships with an automated quality eval in its own change
 
 Issue tracker: GitHub (therealmodbom/jobadvaisor, project therealmodbom/4)
 
-Open points and deferred work are GitHub Issues in this repository, and the board is GitHub project 4 of `therealmodbom`. The tracker holds the valid labels: `gh label list --repo therealmodbom/jobadvaisor`. An agent that has the shared skill `issue-triage` may use it, since the skill reads the tracker line above; no rule in this file depends on the skill.
+Open points and deferred work are GitHub Issues in this repository, and the board is GitHub project 4 of `therealmodbom`. The tracker holds the valid labels: `gh label list --repo therealmodbom/jobadvaisor`. An agent that has the shared skill `issue-triage` may use it; the skill reads the tracker line above.
 
 ## .env handling
 
