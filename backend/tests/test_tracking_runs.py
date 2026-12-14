@@ -5,6 +5,7 @@ hop of a run's intake."""
 
 import json
 import threading
+import time
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -217,7 +218,10 @@ class RedirectingSite(BaseHTTPRequestHandler):
                 f'fetch("{base}/post-303", {post}); fetch("{base}/post-307", {post});'
                 f'new WebSocket("ws://localhost:{self.server.server_port}/track-ws");'
                 f'navigator.serviceWorker.register("/sw.js"); window.open("{base}/r-popup");'
-                f'window.open("{tracker}/track-popup-direct")</script>'))
+                f'window.open("{tracker}/track-popup-direct"); fetch("{base}/slow")</script>'))
+        elif self.path == "/slow":  # the page's network-idle wait covers no popup: hold it open
+            time.sleep(1)
+            self._send(200)
         elif self.path == "/sw.js":
             self._send(200, body=f'fetch("{tracker}/track-sw")', type="text/javascript")
         elif self.path == "/auth-same":
