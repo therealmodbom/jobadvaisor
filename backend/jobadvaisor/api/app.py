@@ -63,6 +63,7 @@ from jobadvaisor.data.writer import (
     update_pool_settings,
     write_label,
     write_login_wall_hosts,
+    write_tracking_hosts,
 )
 from jobadvaisor.index import LabelIndex, PostingIndex, state_path
 from jobadvaisor.intake import alert_mail, mailbox_checks
@@ -291,8 +292,9 @@ class RatingBody(BaseModel):
 
 
 class LoginWallHosts(BaseModel):
-    """`PUT /policy-pack/login-wall-hosts` body: the full list, replacing the stored one (an
-    empty list walls off no host). Hosts are trimmed, lower-cased and de-duplicated."""
+    """`PUT /policy-pack/login-wall-hosts` and `PUT /policy-pack/tracking-hosts` body: the full
+    list, replacing the stored one (an empty list names no host). Hosts are trimmed,
+    lower-cased and de-duplicated."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1201,15 +1203,34 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         defaults while it names none."""
         return {"hosts": login_wall_hosts(read_policy_pack(intake.root))}
 
-    @app.put("/policy-pack/login-wall-hosts")
-    def save_login_wall_hosts(body: LoginWallHosts) -> dict:
-        """Store the login-walled hosts in the policy pack and answer them as stored; 422
-        names every entry that is not a bare host name, and nothing is written then."""
+    def save_hosts(body: LoginWallHosts, write) -> dict | JSONResponse:
+        """Store `body.hosts` trimmed, lower-cased, without blanks and repeats, through `write`
+        (a gated policy-pack writer) and answer them as stored; 422 names every entry that is
+        not a bare host name, and nothing is written then."""
         hosts = list(dict.fromkeys(host.strip().lower() for host in body.hosts if host.strip()))
         invalid = [host for host in hosts if not re.fullmatch(HOST_PATTERN, host)]
         if invalid:
             return problem(422, "invalid host", "not a host name: " + ", ".join(invalid))
-        return {"hosts": write_login_wall_hosts(intake.root, hosts).login_wall_hosts}
+        return {"hosts": write(intake.root, hosts)}
+
+    @app.put("/policy-pack/login-wall-hosts")
+    def save_login_wall_hosts(body: LoginWallHosts) -> dict:
+        """Store the login-walled hosts in the policy pack (`save_hosts`)."""
+        return save_hosts(body, lambda root, hosts: write_login_wall_hosts(
+            root, hosts).login_wall_hosts)
+
+    @app.get("/policy-pack/tracking-hosts")
+    def read_tracking_hosts() -> dict:
+        """The click-tracking hosts whose links an alert-mail preview resolves: the policy
+        pack's list, `[]` while it names none (the app has no default)."""
+        return {"hosts": read_policy_pack(intake.root).tracking_hosts or []}
+
+    @app.put("/policy-pack/tracking-hosts")
+    def save_tracking_hosts(body: LoginWallHosts) -> dict:
+        """Store the tracking hosts in the policy pack (`save_hosts`); the next preview uses
+        them. An empty list authorizes no host."""
+        return save_hosts(body, lambda root, hosts: write_tracking_hosts(
+            root, hosts).tracking_hosts)
 
     @app.post("/agent/messages")
     def agent_message(body: AgentMessages) -> dict:

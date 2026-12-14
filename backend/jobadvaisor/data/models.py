@@ -176,8 +176,10 @@ class PolicyPack(Entity):
     within each of the three lists. `login_wall_hosts` lists hosts intake never fetches
     anonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and
     absent means the defaults. `closed_rules` ADD to the app's default closed rules and never
-    replace them; absent means the defaults only. `import_mapping` is the list import's last
-    confirmed mapping; absent until the first import."""
+    replace them; absent means the defaults only. `tracking_hosts` lists the click-tracking
+    hosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);
+    the app has no default, so absent, null and empty authorize no host. `import_mapping` is the
+    list import's last confirmed mapping; absent until the first import."""
 
     schema_version: SchemaVersion
     exclusion_rules: list[ExclusionRule] = []
@@ -185,6 +187,7 @@ class PolicyPack(Entity):
     feature_set: list[Feature] = []
     login_wall_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
     closed_rules: list[ClosedRule] | None = None
+    tracking_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
     import_mapping: ImportMapping | None = None
 
     @model_validator(mode="after")

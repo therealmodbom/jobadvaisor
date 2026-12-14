@@ -289,7 +289,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`policy-pack.json`: hard-exclusion rules, reason chips and the feature set. IDs are unique\nwithin each of the three lists. `login_wall_hosts` lists hosts intake never fetches\nanonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and\nabsent means the defaults. `closed_rules` ADD to the app's default closed rules and never\nreplace them; absent means the defaults only. `import_mapping` is the list import's last\nconfirmed mapping; absent until the first import.",
+  "description": "`policy-pack.json`: hard-exclusion rules, reason chips and the feature set. IDs are unique\nwithin each of the three lists. `login_wall_hosts` lists hosts intake never fetches\nanonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and\nabsent means the defaults. `closed_rules` ADD to the app's default closed rules and never\nreplace them; absent means the defaults only. `tracking_hosts` lists the click-tracking\nhosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);\nthe app has no default, so absent, null and empty authorize no host. `import_mapping` is the\nlist import's last confirmed mapping; absent until the first import.",
   "properties": {
     "schema_version": {
       "const": "1",
@@ -350,6 +350,22 @@
       ],
       "default": null,
       "title": "Closed Rules"
+    },
+    "tracking_hosts": {
+      "anyOf": [
+        {
+          "items": {
+            "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Tracking Hosts"
     },
     "import_mapping": {
       "anyOf": [
