@@ -195,17 +195,25 @@ def test_the_browser_route_aborts_every_frame_and_subresource_on_an_excluded_hos
 
 class RedirectingSite(BaseHTTPRequestHandler):
     """A page on 127.0.0.1 whose image, frame and script fetch each redirect to `localhost` (the
-    stand-in for a listed tracking host), one image over two hops; one more image sits on
-    `localhost` directly. `hits` records each `/track-*` path that reached `localhost`."""
+    stand-in for a listed tracking host), one image over two hops; one more image, a WebSocket
+    and a service worker's fetch go to `localhost` directly. `hits` records each `/track-*` path
+    that reached `localhost`. Two script POSTs redirect on 127.0.0.1 with 303 and 307; `posts`
+    records the method and body that reached each `/after-*` target."""
 
     def do_GET(self):
         base = f"http://127.0.0.1:{self.server.server_port}"
         tracker = f"http://localhost:{self.server.server_port}"
         if self.path == "/page":
+            post = '{method: "POST", body: "form-body"}'
             self._send(200, body=(
                 f'<p>Stelle</p><img src="{tracker}/track-direct">'
                 f'<img src="{base}/r-img"><iframe src="{base}/r-frame"></iframe>'
-                f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch")</script>'))
+                f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch");'
+                f'fetch("{base}/post-303", {post}); fetch("{base}/post-307", {post});'
+                f'new WebSocket("ws://localhost:{self.server.server_port}/track-ws");'
+                f'navigator.serviceWorker.register("/sw.js")</script>'))
+        elif self.path == "/sw.js":
+            self._send(200, body=f'fetch("{tracker}/track-sw")', type="text/javascript")
         elif self.path == "/hop-img":  # unlisted -> unlisted -> listed
             self._send(302, location=f"{base}/r-hop")
         elif self.path.startswith("/r-"):
@@ -213,11 +221,26 @@ class RedirectingSite(BaseHTTPRequestHandler):
         else:
             if self.path.startswith("/track-") and self.headers["Host"].startswith("localhost"):
                 self.server.hits.append(self.path)
+            self._record_post("GET")
             self._send(200)
 
-    def _send(self, status, location=None, body=""):
+    def do_POST(self):
+        if self.path.startswith("/post-"):
+            status = int(self.path[6:])
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._send(status, location=f"/after-{status}")
+        else:
+            self._record_post("POST")
+            self._send(200)
+
+    def _record_post(self, method):
+        if self.path.startswith("/after-"):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            self.server.posts.append((self.path, method, body))
+
+    def _send(self, status, location=None, body="", type="text/html"):
         self.send_response(status)
-        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Type", type)
         self.send_header("Access-Control-Allow-Origin", "*")
         if location:
             self.send_header("Location", location)
@@ -229,8 +252,9 @@ class RedirectingSite(BaseHTTPRequestHandler):
 
 
 def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(monkeypatch):
-    """Review finding: Chromium follows a subresource's server redirect without routing its
-    target, so a redirect to an excluded host reached it."""
+    """Review findings: Chromium follows a subresource's server redirect without routing its
+    target, so a redirect to an excluded host reached it; a service worker and a WebSocket pass
+    no route either; a redirect after a POST keeps the browser's method rules."""
     from playwright.sync_api import BrowserType
 
     launch = BrowserType.launch
@@ -240,23 +264,29 @@ def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(
         self, args=["--disable-features=LocalNetworkAccessChecks,"
                     "BlockInsecurePrivateNetworkRequests"], **options))
     server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)
-    server.hits = []
+    server.hits, server.posts = [], []
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    every = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img"]
+    redirected = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img",
+                  "/track-ws"]
+    # the browser's rules: a 303 turns a POST into a GET without body, a 307 keeps both
+    posts = [("/after-303", "GET", ""), ("/after-307", "POST", "form-body")]
 
     def render(hosts):
         server.hits.clear()
+        server.posts.clear()
         token = excluded_hosts.set(hosts)
         try:
             _, html = download_rendered(f"http://127.0.0.1:{server.server_port}/page")
         finally:
             excluded_hosts.reset(token)
         assert "Stelle" in html
+        assert sorted(server.posts) == posts
         return sorted(server.hits)
 
     try:
-        assert render(()) == every  # the control: the test can fail
-        assert render(("trk.example.com",)) == every  # an unlisted chain is still followed
+        assert render(()) == sorted([*redirected, "/track-sw"])  # the control: it can fail
+        # an unlisted chain is still followed; with hosts listed no service worker starts
+        assert render(("trk.example.com",)) == redirected
         assert render(("localhost",)) == []
     finally:
         server.shutdown()

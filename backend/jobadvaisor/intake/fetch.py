@@ -295,7 +295,8 @@ def download_rendered(url: str) -> tuple[str, str]:
     navigation; the browser's own subresource requests are not counted. A request to one of the
     `excluded_hosts` is never sent: the start link is refused before the browser starts, a
     navigation as `FetchError(REFUSED_TRACKING)`, a subframe or subresource is aborted, also as a
-    redirect's target (`_follow_outside`). Raises `FetchError`
+    redirect's target (`_follow_outside`), and a WebSocket to one never connects; while hosts are
+    listed, no service worker starts. Raises `FetchError`
     naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
     fetch."""
     require_http(url)
@@ -358,8 +359,15 @@ def download_rendered(url: str) -> tuple[str, str]:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             try:
-                tab = browser.new_page(user_agent=USER_AGENT)
+                # no route sees a service worker's requests or a WebSocket: with hosts
+                # listed, no service worker starts, and a socket to a listed host gets a
+                # handler that never connects it to the server (a sync `close()` here hangs)
+                tab = browser.new_page(user_agent=USER_AGENT,
+                                       service_workers="block" if hosts else "allow")
                 tab.route("**/*", check)
+                if hosts:
+                    tab.route_web_socket(lambda address: excluded(address, hosts),
+                                         lambda socket: None)
                 target = url
                 for _ in range(MAX_REDIRECTS + 1):
                     hops.clear()
@@ -391,16 +399,17 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
     """Answer a browser request that is not the page's own navigation (a subframe, a
     subresource, a script's fetch) by fetching it one redirect hop at a time, since Chromium
     does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
-    and so is a chain longer than `MAX_REDIRECTS`. A failed fetch aborts the request, as a
-    failed load would. The page gets the last answer under the request's own address."""
+    and so is a chain longer than `MAX_REDIRECTS`. A 303, and a 301 or 302 after a POST, turn
+    the next hop into a GET without body, as in a browser. A failed fetch aborts the request,
+    as a failed load would. The page gets the last answer under the request's own address."""
     from playwright.sync_api import Error
 
-    url = route.request.url
+    request = route.request
+    url, method, headers, body = request.url, request.method, request.headers, None
     try:
         for _ in range(MAX_REDIRECTS + 1):
-            # shortcut: each hop repeats the request's method and body, also after a 303;
-            # a page's redirected POST matters only if a posting page needs one to render
-            response = route.fetch(url=url, max_redirects=0)
+            response = route.fetch(url=url, method=method, headers=headers, post_data=body,
+                                   max_redirects=0)
             location = response.headers.get("location")
             if not (300 <= response.status < 400 and location):
                 route.fulfill(response=response)
@@ -408,6 +417,13 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
             url = urljoin(url, location)
             if excluded(url, hosts):
                 break
+            if ((response.status == 303 and method not in ("GET", "HEAD"))
+                    or (response.status in (301, 302) and method == "POST")):
+                # a browser's redirect rule (Fetch standard): the next hop is a GET without
+                # body; an empty `post_data` keeps Playwright from resending the original one
+                method, body = "GET", b""
+                headers = {name: value for name, value in headers.items()
+                           if not name.lower().startswith("content-")}
         route.abort()
     except Error:  # an unreachable host, or the page closed while the request was open
         with suppress(Error):
