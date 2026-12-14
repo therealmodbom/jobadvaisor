@@ -294,11 +294,11 @@ When the model reads a mail, it SHALL receive the mail's visible text with each 
 - **THEN** the model's input does not contain the token
 
 ### Requirement: Links from a mail carry no personal parameters
-The app SHALL remove personal parameters before display, storage, logging or any request except a preview request to the link’s own listed tracking host. Fixed rules SHALL rebuild links from posting IDs without queries. Other links SHALL retain only posting ID parameters and hash routes without `=`. Run redirects SHALL pass the personal parameter check before any request even for fixed rules. Closed redirect markers SHALL terminate the redirect as closed before that check.
+Before a link from a mail is shown, stored or logged, the system SHALL remove its personal parameters. The system SHALL remove personal parameters before a fetch except for a preview request to a listed tracking host. A link a fixed rule reads SHALL be rebuilt from the posting's ID, without a query. Any other link SHALL keep only the query parameters whose name identifies a posting, and a fragment only when it is a hash route holding no `=`. A redirect SHALL be followed only to an address with no query parameter beyond those, checked before it is requested, also when a fixed rule reads that address. A redirect to an address a closed rule's redirect marker matches SHALL end as a closed page before that check.
 
 #### Scenario: Link with a login token
-- **WHEN** a fixed-rule alert links a job through a tracking path with a one-time login token in its query
-- **THEN** the entry's link is the plain address of that fixed-rule job page, without a query
+- **WHEN** a LinkedIn alert links a job through a tracking path with a one-time login token in its query
+- **THEN** the entry's link is the plain address of that LinkedIn job page, without a query
 
 #### Scenario: Other sender's link
 - **WHEN** a link the model found carries a job ID parameter, a session token and a tracking parameter
@@ -309,11 +309,11 @@ The app SHALL remove personal parameters before display, storage, logging or any
 - **THEN** that address is never requested, and unless another source of the posting is found, the entry is reported as failed with the refused redirect among its attempts
 
 #### Scenario: Redirect to a closed marker
-- **WHEN** an added entry's link redirects to an address matching a closed redirect marker
+- **WHEN** an added entry's link redirects to an address containing "trk=expired_jd_redirect"
 - **THEN** that address is never requested, and unless another source of the posting is found, the entry is reported as closed
 
 #### Scenario: Redirect to a known sender's link with a token
-- **WHEN** an added entry's link redirects to a fixed-rule job page address that carries a login token in its query
+- **WHEN** an added entry's link redirects to a LinkedIn job page address that carries a login token in its query
 - **THEN** that address is never requested
 
 #### Scenario: Clean redirect
@@ -539,6 +539,10 @@ A mail SHALL count as handled as soon as the finder has read it and returned no 
 #### Scenario: Restart during the run
 - **WHEN** the application restarts while the run of a finished pick list computes
 - **THEN** the mails of that pick list count as handled, and the links the run did not reach are in the list of unsettled links as not reached
+
+#### Scenario: Locked entries
+- **WHEN** a user finishes a pick list containing a locked entry for any resolution failure
+- **THEN** the mail counts as handled and the entry is not added to the unsettled links list
 
 ### Requirement: Mails waiting for screening
 A mail that no model read because screening is off SHALL be named in the check's result as not read. Later checks SHALL skip it while screening stays off, and the first check after screening is turned on SHALL read it.
@@ -807,10 +811,10 @@ The system SHALL refuse to start a mailbox check while an alert run computes, an
 - **THEN** the check does not start, and the answer names the run
 
 ### Requirement: Unsettled links kept in a list
-The run SHALL mark each unsettled link waiting at start, before the app marks mail handled. The run SHALL leave hand-settled rows unchanged and omit newly refused tracking addresses. The list SHALL remove stored, duplicate and closed links and keep other outcomes as not read with attempts or reason, or not judgeable.
+Every alert run, from a mailbox check or a pasted mail, SHALL put each of its links not settled by hand, except newly refused tracking addresses, into the list of unsettled links as waiting when it starts, before any mail of its pick list counts as handled. A row settled by hand SHALL stay unchanged. When an entry ends, its link SHALL leave the list if it ended stored, as a duplicate or closed, and SHALL stay with its outcome otherwise: not read (with its attempts, or the reason when no attempt was made) or not judgeable.
 
 #### Scenario: Failed link kept
-- **WHEN** a run reports a posting link as failed after rate-limited attempts
+- **WHEN** a run reports an entry as failed after rate-limited attempts
 - **THEN** its link is in the list as not read, with its title and its attempts
 
 #### Scenario: Stored link leaves the list
@@ -1071,7 +1075,7 @@ The API SHALL read and replace the tracking list through GET and PUT on `/policy
 - **THEN** the API returns 422 and preserves the previous list
 
 ### Requirement: Preview requests
-Paste and mailbox previews SHALL resolve only links selected by the finder on listed tracking hosts, sequentially outside the run’s three-second spacing. The preview SHALL request each public HTTP(S) tracking address with its own parameters, disable automatic redirects and read only headers. The preview SHALL repeat only for listed hosts up to ten requests per chain and SHALL never request the first unlisted destination.
+Paste and mailbox previews SHALL resolve only links selected by the model finder on listed tracking hosts, sequentially outside the run’s three-second spacing. The preview SHALL request each public HTTP(S) tracking address with its own parameters, disable automatic redirects and read only headers. The preview SHALL repeat only for listed hosts up to ten requests per chain and SHALL never request the first unlisted destination.
 
 #### Scenario: Tracking chain
 - **WHEN** a selected link redirects through another listed host to an unlisted posting and the mail contains an unselected link

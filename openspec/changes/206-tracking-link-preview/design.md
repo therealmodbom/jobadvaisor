@@ -20,7 +20,7 @@ The schema stays at version 2. The implementer runs `uv run --directory backend 
 
 `alert_mail.preview` reads the current pack via `read_policy_pack` once per mail and passes the hosts to `find_postings` (default empty for offline callers). Both pasted mail and mailbox checks already use this path. The module docstring must distinguish header requests from page reads.
 
-The finder keeps rule selection, guard screening and model input unchanged. The model path resolves validated numbered picks before grouping. The fixed path resolves each distinct listed match before rule keys discard its query. It groups by destination using the rule’s title extraction and preserves ordinary grouping for unlisted matches. Unread links and invalid picks cause no request. A per-mail map reuses identical raw picks. The finder groups successful results by cleaned URL, keeps first occurrence order, collapses equivalent titles and preserves ambiguity for different titles. Failures keep their positions separately. The existing final cap and truncation flag apply after grouping.
+The finder keeps rule selection, guard screening and model input unchanged. The model path resolves validated numbered picks before grouping. Fixed-rule entries retain their existing canonical links and cause no tracking requests. Unread links and invalid picks cause no request. A per-mail map reuses identical raw picks. The finder groups successful results by cleaned URL, keeps first occurrence order, collapses equivalent titles and preserves ambiguity for different titles. Failures keep their positions separately. The existing final cap and truncation flag apply after grouping.
 
 ### Request boundary
 
@@ -28,7 +28,7 @@ A private resolver in `alert_mail.py` sends streaming GETs with redirects off an
 
 The resolver uses five seconds per HTTP timeout phase because it needs only headers. Requests run sequentially without the run throttle. Large mails can take longer because the output cap follows grouping. Each failure affects only its own entry.
 
-The resolver applies `dropped` to the destination with empty text and checks decoded, case-folded path segments for `login`, `log-in`, `signin`, `sign-in`, `anmelden`, `account`, `konto`, `suggestions` and `job_suggestions`. It rejects PDF paths and passes remaining targets to `clean_link`. These checks apply only to resolved targets so unlisted mail keeps its current behavior.
+The resolver applies `dropped` to the destination with empty text and checks decoded, case-folded path segments for `login`, `log-in`, `signin`, `sign-in`, `anmelden`, `account`, `konto`. It passes remaining targets to `clean_link`. These checks apply only to resolved targets so unlisted mail keeps its current behavior.
 
 The implementation must prevent HTTP client request logging and transport debug output from recording URLs or Location headers, including on errors. A local transport boundary can bypass client request logging and suppress transport records for this operation. The resolver converts errors to fixed codes inside that boundary and exposes at most the exception class. No raw address enters tracing, serialized state or exceptions that escape the resolver.
 
@@ -57,4 +57,6 @@ The host list includes subdomains. A broad entry can authorize more requests tha
 
 ## Regression coverage
 
-Default pytest uses the existing unknown-redirect fixture, a fake finder and a recording transport for identity, request boundaries, reasons, marker secrecy, mailbox offers and run refusal. API and frontend tests cover live policy edits and both pick lists. The demo walkthrough checks the flow. The alert-mail eval data, prompt and metrics stay unchanged because the model still receives the same masked host and path and returns numbered picks before resolution.
+Default pytest uses the existing unknown-redirect fixture, a fake finder and a recording transport for identity, request boundaries, reasons, marker secrecy, mailbox offers and run refusal. API and frontend tests cover live policy edits and both pick lists.  The alert-mail eval data, prompt and metrics stay unchanged because the model still receives the same masked host and path and returns numbered picks before resolution.
+
+The mailbox marks a mail handled after the pick list finishes even if a resolution failed. The pick list explains that locked entries are not kept in „Offene Links“; the user can retry the mail before finishing or paste text.

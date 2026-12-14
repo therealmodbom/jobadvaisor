@@ -4,6 +4,8 @@
 
 Accepted, 2026-11-13.
 
+[ADR 0024](0024-tracking-requests-in-mail-previews.md) records an exception for preview requests.
+
 ## Context
 
 The links of an alert mail carry recipient-specific parameters, and some are login tokens: a one-time sign-in token on a professional network's tracking path, a single-sign-on token on a talent platform. Anyone holding such a link can sign in as the recipient. A link is fetched, stored in the data repository, logged and shown, and a redirect can lead a clean link to an address that carries a token.

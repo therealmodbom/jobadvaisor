@@ -12,6 +12,8 @@ Proposed.
 
 The preview may send a selected tracking link with its parameters to its own listed host. This exception to ADR 0012 ends at the first unlisted destination.
 
+## Alternatives considered
+
 - The user authorizes hosts explicitly. The app rejects detection by URL shape or missing posting ID because either heuristic could register clicks on hosts the user never chose.
 - The preview reads redirect headers before grouping. The app rejects resolution during the run because grouping and mailbox selection would already have lost the distinction between postings.
 
