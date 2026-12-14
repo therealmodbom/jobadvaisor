@@ -294,9 +294,9 @@ def download_rendered(url: str) -> tuple[str, str]:
     REFUSED_REDIRECT)` or `REFUSED_HOST`). Waits on the `host_throttle` once before the
     navigation; the browser's own subresource requests are not counted. A request to one of the
     `excluded_hosts` is never sent: the start link is refused before the browser starts, a
-    navigation as `FetchError(REFUSED_TRACKING)`, a subframe or subresource is aborted, also as a
-    redirect's target (`_follow_outside`), and a WebSocket to one never connects; while hosts are
-    listed, no service worker starts. Raises `FetchError`
+    navigation as `FetchError(REFUSED_TRACKING)`, a subframe, popup or subresource is aborted,
+    also as a redirect's target (`_follow_outside`), and a WebSocket to one never connects;
+    while hosts are listed, no service worker starts. Raises `FetchError`
     naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
     fetch."""
     require_http(url)
@@ -319,6 +319,16 @@ def download_rendered(url: str) -> tuple[str, str]:
             return CLOSED_REDIRECT
         return _refusal(address, start) if guarded else None
 
+    def own_page(request) -> bool:
+        """Whether a navigation request is the tab's own main frame, not a subframe or a
+        popup. A popup's first request comes before its frame exists, and asking for that
+        frame raises."""
+        try:
+            frame = request.frame
+        except Error:
+            return False
+        return frame.parent_frame is None and frame.page is tab
+
     def check(route):
         """Chromium follows a server redirect without routing its target, so a main-frame
         navigation is fetched without redirects here: a refused target is never sent, and a
@@ -327,8 +337,7 @@ def download_rendered(url: str) -> tuple[str, str]:
         excluded host."""
         request = route.request
         navigation = request.is_navigation_request()
-        action = route_action(request.url, navigation,
-                              navigation and request.frame.parent_frame is None, hosts)
+        action = route_action(request.url, navigation, navigation and own_page(request), hosts)
         if action == "abort":
             route.abort()
             return
@@ -364,10 +373,10 @@ def download_rendered(url: str) -> tuple[str, str]:
                 # handler that never connects it to the server (a sync `close()` here hangs)
                 tab = browser.new_page(user_agent=USER_AGENT,
                                        service_workers="block" if hosts else "allow")
-                tab.route("**/*", check)
+                tab.context.route("**/*", check)  # the context's route covers popups too
                 if hosts:
-                    tab.route_web_socket(lambda address: excluded(address, hosts),
-                                         lambda socket: None)
+                    tab.context.route_web_socket(lambda address: excluded(address, hosts),
+                                                 lambda socket: None)
                 target = url
                 for _ in range(MAX_REDIRECTS + 1):
                     hops.clear()

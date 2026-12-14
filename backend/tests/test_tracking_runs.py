@@ -195,10 +195,11 @@ def test_the_browser_route_aborts_every_frame_and_subresource_on_an_excluded_hos
 
 class RedirectingSite(BaseHTTPRequestHandler):
     """A page on 127.0.0.1 whose image, frame and script fetch each redirect to `localhost` (the
-    stand-in for a listed tracking host), one image over two hops; one more image, a WebSocket
-    and a service worker's fetch go to `localhost` directly. `hits` records each `/track-*` path
-    that reached `localhost`. Two script POSTs redirect on 127.0.0.1 with 303 and 307; `posts`
-    records the method and body that reached each `/after-*` target."""
+    stand-in for a listed tracking host), one image over two hops, one popup too; one more
+    image, a second popup, a WebSocket and a service worker's fetch go to `localhost` directly.
+    `hits` records each `/track-*` path that reached `localhost`. Two script POSTs redirect on
+    127.0.0.1 with 303 and 307; `posts` records the method and body that reached each
+    `/after-*` target."""
 
     def do_GET(self):
         base = f"http://127.0.0.1:{self.server.server_port}"
@@ -211,7 +212,8 @@ class RedirectingSite(BaseHTTPRequestHandler):
                 f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch");'
                 f'fetch("{base}/post-303", {post}); fetch("{base}/post-307", {post});'
                 f'new WebSocket("ws://localhost:{self.server.server_port}/track-ws");'
-                f'navigator.serviceWorker.register("/sw.js")</script>'))
+                f'navigator.serviceWorker.register("/sw.js"); window.open("{base}/r-popup");'
+                f'window.open("{tracker}/track-popup-direct")</script>'))
         elif self.path == "/sw.js":
             self._send(200, body=f'fetch("{tracker}/track-sw")', type="text/javascript")
         elif self.path == "/hop-img":  # unlisted -> unlisted -> listed
@@ -253,8 +255,9 @@ class RedirectingSite(BaseHTTPRequestHandler):
 
 def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(monkeypatch):
     """Review findings: Chromium follows a subresource's server redirect without routing its
-    target, so a redirect to an excluded host reached it; a service worker and a WebSocket pass
-    no route either; a redirect after a POST keeps the browser's method rules."""
+    target, so a redirect to an excluded host reached it; a popup, a service worker and a
+    WebSocket passed no route either; a redirect after a POST keeps the browser's method
+    rules."""
     from playwright.sync_api import BrowserType
 
     launch = BrowserType.launch
@@ -267,7 +270,7 @@ def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(
     server.hits, server.posts = [], []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     redirected = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img",
-                  "/track-ws"]
+                  "/track-popup", "/track-popup-direct", "/track-ws"]
     # the browser's rules: a 303 turns a POST into a GET without body, a 307 keeps both
     posts = [("/after-303", "GET", ""), ("/after-307", "POST", "form-body")]
 
