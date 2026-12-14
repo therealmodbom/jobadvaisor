@@ -9,6 +9,7 @@ import pytest
 from conftest import FakeStructuredModel, write_json
 from test_alert_mail import Untouchable, fixture
 from test_alert_mail_model import number_of
+from test_alert_mail_preview import settle
 from test_api_alert_mails import client
 from test_guard import THRESHOLDS, StubClassifier
 from test_triage_graph import POLICY_PACK, add_posting
@@ -266,6 +267,18 @@ def test_a_destination_on_a_login_walled_host_is_marked(tracker, intake, tmp_pat
     entries = preview(intake, MAIL, "", tmp_path / "alert-mails.jsonl")["entries"]
     assert entries[0]["url"] == "https://www.xing.com/jobs/leitung-technik-101"
     assert entries[0]["login_walled"] is True
+
+
+def test_a_stored_and_a_settled_destination_are_marked(tracker, intake, tmp_path):
+    """posting-intake → Requirement: Destination identity."""
+    add_posting(tmp_path, "p1", "Engineer 1")
+    path = tmp_path / "postings" / "p1.json"
+    path.write_text(path.read_text().replace(
+        '"source_type"', f'"urls": ["{TARGET_TECHNIK}"], "source_type"', 1))
+    settle(tmp_path, (TARGET_DATEN, "closed"))
+    entries = preview(intake, MAIL, "", tmp_path / "alert-mails.jsonl")["entries"]
+    assert entries[0]["duplicate"] == {"posting_id": "p1", "title": "Engineer 1"}
+    assert entries[1]["settled"] == {"outcome": "closed"}
 
 
 def test_a_saved_host_counts_for_the_next_preview_and_a_removed_one_no_longer(

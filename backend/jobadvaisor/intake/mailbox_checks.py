@@ -126,11 +126,13 @@ def _marked_offered(check: _Check, mail: dict, answer: dict) -> dict:
     offers: they join `check.offers`, except an `ambiguous` one, which cannot be picked and so
     offers nothing (a later mail with the same link offers it itself), and a `settled` one (a
     link the user settled by hand, `preview`), which is locked in every mail and so shows its
-    own mark instead of „also in the mail of …“. The lock is held."""
-    entries = [entry | {"offered_in": holder} if (holder := check.offers.get(
+    own mark instead of „also in the mail of …“. A locked entry without a link
+    (`resolution_error`) is neither marked nor an offer. The lock is held."""
+    entries = [entry | {"offered_in": holder} if entry["url"] and (holder := check.offers.get(
         normalize_url(entry["url"]))) else entry for entry in answer["entries"]]
     for entry in entries:  # after the first loop: a link twice in one mail is no copy of itself
-        if "offered_in" not in entry and not entry["ambiguous"] and not entry.get("settled"):
+        if ("offered_in" not in entry and entry["url"] and not entry["ambiguous"]
+                and not entry.get("settled")):
             check.offers.setdefault(normalize_url(entry["url"]), {
                 name: mail[name] for name in ("key", "sender", "subject")})
     return answer | {"entries": entries}
@@ -346,7 +348,8 @@ class MailboxChecks:
         with self._lock:
             check = self._open(check_id)
             offered = {normalize_url(entry["url"]) for mail in check.state["mails"]
-                       if mail["preview"] for entry in mail["preview"]["entries"]}
+                       if mail["preview"] for entry in mail["preview"]["entries"]
+                       if entry["url"]}  # a locked entry has no link to offer
             for entry in entries:
                 if normalize_url(entry.url) not in offered:
                     raise EntryNotOfferedError(entry.url)
