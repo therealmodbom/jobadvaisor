@@ -25,7 +25,7 @@ Below the mailbox pick list, the view SHALL say that every mail of the pick list
 ## ADDED Requirements
 
 ### Requirement: Tracking host editor
-The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain before saving that a preview can register clicks and SHALL display validation errors.
+The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain what a tracking host is and how a user recognises one in a mail. The editor SHALL explain before saving that a preview can register clicks and SHALL display validation errors.
 
 #### Scenario: Last host removed
 - **WHEN** the user removes the last tracking host and saves

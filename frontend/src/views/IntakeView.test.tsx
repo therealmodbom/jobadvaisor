@@ -353,6 +353,7 @@ test('the tracking host editor warns about clicks before saving, adds a host and
   render(<IntakeView />)
   const section = (await screen.findByRole('heading', { name: 'Tracking-Hosts' })).closest('section')!
   expect(within(section).getByText(/Die Vorschau kann beim Anbieter Klicks auslösen\./)).toBeVisible()
+  expect(within(section).getByText(/Ein Tracking-Host ist der Dienst, über den ein Absender jeden Link seiner Mail leitet/)).toBeVisible()
   expect(await within(section).findByText('trk.example.com')).toBeVisible()
   await userEvent.type(within(section).getByLabelText('Neuer Tracking-Host'), ' https://WWW.Click.Example.com/x ')
   await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Host hinzufügen' }))
