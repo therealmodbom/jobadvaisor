@@ -678,6 +678,18 @@ def test_an_entry_the_check_did_not_offer_is_a_422_and_nothing_is_marked(tmp_pat
     assert app.runs.started == [] and read_mailbox(root).handled.uids == {}
 
 
+def test_a_refused_entry_never_echoes_its_address(tmp_path, root):
+    """Review finding: an unoffered tracking address with a kept parameter (`jobid`) must not
+    come back in the 422; no address does."""
+    app = api(tmp_path, root, ba_mail(1))
+    app.configure()
+    check_id = app.check()["check_id"]
+    answer = app.post(f"/mailbox/checks/{check_id}/finish", {"entries": [
+        {"url": "https://trk.example.com/ls/MARKER-PATH?jobid=MARKER-ID", "title": "x"}]})
+    assert answer.status_code == 422 and answer.json()["error"] == "entry not offered"
+    assert "MARKER" not in answer.text and "trk.example.com" not in answer.text
+
+
 def test_an_entry_that_is_no_public_link_is_a_422(tmp_path, root):
     app = api(tmp_path, root, ba_mail(1))
     app.configure()

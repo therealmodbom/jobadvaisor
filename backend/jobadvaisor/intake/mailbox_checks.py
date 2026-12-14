@@ -82,11 +82,12 @@ class ReadInProgressError(Exception):
 
 
 class EntryNotOfferedError(ValueError):
-    """An entry's link is not one the check offered; `url` names it."""
+    """An entry's link is not one the check offered; `url` names it. The message never does:
+    a refused link can be a tracking address with a token (ADR 0024)."""
 
     def __init__(self, url: str):
         self.url = url
-        super().__init__(f"the check did not offer {url}")
+        super().__init__("the check did not offer one of the entries")
 
 
 @dataclass
