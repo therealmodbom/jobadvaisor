@@ -60,7 +60,8 @@ class Tracker:
 def tracker(monkeypatch):
     """The default tracking service: both job links of the fixture redirect to their own
     posting address with personal parameters."""
-    made = Tracker({trk(2): (302, TARGET_TECHNIK + PRIVATE), trk(90): (302, TARGET_DATEN + PRIVATE)})
+    made = Tracker({trk(2): (302, TARGET_TECHNIK + PRIVATE),
+                    trk(90): (302, TARGET_DATEN + PRIVATE)})
     monkeypatch.setattr(alert_mail, "tracking_transport", lambda: httpx.MockTransport(made))
     return made
 

@@ -26,4 +26,4 @@ This change excludes authenticated reads, extraction from mail text, host sugges
 
 ## Impact
 
-The policy API gains a host editor endpoint. Both previews gain a failure reason and allow a missing destination. A preview can register clicks and take longer. The app keeps schema version 2 and uses existing HTTP support.
+The policy API gains a host editor endpoint. Both previews gain a failure reason and allow a missing destination. A preview can register clicks and take longer. The policy pack keeps schema version 1, and the app uses existing HTTP support.

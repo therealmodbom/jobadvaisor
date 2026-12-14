@@ -608,10 +608,10 @@ def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
     stored), whether its host is login-walled and `resolution_error` (`null`). A locked entry
     (its tracking link led to no posting) has `url` `null`, its `resolution_error` code, no
     marks and no lookups. The policy pack is read once, so a tracking host saved just before
-    counts. The stored postings and the list are read once. A list that cannot be read marks no entry and is logged by its exception type; the
-    run start then refuses the list. One line per preview is appended to `record` (design.md →
-    Record for #109), a `failed` line when the finder fails; a failed write is ignored. Raises
-    `FinderError`."""
+    counts. The stored postings and the list are read once. A list that cannot be read marks
+    no entry and is logged by its exception type; the run start then refuses the list. One
+    line per preview is appended to `record` (design.md → Record for #109), a `failed` line
+    when the finder fails; a failed write is ignored. Raises `FinderError`."""
     pack = read_policy_pack(intake.root)  # once per mail, so a saved list counts at once
     try:
         found = find_postings(html, text, model=intake.model, guard=intake.guard,

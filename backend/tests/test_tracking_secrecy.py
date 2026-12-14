@@ -18,7 +18,7 @@ from test_alert_mail_model import number_of
 from test_alert_runs import fake_add, finished
 from test_api_alert_mails import client
 from test_guard import THRESHOLDS, StubClassifier
-from test_mailbox_checks import KEY, StubRuns, configure, connector, imap, mail, settle
+from test_mailbox_checks import KEY, configure, connector, imap, mail, settle
 from test_tracking_links import ALL_THREE, DATEN, MAIL, TECHNIK
 from test_triage_graph import POLICY_PACK, add_posting
 

@@ -29,9 +29,9 @@ from jobadvaisor.data.models import (
     UnsettledOutcome,
 )
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
+from jobadvaisor.intake.alert_mail import clean_link
 from jobadvaisor.intake.company_facts import HOST_SPACING_SECONDS, Throttle
 from jobadvaisor.intake.duplicates import normalize_url
-from jobadvaisor.intake.alert_mail import clean_link
 from jobadvaisor.intake.fetch import (
     REFUSED_TRACKING,
     excluded,

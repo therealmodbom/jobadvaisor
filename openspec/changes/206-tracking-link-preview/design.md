@@ -14,7 +14,7 @@ Both preview sources need the same posting identity before grouping. This step r
 
 `PolicyPack.tracking_hosts` uses the nullable list and `HOST_PATTERN` of `login_wall_hosts`. The app uses `pack.tracking_hosts or []` because the code holds no default host. GET and PUT on `/policy-pack/tracking-hosts` share the login-wall body and validation pattern. PUT trims, lowercases, drops blanks, deduplicates in order and rejects invalid lists atomically. The gated writer updates only this field. IntakeView reuses the editor pattern for „Tracking-Hosts“ with „Die Vorschau kann beim Anbieter Klicks auslösen.“
 
-The schema stays at version 2. The implementer runs `uv run --directory backend python -m jobadvaisor.data.schemas` and checks `test_schemas.py::test_committed_schemas_match_the_models`. Older readers reject unknown fields, so README „Update“ tells users to update every instance before saving even an empty list.
+The policy pack keeps schema version 1. The implementer runs `uv run --directory backend python -m jobadvaisor.data.schemas` and checks `test_schemas.py::test_committed_schemas_match_the_models`. Older readers reject unknown fields, so README „Update“ tells users to update every instance before saving even an empty list.
 
 ### Finder
 
