@@ -47,7 +47,9 @@ A non-null `resolution_error` flags a locked row. The entry carries `url: null`,
 
 The preview skips URL lookups for failures. Both `_marked_offered` passes and `MailboxChecks.finish` skip them before normalization. The UI skips link rendering and selection for failures and uses row positions to distinguish them. Successful entries feed existing duplicate, settlement, login-wall, offer, run and unsettled-link logic unchanged.
 
-The mailbox marks a mail handled after the pick list finishes even if a resolution failed. The pick list explains that locked entries are not kept in „Offene Links“. The next check reads an unhandled mail again if the user leaves the pick list unfinished. The user can also paste text.\n\n### Runs
+The mailbox marks a mail handled after the pick list finishes even if a resolution failed. The pick list explains that locked entries are not kept in „Offene Links“. The next check reads an unhandled mail again if the user leaves the pick list unfinished. The user can also paste text.
+
+### Runs
 
 The backend checks both supplied and cleaned hosts before run registration. A newly submitted listed address becomes a failed entry with an empty URL and a fixed title before state serialization. The UI omits its link. The run excludes these entries from key comparison, held keys and list writes. A retry of an existing cleaned row keeps that row and records the failed try. The worker also checks the current list before `add_from_url` and returns failed with `tracking host` for runnable listed entries, including retries. The existing settled and repeated-entry rules still apply. The run passes the exclusion list through its fetch guards for secondary requests, redirects and browser routes. Other intake sources retain their current behavior.
 
@@ -57,4 +59,4 @@ The host list includes subdomains. A broad entry can authorize more requests tha
 
 ## Regression coverage
 
-Default pytest uses the existing unknown-redirect fixture, a fake model and a recording transport for identity, request boundaries, reasons, marker secrecy, mailbox offers and run refusal. API and frontend tests cover live policy edits and both pick lists.  The alert-mail eval data, prompt and metrics stay unchanged because the model still receives the same masked host and path and returns numbered picks before resolution.
+Default pytest uses the existing unknown-redirect fixture, a fake model and a recording transport for identity, request boundaries, reasons, marker secrecy, mailbox offers and run refusal. API and frontend tests cover live policy edits and both pick lists. The alert-mail eval data, prompt and metrics stay unchanged because the model still receives the same masked host and path and returns numbered picks before resolution.
