@@ -232,7 +232,8 @@ class MailboxChecks:
         oversized, reading, read_failed, preview}` with `preview` the finder's answer or `None`
         for an unread oversized mail. An entry of a preview carries `settled: {outcome} | null`,
         the hand outcome of its link (`alert_mail.preview`); a settled entry is no offer, so it
-        never names another mail. An entry whose link (`normalize_url`) another
+        never names another mail. A locked entry (`url` null, a `resolution_error` code) is no
+        offer either and carries no `offered_in`. An entry whose link (`normalize_url`) another
         mail of the check offers carries `offered_in: {key, sender, subject}` of that mail and
         is not selectable; the other reports hold `{folder, sender, subject, date}`
         and, for `failed`, `reason`. Never the kept parts of an oversized mail."""

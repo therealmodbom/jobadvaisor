@@ -844,15 +844,18 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
 
     @app.post("/alert-mails/preview")
     def preview_alert_mail(body: AlertMailBody) -> dict:
-        """The postings a pasted alert mail lists, nothing fetched: `{entries: [{url, title,
+        """The postings a pasted alert mail lists, no posting fetched: `{entries: [{url, title,
         duplicate: {posting_id, title} | null, settled: {outcome} | null, login_walled,
-        ambiguous}], read_by, unread_hosts: [{host, links}], held, model_skipped, screening,
-        truncated}`. `settled` says the user settled the link by hand (`outcome` `closed` or
-        `unreachable`); it is `null` for an entry with a `duplicate` (a stored link reads as
-        stored) and for every entry while the list of unsettled links cannot be read (the run
-        start then answers 503 `unsettled links unreadable`). 502
-        `screening failed` or `finder failed` (the user can retry); 422 `invalid request` for
-        an empty paste or a part over 2,000,000 characters."""
+        ambiguous, resolution_error}], read_by, unread_hosts: [{host, links}], held,
+        model_skipped, screening, truncated}`. A link on a tracking host of the policy pack is
+        replaced by the posting address its redirect names (only redirect headers are read); a
+        locked entry, whose tracking link led to no posting, has `url` null and a
+        `resolution_error` code. `settled` says the user settled the link by hand (`outcome`
+        `closed` or `unreachable`); it is `null` for an entry with a `duplicate` (a stored link
+        reads as stored) and for every entry while the list of unsettled links cannot be read
+        (the run start then answers 503 `unsettled links unreadable`). 502 `screening failed`
+        or `finder failed` (the user can retry); 422 `invalid request` for an empty paste or a
+        part over 2,000,000 characters."""
         try:
             answer = alert_mail.preview(
                 intake, body.html if (body.html or "").strip() else None, body.text, mail_record)
@@ -892,7 +895,9 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         new to it is listed with the body's `source`, one already listed keeps its row (a retry
         from the list posts its rows' links without `source`). A link the user settled by hand
         keeps its row unchanged, is not fetched and shows as `state: "settled"` in the run.
-        409 `{error: "alert run in
+        A new link on a tracking host is not fetched and gets no row: it shows as `{url: "",
+        title: "Tracking-Link", state: "failed", reason: "tracking host"}`; a listed one records
+        a failed try with that reason. 409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
         `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `unsettled links
         unreadable` (nothing started)."""
@@ -1147,9 +1152,10 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         unsettled with the source `mailbox` from its start. Every mail of the pick list counts
         as handled once the run has started, whatever its links' outcomes (one no model read
         waits, one whose read failed stays unmarked); a link that ends unsettled stays in
-        `GET /unsettled-links`. Answers `{run_id}` (null without entries). 404 for an unknown
-        check, 409 `alert run in progress` (with `run_id`; nothing marked), `check not done`
-        (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
+        `GET /unsettled-links`. A locked entry of a preview has no link to finish with; its
+        mail counts as handled all the same. Answers `{run_id}` (null without entries). 404 for
+        an unknown check, 409 `alert run in progress` (with `run_id`; nothing marked), `check not
+        done` (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
         check did not offer, 422 `invalid request`, 503 `unsettled links unreadable` (no run,
         nothing marked)."""
         entries = run_entries(body.entries)
