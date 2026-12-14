@@ -3,8 +3,8 @@
 job alert mail lists, as title and cleaned link, read by fixed link rules or, for other senders,
 by the intake model choosing link numbers. No posting page is read here. The one request this
 module sends is the header read of a picked link on a listed tracking host
-(`openspec/changes/206-tracking-link-preview/design.md` → Request boundary, ADR 0024): it reads
-redirect headers only and never requests the destination."""
+(`openspec/changes/archive/2026-12-14-206-tracking-link-preview/design.md` → Request
+boundary, ADR 0024): it reads redirect headers only and never requests the destination."""
 
 import json
 import logging

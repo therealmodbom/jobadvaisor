@@ -2,7 +2,7 @@
 
 ## Context
 
-[ADR 0024](../../../docs/decisions/0024-tracking-requests-in-mail-previews.md) documents the exception to mail link cleaning.
+[ADR 0024](../../../../docs/decisions/0024-tracking-requests-in-mail-previews.md) documents the exception to mail link cleaning.
 
 ## Goals / Non-Goals
 
