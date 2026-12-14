@@ -4,7 +4,7 @@ schema.org `JobPosting` JSON-LD, and Playwright Chromium for script-rendered pag
 import json
 import re
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
@@ -294,7 +294,8 @@ def download_rendered(url: str) -> tuple[str, str]:
     REFUSED_REDIRECT)` or `REFUSED_HOST`). Waits on the `host_throttle` once before the
     navigation; the browser's own subresource requests are not counted. A request to one of the
     `excluded_hosts` is never sent: the start link is refused before the browser starts, a
-    navigation as `FetchError(REFUSED_TRACKING)`, a subresource is aborted. Raises `FetchError`
+    navigation as `FetchError(REFUSED_TRACKING)`, a subframe or subresource is aborted, also as a
+    redirect's target (`_follow_outside`). Raises `FetchError`
     naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
     fetch."""
     require_http(url)
@@ -321,7 +322,8 @@ def download_rendered(url: str) -> tuple[str, str]:
         """Chromium follows a server redirect without routing its target, so a main-frame
         navigation is fetched without redirects here: a refused target is never sent, and a
         clean one ends this navigation and is opened as a new one (`hops`), routed in turn. No
-        request of the page, a subresource included, goes to an excluded host."""
+        request of the page, a subresource or a redirect's target included, goes to an
+        excluded host."""
         request = route.request
         navigation = request.is_navigation_request()
         action = route_action(request.url, navigation,
@@ -330,7 +332,10 @@ def download_rendered(url: str) -> tuple[str, str]:
             route.abort()
             return
         if action == "continue":
-            route.continue_()
+            if hosts:
+                _follow_outside(route, hosts)
+            else:
+                route.continue_()
             return
         if reason := blocked(request.url):
             refused.append(reason)
@@ -380,6 +385,33 @@ def download_rendered(url: str) -> tuple[str, str]:
     except Error as error:
         raise FetchError(f"browser failed: {str(error).splitlines()[0]}") from None
     return final_url, html
+
+
+def _follow_outside(route, hosts: tuple[str, ...]) -> None:
+    """Answer a browser request that is not the page's own navigation (a subframe, a
+    subresource, a script's fetch) by fetching it one redirect hop at a time, since Chromium
+    does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
+    and so is a chain longer than `MAX_REDIRECTS`. A failed fetch aborts the request, as a
+    failed load would. The page gets the last answer under the request's own address."""
+    from playwright.sync_api import Error
+
+    url = route.request.url
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            # shortcut: each hop repeats the request's method and body, also after a 303;
+            # a page's redirected POST matters only if a posting page needs one to render
+            response = route.fetch(url=url, max_redirects=0)
+            location = response.headers.get("location")
+            if not (300 <= response.status < 400 and location):
+                route.fulfill(response=response)
+                return
+            url = urljoin(url, location)
+            if excluded(url, hosts):
+                break
+        route.abort()
+    except Error:  # an unreachable host, or the page closed while the request was open
+        with suppress(Error):
+            route.abort()
 
 
 def require_http(url: str) -> None:

@@ -181,3 +181,7 @@ An alert run SHALL refuse requests to listed tracking hosts. An otherwise runnab
 #### Scenario: Old open link
 - **WHEN** the user retries an open tracking address after listing its host
 - **THEN** the run reports failure without contacting the host
+
+#### Scenario: Redirect from a rendered page
+- **WHEN** a run renders a posting page, and a frame, a subresource or a script request of that page redirects to a listed tracking host, directly or after further hops
+- **THEN** the browser aborts that request before the hop to the tracking host is sent

@@ -6,6 +6,7 @@ hop of a run's intake."""
 import json
 import threading
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
@@ -190,6 +191,75 @@ def test_the_browser_route_aborts_every_frame_and_subresource_on_an_excluded_hos
         url, navigation, main_frame, action):
     """Review finding: a subframe navigation reached the excluded host."""
     assert route_action(url, navigation, main_frame, ("trk.example.com",)) == action
+
+
+class RedirectingSite(BaseHTTPRequestHandler):
+    """A page on 127.0.0.1 whose image, frame and script fetch each redirect to `localhost` (the
+    stand-in for a listed tracking host), one image over two hops; one more image sits on
+    `localhost` directly. `hits` records each `/track-*` path that reached `localhost`."""
+
+    def do_GET(self):
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        tracker = f"http://localhost:{self.server.server_port}"
+        if self.path == "/page":
+            self._send(200, body=(
+                f'<p>Stelle</p><img src="{tracker}/track-direct">'
+                f'<img src="{base}/r-img"><iframe src="{base}/r-frame"></iframe>'
+                f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch")</script>'))
+        elif self.path == "/hop-img":  # unlisted -> unlisted -> listed
+            self._send(302, location=f"{base}/r-hop")
+        elif self.path.startswith("/r-"):
+            self._send(302, location=f"{tracker}/track-{self.path[3:]}")
+        else:
+            if self.path.startswith("/track-") and self.headers["Host"].startswith("localhost"):
+                self.server.hits.append(self.path)
+            self._send(200)
+
+    def _send(self, status, location=None, body=""):
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        if location:
+            self.send_header("Location", location)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(monkeypatch):
+    """Review finding: Chromium follows a subresource's server redirect without routing its
+    target, so a redirect to an excluded host reached it."""
+    from playwright.sync_api import BrowserType
+
+    launch = BrowserType.launch
+    # test browser only: a page fulfilled by the route counts as public, and Chromium's
+    # local-network checks would otherwise block every loopback subresource of it
+    monkeypatch.setattr(BrowserType, "launch", lambda self, **options: launch(
+        self, args=["--disable-features=LocalNetworkAccessChecks,"
+                    "BlockInsecurePrivateNetworkRequests"], **options))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)
+    server.hits = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    every = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img"]
+
+    def render(hosts):
+        server.hits.clear()
+        token = excluded_hosts.set(hosts)
+        try:
+            _, html = download_rendered(f"http://127.0.0.1:{server.server_port}/page")
+        finally:
+            excluded_hosts.reset(token)
+        assert "Stelle" in html
+        return sorted(server.hits)
+
+    try:
+        assert render(()) == every  # the control: the test can fail
+        assert render(("trk.example.com",)) == every  # an unlisted chain is still followed
+        assert render(("localhost",)) == []
+    finally:
+        server.shutdown()
 
 
 def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
