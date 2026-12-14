@@ -123,10 +123,11 @@ def fetch_rendered(url: str) -> Page:
 
 
 def url_host(url: str) -> str:
-    """`url`'s host in lower case, or `""` when it has none or does not parse (a stored link
-    is not validated, so `http://[bad` must not raise)."""
+    """`url`'s host in lower case without a trailing dot (`host.` names the same host), or `""`
+    when it has none or does not parse (a stored link is not validated, so `http://[bad` must
+    not raise)."""
     try:
-        return (urlsplit(url).hostname or "").lower()
+        return (urlsplit(url).hostname or "").lower().removesuffix(".")
     except ValueError:
         return ""
 
@@ -178,7 +179,7 @@ def download_plain(url: str, http: httpx.Client | None = None, *,
     http = http or httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True,
                                 headers={"User-Agent": USER_AGENT})
     check = _check_hop if guarded_link.get() == url else _check_closed_hop
-    with request_hooks(http, _check_excluded, check, _wait_before_request):
+    with request_hooks(http, check_excluded, check, _wait_before_request):
         return _download_plain(url, http, retry)
 
 
@@ -221,7 +222,19 @@ def excluded(url: str, hosts: tuple[str, ...] | None = None) -> bool:
                                                     else hosts))
 
 
-def _check_excluded(request: httpx.Request) -> None:
+def route_action(url: str, navigation: bool, main_frame: bool,
+                 hosts: tuple[str, ...]) -> str:
+    """What the browser route does with a request: `navigate` for the page's own main-frame
+    navigation (checked by the caller), `abort` for any other request to one of `hosts`, a
+    subframe included, and `continue` for the rest."""
+    if navigation and main_frame:
+        return "navigate"
+    return "abort" if excluded(url, hosts) else "continue"
+
+
+def check_excluded(request: httpx.Request) -> None:
+    """An httpx request hook: raises `FetchError(REFUSED_TRACKING)` before a request to one of
+    the `excluded_hosts` in force is sent."""
     if excluded(str(request.url)):
         raise FetchError(REFUSED_TRACKING)
 
@@ -310,10 +323,13 @@ def download_rendered(url: str) -> tuple[str, str]:
         clean one ends this navigation and is opened as a new one (`hops`), routed in turn. No
         request of the page, a subresource included, goes to an excluded host."""
         request = route.request
-        if excluded(request.url, hosts) and not request.is_navigation_request():
+        navigation = request.is_navigation_request()
+        action = route_action(request.url, navigation,
+                              navigation and request.frame.parent_frame is None, hosts)
+        if action == "abort":
             route.abort()
             return
-        if not request.is_navigation_request() or request.frame.parent_frame is not None:
+        if action == "continue":
             route.continue_()
             return
         if reason := blocked(request.url):

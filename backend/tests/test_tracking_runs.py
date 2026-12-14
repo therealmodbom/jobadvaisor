@@ -4,11 +4,12 @@ the run; a retried old row records a failed try; the fetch guards refuse such a 
 hop of a run's intake."""
 
 import json
+import threading
 from datetime import UTC, datetime
 
 import httpx
 import pytest
-from conftest import write_json
+from conftest import SpacingClock, write_json
 from test_alert_runs import fake_add, finished
 from test_api_alert_mails import client
 from test_triage_graph import POLICY_PACK, add_posting
@@ -16,11 +17,16 @@ from test_triage_graph import POLICY_PACK, add_posting
 import jobadvaisor.intake.alert_runs as runs_module
 from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
+from jobadvaisor.intake.alert_runs import AlertRuns
+from jobadvaisor.intake.company_facts import fetch_page
+from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import (
     FetchError,
     download_plain,
     download_rendered,
+    excluded,
     excluded_hosts,
+    route_action,
 )
 
 LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
@@ -137,6 +143,94 @@ def test_the_browser_refuses_an_excluded_host(closed_site):
     finally:
         excluded_hosts.reset(token)
     assert closed_site.hits == []
+
+
+def test_a_host_written_with_a_trailing_dot_is_still_excluded():
+    """Review finding: `trk.example.com.` names the same host as `trk.example.com`."""
+    assert excluded("https://trk.example.com./next?upn=x", ("trk.example.com",))
+    assert excluded("https://sub.trk.example.com./x", ("trk.example.com",))
+    assert runs_module.tracking_entry("https://trk.example.com./ls", "t", False,
+                                      ["trk.example.com"]).tracking
+
+
+def test_a_company_facts_lookup_does_not_reach_an_excluded_host():
+    """Review finding: the lookup's own client is guarded like the posting fetch."""
+    sent = []
+
+    def handler(request):
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://trk.example.com/ls/click"})
+
+    token = excluded_hosts.set(("trk.example.com",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            fetch_page("https://firma.example.com/about",
+                       httpx.Client(transport=httpx.MockTransport(handler),
+                                    follow_redirects=True))
+        with pytest.raises(FetchError, match="tracking host"):
+            fetch_page("https://trk.example.com/x",
+                       httpx.Client(transport=httpx.MockTransport(handler)))
+    finally:
+        excluded_hosts.reset(token)
+    assert sent == ["https://firma.example.com/about"]
+
+
+TRK, POSTING = "https://trk.example.com/frame", "https://jobs.example.com/stellen/1"
+
+
+@pytest.mark.parametrize(("url", "navigation", "main_frame", "action"), [
+    (TRK, True, False, "abort"),  # an iframe: a navigation request, but not the page's own
+    (TRK, False, False, "abort"),  # an image, a script, a beacon
+    (POSTING, True, False, "continue"),
+    (POSTING, False, False, "continue"),
+    (TRK, True, True, "navigate"),  # the page's own navigation: `blocked` refuses it
+    (POSTING, True, True, "navigate"),
+])
+def test_the_browser_route_aborts_every_frame_and_subresource_on_an_excluded_host(
+        url, navigation, main_frame, action):
+    """Review finding: a subframe navigation reached the excluded host."""
+    assert route_action(url, navigation, main_frame, ("trk.example.com",)) == action
+
+
+def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
+                                                                         monkeypatch):
+    """Review finding: the run still holds the link that its normal entry fetches."""
+    release = threading.Event()
+
+    def add(intake, url, *args, **options):
+        release.wait(5)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    runs = AlertRuns(runs_module.Intake(root, None, None), SpacingClock().throttle())
+    url = "https://jobs.example.com/stellen/42"
+    run_id = runs.start([runs_module.RunEntry(url, "a", tracking=True),
+                         runs_module.RunEntry(url, "b")], source="paste")
+    try:
+        assert normalize_url(url) in runs._holding()[1]
+    finally:
+        release.set()
+    finished(runs, run_id)
+
+
+@pytest.mark.parametrize("pack", ["{not json", None])
+def test_an_unreadable_policy_pack_answers_503_at_run_start(tmp_path, root, pack):
+    """Review finding: the start reads the pack for the tracking flag, so a broken pack is a
+    documented 503 and no row is written."""
+    path = root / "policy-pack.json"
+    if pack is None:
+        path.unlink()
+    else:
+        path.write_text(pack)
+    before = (root / "unsettled-links.json").read_text() if (
+        root / "unsettled-links.json").exists() else None
+    answer = client(tmp_path, root).post("/alert-mails/runs", json={"entries": [
+        {"url": "https://trk.example.com/ls/click?upn=x", "title": "x"}]})
+    assert answer.status_code == 503
+    assert answer.json()["error"] == "policy pack unreadable"
+    after = (root / "unsettled-links.json").read_text() if (
+        root / "unsettled-links.json").exists() else None
+    assert after == before
 
 
 def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monkeypatch):

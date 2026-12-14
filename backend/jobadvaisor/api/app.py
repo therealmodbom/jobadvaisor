@@ -881,10 +881,14 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         return JSONResponse({"error": "settled by hand", "detail": str(error),
                              "settled": {"outcome": error.outcome}}, status_code=409)
 
-    def run_entries(entries: list[AlertRunEntryBody]) -> list[RunEntry]:
+    def run_entries(entries: list[AlertRunEntryBody]) -> list[RunEntry] | JSONResponse:
         """The bodies' entries as run entries, each link cleaned again and flagged when it is
-        on a tracking host of the current policy pack (`tracking_entry`)."""
-        hosts = read_policy_pack(intake.root).tracking_hosts or []
+        on a tracking host of the current policy pack (`tracking_entry`). A pack that cannot be
+        read answers 503 `policy pack unreadable`, so no run starts without the flag."""
+        try:
+            hosts = read_policy_pack(intake.root).tracking_hosts or []
+        except (OSError, ValueError) as error:  # missing, unreadable or invalid
+            return problem(503, "policy pack unreadable", type(error).__name__)
         return [tracking_entry(entry.url.strip(), entry.title, entry.force, hosts)
                 for entry in entries]
 
@@ -899,9 +903,11 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         title: "Tracking-Link", state: "failed", reason: "tracking host"}`; a listed one records
         a failed try with that reason. 409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
-        `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `unsettled links
-        unreadable` (nothing started)."""
+        `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `policy pack
+        unreadable` or `unsettled links unreadable` (nothing started)."""
         entries = run_entries(body.entries)
+        if isinstance(entries, JSONResponse):
+            return entries
         try:
             return {"run_id": alert_runs.start(entries, source=body.source)}
         except AlertRunBusyError as error:
@@ -1156,9 +1162,12 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         mail counts as handled all the same. Answers `{run_id}` (null without entries). 404 for
         an unknown check, 409 `alert run in progress` (with `run_id`; nothing marked), `check not
         done` (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
-        check did not offer, 422 `invalid request`, 503 `unsettled links unreadable` (no run,
+        check did not offer, 422 `invalid request`, 503 `policy pack unreadable` or
+        `unsettled links unreadable` (no run,
         nothing marked)."""
         entries = run_entries(body.entries)
+        if isinstance(entries, JSONResponse):
+            return entries
         try:
             return {"run_id": mailbox.finish(check_id, entries)}
         except KeyError:

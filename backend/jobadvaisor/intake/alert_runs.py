@@ -279,8 +279,9 @@ class AlertRuns:
 
             update_unsettled_links(self._root, change)
             with self._lock:  # a settled row is not `waiting`, so the run does not hold its link
-                self._held = self._held - frozenset(skipped) - frozenset(
-                    normalize_url(entries[index].url) for index in refused)
+                self._held = frozenset(  # a refused entry's link stays held for another entry
+                    normalize_url(entry.url) for index, entry in enumerate(entries)
+                    if index not in refused) - frozenset(skipped)
                 for index, shown in enumerate(self._state[run_id]["entries"]):
                     entry = entries[index]
                     if index in refused:  # its address never shows: no link, a fixed title
