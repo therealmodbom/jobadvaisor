@@ -6,7 +6,7 @@ Proposed.
 
 ## Context
 
-[ADR 0012](0012-links-from-a-mail-cleaned-by-an-allow-list.md) removes personal parameters before a fetch. A tracking service can use those parameters alone to distinguish postings. The service can register a click and its redirect can contain a login token.
+The app removes personal parameters from a mail's link before a fetch ([ADR 0012](0012-links-from-a-mail-cleaned-by-an-allow-list.md)). A tracking service can use those parameters alone to distinguish postings. The service can register a click and its redirect can contain a login token.
 
 ## Decision
 

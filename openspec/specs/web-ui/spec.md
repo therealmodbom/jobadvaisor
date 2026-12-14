@@ -1013,11 +1013,11 @@ When „Postfach prüfen“ is refused because an alert run computes, the view S
 - **THEN** the view shows that run's progress, and says that the check can start once it has ended
 
 ### Requirement: Note on handled mails below the pick list
-Below the mailbox pick list, the view SHALL say that every mail of the pick list counts as handled once its entries are being added, that a mail from which nothing is added counts as handled at once, and that links sent to a run that cannot be read are kept under „Offene Links“ instead of bringing their mail back. The note SHALL say that locked entries without links are not kept there.
+Below the mailbox pick list, the view SHALL say that every mail of the pick list counts as handled once its entries are being added, that a mail from which nothing is added counts as handled at once, and that a link that a run could not read is kept under „Offene Links“ instead of bringing its mail back. The note SHALL say that locked entries without links are not kept there.
 
 #### Scenario: Note below the pick list
 - **WHEN** a check ends with a pick list
-- **THEN** the note below it says that its mails count as handled once their entries are being added, and that links sent to a run that cannot be read are kept under „Offene Links“
+- **THEN** the note below it says that its mails count as handled once their entries are being added, and that a link that a run could not read is kept under „Offene Links“
 
 #### Scenario: Locked entry in a finished pick list
 - **WHEN** an entry has no link after a resolution failure
@@ -1518,5 +1518,5 @@ Both pick lists SHALL show a failed resolution with its title, „Kein Stellenli
 The run view SHALL show a refused direct tracking submission with its fixed failure reason and without a link.
 
 #### Scenario: Direct tracking submission
-- **WHEN** a client submits a tracking address to an alert run
+- **WHEN** a client submits a new address on a listed tracking host to an alert run
 - **THEN** the run row reports the failure and exposes no address

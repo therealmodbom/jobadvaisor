@@ -2,7 +2,7 @@
 
 ## Why
 
-The finder removes personal parameters before grouping postings. Two titles behind one tracking path can therefore share an unusable address. A single title can enter a run with that same address and leave a failed row in „Offene Links“.
+The finder removes personal parameters before grouping postings. Two titles behind one tracking path can therefore share an unusable address. The preview offers a single posting behind such an address as addable. The run then fetches that address, fails and leaves a row in „Offene Links“.
 
 ## What Changes
 
