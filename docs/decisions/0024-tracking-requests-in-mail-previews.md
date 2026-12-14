@@ -1,0 +1,20 @@
+# 0024. Tracking requests in mail previews
+
+## Status
+
+Proposed.
+
+## Context
+
+[ADR 0012](0012-links-from-a-mail-cleaned-by-an-allow-list.md) removes personal parameters before a fetch. A tracking service can use those parameters alone to distinguish postings. The service can register a click and its redirect can contain a login token.
+
+## Decision
+
+The preview may send a selected tracking link with its parameters to its own listed host. This exception to ADR 0012 ends at the first unlisted destination.
+
+- The user authorizes hosts explicitly. The app rejects detection by URL shape or missing posting ID because either heuristic could register clicks on hosts the user never chose.
+- The preview reads redirect headers before grouping. The app rejects resolution during the run because grouping and mailbox selection would already have lost the distinction between postings.
+
+## Consequences
+
+The service can count a click even if the user picks nothing. The preview never requests the destination. The app discards the raw addresses and applies the existing cleaning rules to the destination.

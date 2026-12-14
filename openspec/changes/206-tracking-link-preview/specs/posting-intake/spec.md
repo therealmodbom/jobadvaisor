@@ -1,0 +1,148 @@
+## MODIFIED Requirements
+
+### Requirement: Postings found in a job alert mail
+The system SHALL return one entry per posting in mail order for pasted HTML or plain text with URLs, up to 100 entries with a truncation flag. The preview SHALL read no posting page. Each entry SHALL give a title that is never a URL and either a cleaned link with stored-posting and login-wall indicators or a resolution failure.
+
+#### Scenario: Several links per posting
+- **WHEN** a mail lists six postings, each linked from its image, its title and its company line
+- **THEN** six entries are returned, each with the posting's title
+
+#### Scenario: Numbered list with buttons
+- **WHEN** a mail lists postings as "1. <title>" with a "view job" button beside each
+- **THEN** each posting is returned once, with its title without the list number
+
+#### Scenario: Plain text with URLs
+- **WHEN** the pasted mail holds no HTML, and its text prints each posting's URL on the line after its title
+- **THEN** each posting is returned with that title and URL
+
+#### Scenario: Posting already stored
+- **WHEN** one of the postings a mail lists is already stored under its link
+- **THEN** its entry names the stored posting
+
+### Requirement: Links from a mail carry no personal parameters
+The app SHALL remove personal parameters before display, storage, logging or any request except a preview request to the link’s own listed tracking host. Fixed rules SHALL rebuild links from posting IDs without queries. Other links SHALL retain only posting ID parameters and hash routes without `=`. Run redirects SHALL pass the personal parameter check before any request even for fixed rules. Closed redirect markers SHALL terminate the redirect as closed before that check.
+
+#### Scenario: Link with a login token
+- **WHEN** a fixed-rule alert links a job through a tracking path with a one-time login token in its query
+- **THEN** the entry's link is the plain address of that fixed-rule job page, without a query
+
+#### Scenario: Other sender's link
+- **WHEN** a link the model found carries a job ID parameter, a session token and a tracking parameter
+- **THEN** the entry's link keeps the job ID parameter only
+
+#### Scenario: Redirect target with a token
+- **WHEN** an added entry's link redirects to an address that carries a token in its query
+- **THEN** that address is never requested, and unless another source of the posting is found, the entry is reported as failed with the refused redirect among its attempts
+
+#### Scenario: Redirect to a closed marker
+- **WHEN** an added entry's link redirects to an address matching a closed redirect marker
+- **THEN** that address is never requested, and unless another source of the posting is found, the entry is reported as closed
+
+#### Scenario: Redirect to a known sender's link with a token
+- **WHEN** an added entry's link redirects to a fixed-rule job page address that carries a login token in its query
+- **THEN** that address is never requested
+
+#### Scenario: Clean redirect
+- **WHEN** an added entry's link redirects to the same path with a trailing slash
+- **THEN** the redirect is followed and the posting is stored
+
+### Requirement: Links that do not tell postings apart
+The finder SHALL group model picks by cleaned destination after resolution. The finder SHALL collapse matching titles at one address and return different titles there as separate ambiguous entries that cannot be added by link or stored as duplicates of each other.
+
+#### Scenario: Two postings behind one redirect address
+- **WHEN** a mail links two different postings through one unlisted click-redirect address that differs only in its query
+- **THEN** both are returned, marked as not addable by their link
+
+#### Scenario: Two postings behind a listed host
+- **WHEN** the same tracking path with different queries redirects to distinct posting paths
+- **THEN** the preview returns both cleaned destinations without ambiguity
+
+#### Scenario: Shared destination
+- **WHEN** two different titles resolve to the same cleaned link
+- **THEN** both entries remain ambiguous
+
+### Requirement: Unsettled links kept in a list
+The run SHALL mark each unsettled link waiting at start, before the app marks mail handled. The run SHALL leave hand-settled rows unchanged and omit newly refused tracking addresses. The list SHALL remove stored, duplicate and closed links and keep other outcomes as not read with attempts or reason, or not judgeable.
+
+#### Scenario: Failed link kept
+- **WHEN** a run reports a posting link as failed after rate-limited attempts
+- **THEN** its link is in the list as not read, with its title and its attempts
+
+#### Scenario: Stored link leaves the list
+- **WHEN** a link that is in the list as not read is taken into a later run, which stores it
+- **THEN** the link is no longer in the list
+
+#### Scenario: Pasted mail
+- **WHEN** a run of a pasted alert mail reports a resolved posting link as failed
+- **THEN** its link is in the list with the source pasted mail
+
+#### Scenario: Waiting during the run
+- **WHEN** a run over 50 entries has ended 10
+- **THEN** the list shows the 40 links not yet ended as waiting
+
+#### Scenario: Hand-settled link in a run
+- **WHEN** a run starts with a link the user set to „nicht erreichbar“ a day before
+- **THEN** its row keeps its state, its tries, its title and the hand outcome with its date
+
+### Requirement: Hand outcome undone
+The user SHALL be able to undo the outcome set by hand. The link SHALL then be open again with the state it had before, and the next alert run that takes it SHALL fetch it unless its host is now listed for tracking. An undo SHALL change nothing for a link that is open already, and SHALL be refused as not found for a link that is not in the list.
+
+#### Scenario: Undo
+- **WHEN** the user undoes the outcome of a link that was not judgeable with two tries before it was set to „geschlossen“
+- **THEN** the list reports the link as not judgeable with two tries, not settled by hand
+
+#### Scenario: Fetched again after undo
+- **WHEN** the user undoes a hand outcome and a later run takes the link on an unlisted host
+- **THEN** that run fetches the link
+
+#### Scenario: Undo on two devices
+- **WHEN** the user undoes the same hand outcome on two devices, one after the other
+- **THEN** both succeed, and the link is open once
+
+## ADDED Requirements
+
+### Requirement: Tracking host configuration
+The API SHALL read and replace the tracking list through GET and PUT on `/policy-pack/tracking-hosts` with `{hosts: string[]}`. The app SHALL preserve other fields and apply saves to the next preview without restart.
+
+#### Scenario: Invalid host
+- **WHEN** a replacement includes a URL instead of a bare host
+- **THEN** the API returns 422 and preserves the previous list
+
+### Requirement: Preview requests
+Paste and mailbox previews SHALL resolve only links selected by the finder on listed tracking hosts, sequentially outside the run’s three-second spacing. The preview SHALL request each public HTTP(S) tracking address with its own parameters, disable automatic redirects and read only headers. The preview SHALL repeat only for listed hosts up to ten requests per chain and SHALL never request the first unlisted destination.
+
+#### Scenario: Tracking chain
+- **WHEN** a selected link redirects through another listed host to an unlisted posting and the mail contains an unselected link
+- **THEN** the preview requests only the two tracking addresses in order
+
+### Requirement: Tracking link confidentiality
+The backend SHALL confine raw tracking addresses to transient memory and requests to their respective hosts. The backend SHALL exclude them and personal destination parameters from responses, check state, persistence, logs, errors, model input and traces.
+
+#### Scenario: Transport failure
+- **WHEN** an HTTP error includes the requested address
+- **THEN** diagnostics expose at most the error type and the row reports a fixed reason
+
+### Requirement: Destination identity
+The app SHALL use the cleaned target for duplicate, settlement and login-wall checks, mailbox offers and finish validation, runs and „Offene Links“.
+
+#### Scenario: Login wall
+- **WHEN** a new destination belongs to a login-walled host
+- **THEN** the view leaves it unselected and intake uses the existing login-wall search path if selected
+
+### Requirement: Unusable destination
+The preview SHALL return a locked entry with a reason and no URL for transport errors, timeouts, missing redirects or locations, exhausted hops, invalid or non-public HTTP(S) addresses, home pages, navigation, account and sign-in paths. The mailbox SHALL exclude it from offers.
+
+#### Scenario: Sign-in
+- **WHEN** a redirect leads to a sign-in page
+- **THEN** the preview retains the title and reports that the destination is not a posting
+
+### Requirement: Tracking hosts excluded from alert runs
+An alert run SHALL refuse requests to listed tracking hosts. An otherwise runnable entry on such a host SHALL end failed with a reason before any fetch, including a direct submission or retry.
+
+#### Scenario: Direct tracking submission
+- **WHEN** a client submits a new listed tracking address
+- **THEN** the run reports failure without exposing the address or creating a waiting row
+
+#### Scenario: Old open link
+- **WHEN** the user retries an open tracking address after listing its host
+- **THEN** the run reports failure without contacting the host

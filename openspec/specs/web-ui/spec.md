@@ -471,7 +471,7 @@ The alert-mail input SHALL take the HTML of a pasted mail, so the links behind t
 - **THEN** the view says that only known senders' mails can be read while screening is off
 
 ### Requirement: Alert mail pick list
-Before anything is fetched, the view SHALL list the postings found in the mail with their titles and links. New ones SHALL be preselected. Ones already stored SHALL be marked, linked to the stored posting and not selectable. Ones on a login-walled host SHALL be marked and not preselected. Ones whose link does not tell them apart SHALL be marked and not selectable, with the text option. The user SHALL be able to change the selection and add the selected entries with one action.
+The view SHALL list titles and available cleaned links before the run. The view SHALL preselect new selectable postings except on login-walled hosts and mark those hosts. The view SHALL mark and lock stored postings with a link to the stored posting and ambiguous entries with the text option. The user SHALL be able to change the selection and add selected entries in one action.
 
 #### Scenario: Mail with a stored posting
 - **WHEN** a mail lists five postings and one of them is already stored
@@ -1495,3 +1495,17 @@ The application status SHALL be a select on each pool row and on the posting pag
 #### Scenario: Posting page shows the new status
 - **WHEN** the user opens the page of a posting with the status „im Auswahlverfahren“
 - **THEN** the field „Bewerbungsstatus“ reads „im Auswahlverfahren“
+
+### Requirement: Tracking host editor
+The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain before saving that a preview can register clicks and SHALL display validation errors.
+
+#### Scenario: Last host removed
+- **WHEN** the user removes the last tracking host and saves
+- **THEN** the next preview makes no tracking request and the editor stays empty after reload
+
+### Requirement: Locked tracking entry
+Both pick lists SHALL show a failed resolution with its title, „Kein Stellenlink“, the reason and „Text einfügen“. The view SHALL omit the address and exclude the entry from individual and bulk selection.
+
+#### Scenario: No redirect
+- **WHEN** the tracking service returns no redirect
+- **THEN** the row says „Der Link leitet nicht weiter.“ and offers text entry only
