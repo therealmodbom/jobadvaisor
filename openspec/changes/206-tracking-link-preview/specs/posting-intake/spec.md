@@ -73,7 +73,7 @@ Every alert run, from a mailbox check or a pasted mail, SHALL put each of its li
 - **THEN** the link is no longer in the list
 
 #### Scenario: Pasted mail
-- **WHEN** a run of a pasted alert mail reports a resolved posting link as failed
+- **WHEN** a run of a pasted alert mail reports an entry as failed
 - **THEN** its link is in the list with the source pasted mail
 
 #### Scenario: Waiting during the run
