@@ -1115,4 +1115,4 @@ An alert run SHALL refuse requests to listed tracking hosts. An otherwise runnab
 
 #### Scenario: Redirect from a rendered page
 - **WHEN** a run renders a posting page, and a frame, a popup, a subresource, a script request, a WebSocket or a service worker of that page addresses a listed tracking host, directly or through redirects
-- **THEN** the browser sends no request to the tracking host, and a redirect after a POST follows the browser's method rules
+- **THEN** the browser sends no request to the tracking host, and each redirect keeps the browser's rules for the method and the `Authorization` header

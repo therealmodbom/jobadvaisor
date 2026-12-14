@@ -409,7 +409,8 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
     subresource, a script's fetch) by fetching it one redirect hop at a time, since Chromium
     does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
     and so is a chain longer than `MAX_REDIRECTS`. A 303, and a 301 or 302 after a POST, turn
-    the next hop into a GET without body, as in a browser. A failed fetch aborts the request,
+    the next hop into a GET without body, and a hop to another origin drops the `Authorization`
+    header, as in a browser. A failed fetch aborts the request,
     as a failed load would. The page gets the last answer under the request's own address."""
     from playwright.sync_api import Error
 
@@ -423,9 +424,12 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
             if not (300 <= response.status < 400 and location):
                 route.fulfill(response=response)
                 return
-            url = urljoin(url, location)
+            previous, url = url, urljoin(url, location)
             if excluded(url, hosts):
                 break
+            if _origin(url) != _origin(previous):  # as a browser: no credentials elsewhere
+                headers = {name: value for name, value in headers.items()
+                           if name.lower() != "authorization"}
             if ((response.status == 303 and method not in ("GET", "HEAD"))
                     or (response.status in (301, 302) and method == "POST")):
                 # a browser's redirect rule (Fetch standard): the next hop is a GET without
@@ -437,6 +441,13 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
     except Error:  # an unreachable host, or the page closed while the request was open
         with suppress(Error):
             route.abort()
+
+
+def _origin(url: str) -> tuple[str, str]:
+    """Scheme and authority of `url`, lower-cased; an explicit default port counts as another
+    origin, which only drops a header that a browser would keep."""
+    parts = urlsplit(url)
+    return parts.scheme.lower(), parts.netloc.lower()
 
 
 def require_http(url: str) -> None:

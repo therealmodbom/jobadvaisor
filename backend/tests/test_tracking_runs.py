@@ -198,15 +198,19 @@ class RedirectingSite(BaseHTTPRequestHandler):
     stand-in for a listed tracking host), one image over two hops, one popup too; one more
     image, a second popup, a WebSocket and a service worker's fetch go to `localhost` directly.
     `hits` records each `/track-*` path that reached `localhost`. Two script POSTs redirect on
-    127.0.0.1 with 303 and 307; `posts` records the method and body that reached each
-    `/after-*` target."""
+    127.0.0.1 with 303 and 307, and two script fetches with an `Authorization` header redirect
+    to the same origin and to the `other` port; `posts` records the method, body and
+    `Authorization` value that reached each `/after-*` target."""
 
     def do_GET(self):
         base = f"http://127.0.0.1:{self.server.server_port}"
         tracker = f"http://localhost:{self.server.server_port}"
         if self.path == "/page":
             post = '{method: "POST", body: "form-body"}'
+            auth = '{headers: {Authorization: "Bearer x"}}'
             self._send(200, body=(
+                f'<script>fetch("{base}/auth-same", {auth}); fetch("{base}/auth-other", {auth})'
+                f'</script>'
                 f'<p>Stelle</p><img src="{tracker}/track-direct">'
                 f'<img src="{base}/r-img"><iframe src="{base}/r-frame"></iframe>'
                 f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch");'
@@ -216,6 +220,10 @@ class RedirectingSite(BaseHTTPRequestHandler):
                 f'window.open("{tracker}/track-popup-direct")</script>'))
         elif self.path == "/sw.js":
             self._send(200, body=f'fetch("{tracker}/track-sw")', type="text/javascript")
+        elif self.path == "/auth-same":
+            self._send(302, location="/after-auth-same")
+        elif self.path == "/auth-other":
+            self._send(302, location=f"http://127.0.0.1:{self.server.other}/after-auth-other")
         elif self.path == "/hop-img":  # unlisted -> unlisted -> listed
             self._send(302, location=f"{base}/r-hop")
         elif self.path.startswith("/r-"):
@@ -238,12 +246,14 @@ class RedirectingSite(BaseHTTPRequestHandler):
     def _record_post(self, method):
         if self.path.startswith("/after-"):
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
-            self.server.posts.append((self.path, method, body))
+            self.server.posts.append((self.path, method, body,
+                                      self.headers.get("Authorization", "")))
 
     def _send(self, status, location=None, body="", type="text/html"):
         self.send_response(status)
         self.send_header("Content-Type", type)
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization")
         if location:
             self.send_header("Location", location)
         self.end_headers()
@@ -256,8 +266,8 @@ class RedirectingSite(BaseHTTPRequestHandler):
 def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(monkeypatch):
     """Review findings: Chromium follows a subresource's server redirect without routing its
     target, so a redirect to an excluded host reached it; a popup, a service worker and a
-    WebSocket passed no route either; a redirect after a POST keeps the browser's method
-    rules."""
+    WebSocket passed no route either; a redirect keeps the browser's rules for the method and
+    for an `Authorization` header."""
     from playwright.sync_api import BrowserType
 
     launch = BrowserType.launch
@@ -267,12 +277,17 @@ def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(
         self, args=["--disable-features=LocalNetworkAccessChecks,"
                     "BlockInsecurePrivateNetworkRequests"], **options))
     server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)
-    server.hits, server.posts = [], []
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    other = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)  # another origin, not listed
+    server.hits, server.posts, server.other = [], [], other.server_port
+    other.hits, other.posts = server.hits, server.posts
+    for each in (server, other):
+        threading.Thread(target=each.serve_forever, daemon=True).start()
     redirected = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img",
                   "/track-popup", "/track-popup-direct", "/track-ws"]
-    # the browser's rules: a 303 turns a POST into a GET without body, a 307 keeps both
-    posts = [("/after-303", "GET", ""), ("/after-307", "POST", "form-body")]
+    # the browser's rules: a 303 turns a POST into a GET without body, a 307 keeps both, and a
+    # redirect to another origin drops the `Authorization` header
+    posts = [("/after-303", "GET", "", ""), ("/after-307", "POST", "form-body", ""),
+             ("/after-auth-other", "GET", "", ""), ("/after-auth-same", "GET", "", "Bearer x")]
 
     def render(hosts):
         server.hits.clear()
@@ -293,6 +308,7 @@ def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(
         assert render(("localhost",)) == []
     finally:
         server.shutdown()
+        other.shutdown()
 
 
 def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
