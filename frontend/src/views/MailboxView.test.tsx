@@ -410,6 +410,68 @@ test('an entry of a mailbox pick list links its address in a new tab, named for 
   expect(box).not.toBeChecked()
 })
 
+/** A mail with entries 1 and 3 new and entry 2 locked by `code`, as the preview of a tracking link that did not resolve. */
+const withLocked = (code: string) => {
+  const mail = mailItem('m1', 3)
+  const entries = mail.preview!.entries.map((entry, index) => index === 1 ? { ...entry, url: null, resolution_error: code } : entry)
+  return mailCheck({ status: 'done', total: 1, read: 1, mails: [{ ...mail, preview: { ...mail.preview!, entries } }] })
+}
+
+test.each([
+  ['timeout', 'Die Anfrage hat zu lange gedauert.'],
+  ['request_failed', 'Der Link konnte nicht abgerufen werden.'],
+  ['no_redirect', 'Der Link leitet nicht weiter.'],
+  ['too_many_redirects', 'Der Link leitet zu oft weiter.'],
+  ['invalid_target', 'Das Ziel ist keine öffentliche Webadresse.'],
+  ['not_posting', 'Das Ziel ist keine Stellenanzeige.'],
+])('a locked entry (%s) of a mailbox mail shows the badge and the reason, no address, and the text option', async (code, reason) => {
+  const onText = vi.fn()
+  stubApi({ 'GET /mailbox': { body: { ...CHECKED, check_id: 'c1' } }, 'GET /mailbox/checks/c1': { body: withLocked(code) } })
+  view({ onText })
+  await screen.findByRole('list', { name: 'Mails der Prüfung' })
+  const item = mailItemOf('Neue Stellen m1')
+  const box = within(item).getByRole('checkbox', { name: 'Stelle 2' })
+  const row = box.closest('li')!
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(box).toHaveAccessibleDescription(reason)
+  expect(within(row).getByText('Kein Stellenlink')).toBeVisible()
+  expect(within(row).getByText(reason)).toBeVisible()
+  expect(within(row).queryByRole('link')).toBeNull()
+  await userEvent.click(within(row).getByRole('button', { name: 'Text einfügen' }))
+  expect(onText).toHaveBeenCalled()
+})
+
+test('a locked entry is left out of the head selection, the counts and the finish payload', async () => {
+  const calls = await openPicks(withLocked('no_redirect'), {
+    'POST /mailbox/checks/c1/finish': { status: 202, body: { run_id: 'r1' } },
+    'GET /alert-mails/runs/r1': { body: { run_id: 'r1', status: 'running', error: null, total: 2, done: 0, entries: [] } },
+  })
+  expect(within(mailItemOf('Neue Stellen m1')).getByText('2 von 2 ausgewählt')).toBeVisible()
+  expect(headBox('Neue Stellen m1')).toBeChecked()
+  await userEvent.click(headBox('Neue Stellen m1'))
+  expect(within(mailItemOf('Neue Stellen m1')).getByText('0 von 2 ausgewählt')).toBeVisible()
+  await userEvent.click(headBox('Neue Stellen m1')) // select all again: the locked entry stays out
+  expect(within(mailItemOf('Neue Stellen m1')).getByText('2 von 2 ausgewählt')).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: 'Stelle 2' })).not.toBeChecked()
+  await userEvent.click(addButton(2))
+  const [finish] = finishes(calls)
+  expect((finish.body as { entries: { title: string }[] }).entries.map((item) => item.title)).toEqual(['Stelle 1', 'Stelle 3'])
+})
+
+test('a mail with a locked entry only has a disabled head checkbox', async () => {
+  const mail = mailItem('m1', 1)
+  const entries = mail.preview!.entries.map((entry) => ({ ...entry, url: null, resolution_error: 'timeout' }))
+  await openPicks(mailCheck({ status: 'done', total: 1, read: 1, mails: [{ ...mail, preview: { ...mail.preview!, entries } }] }))
+  expect(headBox('Neue Stellen m1')).toBeDisabled()
+  expect(within(mailItemOf('Neue Stellen m1')).getByText('0 von 0 ausgewählt')).toBeVisible()
+})
+
+test('the note below the pick list says that entries without a link are not kept in „Offene Links“', async () => {
+  await openPicks(withLocked('timeout'))
+  expect(screen.getByText(/Einträge ohne Stellenlink werden nicht unter „Offene Links“ aufbewahrt/)).toBeVisible()
+})
+
 test('an entry another mail of the list offers names that mail, cannot be picked and is not counted', async () => {
   const first = mailItem('m1', 3)
   const second = mailItem('m2', 2, {}, 4)

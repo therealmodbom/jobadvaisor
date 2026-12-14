@@ -5,7 +5,7 @@ import { Note, Notice, PickRow, StartFailed } from '@/components/alert-pick'
 import { AlertRunView } from '@/components/alert-run'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
-import { PANEL, plural, preselected } from '@/lib/alert'
+import { PANEL, plural, preselected, runEntries } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 
 const store = runStore('jobadvaisor.alert-run', 'jobadvaisor.alert-run-base')
@@ -168,7 +168,7 @@ export function AlertMailView({ onUrl, onText, onPdf }: { onUrl: () => void; onT
           </ul>
           <div className="flex flex-col gap-2 border-t pt-3.5 sm:flex-row sm:flex-wrap sm:items-center">
             <Button type="button" disabled={chosen.length === 0 || run.starting}
-                    onClick={() => run.start(chosen.map((entry) => ({ url: entry.url, title: entry.title, force: false })))}>
+                    onClick={() => run.start(runEntries(chosen))}>
               {plural(chosen.length, 'Anzeige', 'Anzeigen')} hinzufügen
             </Button>
             <Button type="button" variant="outline" onClick={startOver}>Andere Mail einfügen</Button>

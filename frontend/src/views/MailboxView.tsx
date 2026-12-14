@@ -9,7 +9,7 @@ import { ErrorWithRetry, Loading } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { WhyDisabled } from '@/components/why'
-import { MAILBOX_WORDS, plural } from '@/lib/alert'
+import { MAILBOX_WORDS, plural, runEntries } from '@/lib/alert'
 import { runStore, useAlertRun, type StartError } from '@/lib/alert-run'
 import { dayLabel, daysBefore, whenLabel } from '@/lib/german'
 import { mailboxReason, oversizedFailure } from '@/lib/mailbox'
@@ -113,10 +113,10 @@ export function MailboxView({ active, onText, onPdf }: { active: boolean; onText
     setFinishFailed(null)
     try {
       const { run_id: id } = await api<{ run_id: string | null }>(`/mailbox/checks/${check.check_id}/finish`, {
-        method: 'POST', json: { entries: entries.map((entry) => ({ url: entry.url, title: entry.title, force: false })) },
+        method: 'POST', json: { entries: runEntries(entries) },
       })
       box.dismiss()
-      if (id) run.attach(id, entries)
+      if (id) run.attach(id, runEntries(entries))
       else setFlash('Nichts hinzugefügt. Die Mails der Prüfung werden nicht noch einmal angeboten.')
     } catch (error) {
       if (error instanceof ApiError && error.status === 409 && typeof error.body.run_id === 'string') setBusyRun(error.body.run_id)

@@ -13,7 +13,7 @@ const PLAIN = 'Director Software'
 
 const entry = (n: number, over: Partial<AlertEntry> = {}): AlertEntry => ({
   url: `https://www.linkedin.com/jobs/view/41000001${n}`, title: `Stelle ${n}`,
-  duplicate: null, settled: null, login_walled: false, ambiguous: false, ...over,
+  duplicate: null, settled: null, login_walled: false, ambiguous: false, resolution_error: null, ...over,
 })
 
 const preview = (entries: AlertEntry[], over: Partial<AlertPreview> = {}): AlertPreview => ({
@@ -33,7 +33,7 @@ const run = (entries: AlertRunState['entries'], over: Partial<AlertRunState> = {
 
 const row = (n: number, state: AlertRunState['entries'][number]['state'],
              over: object = {}): AlertRunState['entries'][number] =>
-  ({ url: entry(n).url, title: entry(n).title, state, ...over })
+  ({ url: entry(n).url!, title: entry(n).title, state, ...over })
 
 /** A paste event carrying `html` (when given) and `plain`, as a mail client's copy delivers it. */
 function paste(target: HTMLElement, plain: string, html?: string) {
@@ -285,6 +285,54 @@ test('an ambiguous entry is not selectable and offers the text option', async ()
   expect(onText).toHaveBeenCalled()
 })
 
+const LOCKED = [
+  ['timeout', 'Die Anfrage hat zu lange gedauert.'],
+  ['request_failed', 'Der Link konnte nicht abgerufen werden.'],
+  ['no_redirect', 'Der Link leitet nicht weiter.'],
+  ['too_many_redirects', 'Der Link leitet zu oft weiter.'],
+  ['invalid_target', 'Das Ziel ist keine öffentliche Webadresse.'],
+  ['not_posting', 'Das Ziel ist keine Stellenanzeige.'],
+] as const
+
+const lockedEntry = (n: number, code: string): AlertEntry =>
+  entry(n, { url: null, resolution_error: code })
+
+test.each(LOCKED)('a locked entry (%s) shows its title, the badge, the reason and the text option, but no address', async (code, reason) => {
+  const onText = vi.fn()
+  stubApi(found([entry(1), lockedEntry(2, code)]))
+  view({ onText })
+  await findStellen()
+  const list = screen.getByRole('list', { name: 'Gefundene Stellen' })
+  const box = within(list).getByRole('checkbox', { name: 'Stelle 2' })
+  const item = box.closest('li')!
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(box).toHaveAccessibleDescription(reason)
+  expect(within(item).getByText('Kein Stellenlink')).toBeVisible()
+  expect(within(item).getByText(reason)).toBeVisible()
+  expect(within(item).queryByRole('link')).toBeNull()
+  expect(item).not.toHaveTextContent('null')
+  await userEvent.click(within(item).getByRole('button', { name: 'Text einfügen' }))
+  expect(onText).toHaveBeenCalled()
+})
+
+test('a locked entry is left out of the selection, the count and the run, a successful one stays selectable', async () => {
+  const calls = stubApi({ ...found([entry(1), lockedEntry(2, 'no_redirect'), lockedEntry(3, 'timeout'), entry(4, { login_walled: true })]),
+    'POST /alert-mails/runs': { status: 202, body: { run_id: 'r1' } },
+    'GET /alert-mails/runs/r1': { body: run([row(1, 'waiting')]) } })
+  view()
+  await findStellen()
+  expect(screen.getByRole('button', { name: '1 Anzeige hinzufügen' })).toBeEnabled()
+  expect(screen.getByRole('checkbox', { name: 'Stelle 1' })).toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'Stelle 4' })).not.toBeChecked() // login-walled stays unselected
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Stelle 4' }))
+  expect(screen.getByRole('button', { name: '2 Anzeigen hinzufügen' })).toBeEnabled()
+  await userEvent.click(screen.getByRole('button', { name: '2 Anzeigen hinzufügen' }))
+  await screen.findByRole('list', { name: 'Stand je Anzeige' })
+  const start = calls.find((call) => call.path === '/alert-mails/runs')!
+  expect((start.body as { entries: { title: string }[] }).entries.map((item) => item.title)).toEqual(['Stelle 1', 'Stelle 4'])
+})
+
 test('the note names the hosts of links no rule read, with their counts', async () => {
   stubApi(found([entry(1)], { unread_hosts: [{ host: 'jobs.example.net', links: 4 }, { host: 'social.example.com', links: 1 }] }))
   view()
@@ -498,6 +546,32 @@ test('a failed row lists the attempts and offers text and PDF, and the others ar
   expect(filterNames()).toEqual(['Alle (3)', '2 hinzugefügt', '1 nicht gelesen'])
 })
 
+test('a refused tracking submission is a failed row with the fixed reason and no link or address', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: run([
+    { url: '', title: 'Tracking-Link', state: 'failed', reason: 'tracking host' },
+  ], { status: 'done' }) } })
+  view()
+  const [refused] = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
+  expect(refused).toHaveTextContent('Nicht gelesen')
+  expect(refused).toHaveTextContent('Tracking-Link')
+  expect(refused).toHaveTextContent('Links auf Tracking-Hosts werden nicht abgerufen.')
+  expect(refused).not.toHaveTextContent('Diese Anzeige konnte nicht gelesen werden.')
+  expect(refused).not.toHaveTextContent('tracking host')
+  expect(within(refused).queryByRole('link')).toBeNull()
+  expect(refused.querySelector('.font-mono')).toBeNull()
+})
+
+test('a retried row on a tracking host says the same and keeps its link', async () => {
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: run([row(1, 'failed', { reason: 'tracking host' })], { status: 'done' }) } })
+  view()
+  const [failed] = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
+  expect(failed).toHaveTextContent('Links auf Tracking-Hosts werden nicht abgerufen.')
+  expect(failed).not.toHaveTextContent('Diese Anzeige konnte nicht gelesen werden.')
+  expect(within(failed).getByRole('link')).toHaveAttribute('href', entry(1).url)
+})
+
 test('a failed row without attempts shows no English reason but the fallback', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   stubApi({ 'GET /alert-mails/runs/r1': { body: run([row(1, 'failed', { reason: 'ConnectError' })], { status: 'done' }) } })
@@ -689,7 +763,7 @@ test('an entry without a title shows its link as the name', async () => {
   stubApi(found([entry(1, { title: '' })]))
   view()
   await findStellen()
-  expect(screen.getByRole('checkbox', { name: entry(1).url })).toBeVisible()
+  expect(screen.getByRole('checkbox', { name: entry(1).url! })).toBeVisible()
 })
 
 test('the store-anyway action waits while the run still computes', async () => {
@@ -827,7 +901,7 @@ test('a closed row shows its text and link, and its attempts only behind a colla
   const closed = rows[1]
   expect(within(closed).getByText('Stelle geschlossen')).toBeVisible()
   expect(within(closed).getByText('Stelle 2')).toBeVisible()
-  expect(within(closed).getByText(entry(2).url)).toBeVisible()
+  expect(within(closed).getByText(entry(2).url!)).toBeVisible()
   expect(within(closed).getByText('Nichts gespeichert.')).toBeVisible()
   const summary = within(closed).getByText('Details: 2 Versuche')
   expect(summary.tagName).toBe('SUMMARY')

@@ -1,4 +1,5 @@
 import type { AlertEntry } from '@/api'
+import type { RunEntry } from '@/lib/alert-run'
 
 /** `n` with its noun: "1 Stelle", "3 Stellen". */
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -6,12 +7,32 @@ export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 
 /** An entry the pick list selects at first: a new posting on a host the app fetches, whose link the
  * user did not settle by hand. */
 export const preselected = (entry: AlertEntry) =>
-  !entry.duplicate && !entry.settled && !entry.login_walled && !entry.ambiguous
+  !entry.duplicate && !entry.settled && !entry.login_walled && !entry.ambiguous && !entry.resolution_error
 
 /** An entry that cannot be picked: a stored duplicate, a link the user settled by hand, a link
- * several postings share, or a copy of a link an earlier mail of the pick list offers. */
+ * several postings share, a copy of a link an earlier mail of the pick list offers, or a
+ * tracking link that did not lead to a posting (no address, only its position tells it apart). */
 export const locked = (entry: AlertEntry) =>
   Boolean(entry.duplicate) || Boolean(entry.settled) || entry.ambiguous || Boolean(entry.offered_in)
+  || Boolean(entry.resolution_error)
+
+/** The chosen entries as a run takes them. An entry without an address (a locked tracking entry)
+ * is never selectable; this keeps one out of the payload even so. */
+export const runEntries = (entries: AlertEntry[]): RunEntry[] =>
+  entries.flatMap((entry) => entry.url === null ? [] : [{ url: entry.url, title: entry.title, force: false }])
+
+/** What a locked tracking entry says, by the `resolution_error` code of the preview. */
+const RESOLUTION_REASONS: Record<string, string> = {
+  timeout: 'Die Anfrage hat zu lange gedauert.',
+  request_failed: 'Der Link konnte nicht abgerufen werden.',
+  no_redirect: 'Der Link leitet nicht weiter.',
+  too_many_redirects: 'Der Link leitet zu oft weiter.',
+  invalid_target: 'Das Ziel ist keine öffentliche Webadresse.',
+  not_posting: 'Das Ziel ist keine Stellenanzeige.',
+}
+
+/** The German sentence for a `resolution_error` code; an unknown code reads like `request_failed`. */
+export const resolutionReason = (code: string) => RESOLUTION_REASONS[code] ?? RESOLUTION_REASONS.request_failed
 
 /** The panel of the intake views and the row of a pick or run list. */
 export const PANEL = 'flex flex-col gap-3.5 rounded-xl border bg-card p-5 shadow-card'

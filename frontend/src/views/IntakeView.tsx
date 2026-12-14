@@ -236,7 +236,8 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
         )}
       </div>
 
-      <LoginWallHosts />
+      <HostList path="/policy-pack/login-wall-hosts" words={LOGIN_WALL_WORDS} />
+      <HostList path="/policy-pack/tracking-hosts" words={TRACKING_WORDS} />
     </div>
   )
 }
@@ -528,9 +529,33 @@ function hostName(typed: string): string {
     .replace(/[/:?#].*$/, '')
 }
 
-/** The editor for the policy pack's login-walled hosts, read and saved through
- * `/policy-pack/login-wall-hosts`. */
-function LoginWallHosts() {
+/** The words of one host list editor: the heading and intro, the list's label and its empty
+ * state, the field, add and save buttons and what a save says. `id` prefixes the element IDs,
+ * unique in the page. */
+type HostWords = {
+  id: string; title: string; intro: string; listLabel: string; empty: string
+  field: string; add: string; save: string; saved: string
+}
+
+const LOGIN_WALL_WORDS: HostWords = {
+  id: 'hosts', title: 'Seiten mit Login-Pflicht', listLabel: 'Seiten mit Login-Pflicht',
+  intro: 'Links auf diese Seiten werden nie abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort den Text ein oder lade ein PDF hoch. Eine Seite schließt ihre Subdomains ein.',
+  empty: 'Keine Seiten eingetragen. Jeder Link wird abgerufen.',
+  field: 'Neue Seite', add: 'Seite hinzufügen', save: 'Liste speichern',
+  saved: 'Gespeichert. Der nächste Link nutzt diese Liste.',
+}
+
+const TRACKING_WORDS: HostWords = {
+  id: 'tracking', title: 'Tracking-Hosts', listLabel: 'Tracking-Hosts',
+  intro: 'Bei Links einer Alert-Mail auf diese Hosts liest die Vorschau die Weiterleitung, ohne die Seite zu laden. Die Vorschau kann beim Anbieter Klicks auslösen. Ein Host schließt seine Subdomains ein.',
+  empty: 'Keine Tracking-Hosts eingetragen. Die Vorschau ruft keinen Tracking-Link ab.',
+  field: 'Neuer Tracking-Host', add: 'Tracking-Host hinzufügen', save: 'Tracking-Hosts speichern',
+  saved: 'Gespeichert. Die nächste Vorschau nutzt diese Liste.',
+}
+
+/** The editor for a policy pack's host list, read and saved through `path`
+ * (`/policy-pack/login-wall-hosts` or `/policy-pack/tracking-hosts`, the same body). */
+function HostList({ path, words }: { path: string; words: HostWords }) {
   const [hosts, setHosts] = useState<string[] | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [typed, setTyped] = useState('')
@@ -538,10 +563,10 @@ function LoginWallHosts() {
   const [invalid, setInvalid] = useState('')
 
   function load() {
-    api<{ hosts: string[] }>('/policy-pack/login-wall-hosts')
+    api<{ hosts: string[] }>(path)
       .then((answer) => setHosts(answer.hosts), () => setLoadFailed(true))
   }
-  useEffect(load, [])
+  useEffect(load, [path])
 
   function change(next: string[]) {
     setHosts(next)
@@ -559,8 +584,7 @@ function LoginWallHosts() {
     if (!hosts) return
     setState('saving')
     try {
-      setHosts((await api<{ hosts: string[] }>('/policy-pack/login-wall-hosts',
-                                               { method: 'PUT', json: { hosts } })).hosts)
+      setHosts((await api<{ hosts: string[] }>(path, { method: 'PUT', json: { hosts } })).hosts)
       setState('saved')
     } catch (error) {
       setInvalid(error instanceof ApiError && error.error === 'invalid host'
@@ -570,13 +594,10 @@ function LoginWallHosts() {
   }
 
   return (
-    <section aria-labelledby="hosts-title" className="flex flex-col gap-3.5 rounded-xl border bg-card p-5">
+    <section aria-labelledby={`${words.id}-title`} className="flex flex-col gap-3.5 rounded-xl border bg-card p-5">
       <div>
-        <h2 id="hosts-title" className="text-lg font-bold">Seiten mit Login-Pflicht</h2>
-        <p className="mt-1 text-muted-foreground">
-          Links auf diese Seiten werden nie abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort
-          den Text ein oder lade ein PDF hoch. Eine Seite schließt ihre Subdomains ein.
-        </p>
+        <h2 id={`${words.id}-title`} className="text-lg font-bold">{words.title}</h2>
+        <p className="mt-1 text-muted-foreground">{words.intro}</p>
       </div>
       {loadFailed ? (
         <ErrorWithRetry title="Liste konnte nicht geladen werden"
@@ -587,9 +608,9 @@ function LoginWallHosts() {
       ) : (
         <>
           {hosts.length === 0 ? (
-            <p className="text-[15px] text-muted-foreground">Keine Seiten eingetragen. Jeder Link wird abgerufen.</p>
+            <p className="text-[15px] text-muted-foreground">{words.empty}</p>
           ) : (
-            <ul aria-label="Seiten mit Login-Pflicht" className="flex flex-wrap gap-2">
+            <ul aria-label={words.listLabel} className="flex flex-wrap gap-2">
               {hosts.map((host) => (
                 <li key={host} className="inline-flex min-h-10 items-center gap-1 rounded-full border bg-background pr-1 pl-3">
                   <span className="font-mono text-sm">{host}</span>
@@ -603,23 +624,23 @@ function LoginWallHosts() {
             </ul>
           )}
           <form onSubmit={add} className="flex flex-col gap-1.5">
-            <label htmlFor="new-host" className="text-sm font-bold">Neue Seite</label>
+            <label htmlFor={`${words.id}-new`} className="text-sm font-bold">{words.field}</label>
             <div className="flex flex-wrap gap-2">
-              <Input id="new-host" value={typed} placeholder="jobs.example.com" aria-describedby="new-host-hint"
+              <Input id={`${words.id}-new`} value={typed} placeholder="jobs.example.com" aria-describedby={`${words.id}-new-hint`}
                      onChange={(event) => setTyped(event.target.value)} className="min-w-0 flex-[1_1_240px]" />
-              <Button type="submit" variant="outline">Seite hinzufügen</Button>
+              <Button type="submit" variant="outline">{words.add}</Button>
             </div>
-            <span id="new-host-hint" className="text-[13px] text-muted-foreground">
+            <span id={`${words.id}-new-hint`} className="text-[13px] text-muted-foreground">
               Nur der Hostname, ohne https:// und ohne Pfad.
             </span>
           </form>
           <div className="flex flex-wrap items-center gap-3 border-t pt-3.5">
-            <Button type="button" onClick={save} disabled={state === 'saving'}>Liste speichern</Button>
+            <Button type="button" onClick={save} disabled={state === 'saving'}>{words.save}</Button>
             {state === 'dirty' && <span className="text-[15px] text-muted-foreground">Ungespeicherte Änderungen</span>}
             {state === 'saved' && (
               <span role="status" className="inline-flex items-center gap-1.5 font-bold text-success">
                 <Check className="size-4" strokeWidth={3} aria-hidden="true" />
-                Gespeichert. Der nächste Link nutzt diese Liste.
+                {words.saved}
               </span>
             )}
             {state === 'error' && (

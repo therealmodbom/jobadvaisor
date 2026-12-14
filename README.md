@@ -217,6 +217,8 @@ Docker keeps the image of every release the server ran, and these images add up 
 
 Update every app instance that reads the data repository before you change an application status, run a list import that maps an entry to a status other than "offen", or confirm an import mapping with a new status. The import records each such status as a change, like a change in the status menu. An app version older than the one that added the statuses "in Arbeit", "wartet auf Antwort", "im Auswahlverfahren" and "abgelehnt" cannot load the data repository once a posting holds one of them or a recorded status change, or the import mapping names one. Its loader rejects the whole repository and names the file and the field. Rolling back to such a version first needs those postings and that mapping changed back to old statuses.
 
+Update every app instance that reads the data repository before you save a tracking host under "Anzeige hinzufügen", even an empty list. Saving writes the field `tracking_hosts` to the policy pack. An app version older than the one that added tracking hosts rejects a policy pack that holds it, so it cannot load the data repository.
+
 A changed `JOBADVAISOR_PORT` needs the same `docker compose up -d`. `docker compose restart` keeps the old port mapping.
 
 A server set up before `deploy/compose.yaml` had `init: true` and the `logging` limit needs one step once: copy the changed `compose.yaml` over the server's and run the same `docker compose up -d`. A file from before the backup button or the healthcheck also needs the steps below and a release that has `/health`. `docker inspect -f '{{.HostConfig.Init}} {{.HostConfig.LogConfig}}' "$(docker compose ps -q jobadvaisor)"` then prints `true {json-file map[max-file:3 max-size:10m]}`.

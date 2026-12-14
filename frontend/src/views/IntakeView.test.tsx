@@ -345,6 +345,47 @@ test('the login-walled host list is edited and saved', async () => {
                                  body: { hosts: ['linkedin.com', 'jobs.example.com'] } })
 })
 
+const TRACKING = 'GET /policy-pack/tracking-hosts'
+
+test('the tracking host editor warns about clicks before saving, adds a host and saves the list', async () => {
+  const calls = stubApi({ ...HOSTS, [TRACKING]: { body: { hosts: ['trk.example.com'] } },
+    'PUT /policy-pack/tracking-hosts': ({ body }) => ({ body }) })
+  render(<IntakeView />)
+  const section = (await screen.findByRole('heading', { name: 'Tracking-Hosts' })).closest('section')!
+  expect(within(section).getByText(/Die Vorschau kann beim Anbieter Klicks auslösen\./)).toBeVisible()
+  expect(await within(section).findByText('trk.example.com')).toBeVisible()
+  await userEvent.type(within(section).getByLabelText('Neuer Tracking-Host'), ' https://WWW.Click.Example.com/x ')
+  await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Host hinzufügen' }))
+  await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Hosts speichern' }))
+  expect(await within(section).findByText(/Gespeichert\. Die nächste Vorschau nutzt diese Liste\./)).toBeVisible()
+  expect(calls.at(-1)).toEqual({ method: 'PUT', path: '/policy-pack/tracking-hosts',
+                                 body: { hosts: ['trk.example.com', 'click.example.com'] } })
+})
+
+test('the tracking host editor shows the validation error of a rejected host and keeps the list', async () => {
+  stubApi({ ...HOSTS, [TRACKING]: { body: { hosts: [] } },
+    'PUT /policy-pack/tracking-hosts': { status: 422, body: { error: 'invalid host', detail: 'not a host name: bad host' } } })
+  render(<IntakeView />)
+  const section = (await screen.findByRole('heading', { name: 'Tracking-Hosts' })).closest('section')!
+  await userEvent.type(await within(section).findByLabelText('Neuer Tracking-Host'), 'bad host')
+  await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Host hinzufügen' }))
+  await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Hosts speichern' }))
+  expect(await within(section).findByRole('alert')).toHaveTextContent('Kein gültiger Hostname: bad host')
+  expect(within(section).getByText('bad host')).toBeVisible()
+})
+
+test('removing the last tracking host and saving stores an empty list', async () => {
+  const calls = stubApi({ ...HOSTS, [TRACKING]: { body: { hosts: ['trk.example.com'] } },
+    'PUT /policy-pack/tracking-hosts': ({ body }) => ({ body }) })
+  render(<IntakeView />)
+  const section = (await screen.findByRole('heading', { name: 'Tracking-Hosts' })).closest('section')!
+  await userEvent.click(await within(section).findByRole('button', { name: 'trk.example.com entfernen' }))
+  expect(within(section).getByText(/Keine Tracking-Hosts eingetragen/)).toBeVisible()
+  await userEvent.click(within(section).getByRole('button', { name: 'Tracking-Hosts speichern' }))
+  expect(await within(section).findByText(/Gespeichert\./)).toBeVisible()
+  expect(calls.at(-1)).toEqual({ method: 'PUT', path: '/policy-pack/tracking-hosts', body: { hosts: [] } })
+})
+
 test('the batch results have no accessibility violations', async () => {
   stubApi({ ...HOSTS, ...BATCH })
   const { container } = render(<IntakeView />)

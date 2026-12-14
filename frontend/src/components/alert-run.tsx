@@ -249,6 +249,9 @@ const DUPLICATE_BY = {
 
 const ICON = 'size-4'
 
+/** The `reason` of a failed entry whose link is on a tracking host: the run did not fetch it. */
+const TRACKING_HOST_REASON = 'tracking host'
+
 /** The outcome line of a row: its word, icon and tone follow the entry's state, and `ended` tells a
  * waiting entry of a finished run („nicht gestartet“) from one still to come. */
 function labelOf(entry: AlertRunEntry, ended: boolean): { icon: ReactNode; text: string; tone?: string } {
@@ -318,7 +321,7 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
         {entry.title && <span className="font-bold">{entry.title}</span>}
         {isWebUrl(entry.url)
           ? <OriginalLink url={entry.url} label={entry.url} name={entry.title} className="self-start font-mono text-sm" />
-          : <span className="font-mono text-sm break-all text-muted-foreground">{entry.url}</span>}
+          : entry.url && <span className="font-mono text-sm break-all text-muted-foreground">{entry.url}</span>}
 
         {entry.same_as !== undefined && entry.state !== 'settled' && (
           <p className="text-[15px] text-muted-foreground">Gleicher Link wie oben, nur einmal abgerufen.</p>
@@ -363,7 +366,11 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
                 wirklich geschlossen ist, ist unklar.
               </p>
             )}
-            {!entry.attempts?.length && <p className="text-[15px]">Diese Anzeige konnte nicht gelesen werden.</p>}
+            {!entry.attempts?.length && (
+              <p className="text-[15px]">
+                {entry.reason === TRACKING_HOST_REASON ? 'Links auf Tracking-Hosts werden nicht abgerufen.' : 'Diese Anzeige konnte nicht gelesen werden.'}
+              </p>
+            )}
             {forced ? <p className="text-[15px]">Der Link bleibt bei der gespeicherten Anzeige.</p> : (
               <>
                 <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
