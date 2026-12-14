@@ -26,6 +26,10 @@ host_throttle: ContextVar["Throttle | None"] = ContextVar("host_throttle", defau
 # The cleaned link of the alert-mail entry being added (`design.md` → Cleaning): a fetch that
 # starts at it checks every redirect hop with `navigation_allowed` before requesting it.
 guarded_link: ContextVar[str | None] = ContextVar("guarded_link", default=None)
+# The tracking hosts of the policy pack while an alert run adds an entry (ADR 0024), set like
+# `guarded_link`: no request of that intake goes to one of them or a subdomain.
+excluded_hosts: ContextVar[tuple[str, ...]] = ContextVar("excluded_hosts", default=())
+REFUSED_TRACKING = "tracking host"
 REFUSED_REDIRECT = "redirect with personal parameters"
 REFUSED_HOST = "redirect to a non-public address"
 MAX_REDIRECTS = 10
@@ -165,14 +169,16 @@ def download_plain(url: str, http: httpx.Client | None = None, *,
     other than `url` itself that fails `navigation_allowed` is not sent either
     (`FetchError(REFUSED_REDIRECT)`), after the closed question; `url` is sent as it is.
     Waits on the `host_throttle` in force before every request it sends: the first, the retry
-    and each redirect hop, on the hop's own host (a refused hop takes no slot). Raises
-    `FetchError` naming the failure of the last attempt; `FetchError.earlier` lists the
-    failures of the attempts before it (a 429 before a 404 reads as `("HTTP 429",)`)."""
+    and each redirect hop, on the hop's own host (a refused hop takes no slot). Any request to
+    one of the `excluded_hosts` in force, the first included, is not sent
+    (`FetchError(REFUSED_TRACKING)`), before every other check. Raises `FetchError` naming the
+    failure of the last attempt; `FetchError.earlier` lists the failures of the attempts before
+    it (a 429 before a 404 reads as `("HTTP 429",)`)."""
     require_http(url)
     http = http or httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True,
                                 headers={"User-Agent": USER_AGENT})
     check = _check_hop if guarded_link.get() == url else _check_closed_hop
-    with request_hooks(http, check, _wait_before_request):
+    with request_hooks(http, _check_excluded, check, _wait_before_request):
         return _download_plain(url, http, retry)
 
 
@@ -206,6 +212,18 @@ def _same_link(a: str, b: str) -> bool:
         return httpx.URL(a) == httpx.URL(b)
     except httpx.InvalidURL:
         return a == b
+
+
+def excluded(url: str, hosts: tuple[str, ...] | None = None) -> bool:
+    """Whether `url`'s host is one of `hosts` (default: the `excluded_hosts` in force) or a
+    subdomain of one."""
+    return any(host_matches(url, host) for host in (excluded_hosts.get() if hosts is None
+                                                    else hosts))
+
+
+def _check_excluded(request: httpx.Request) -> None:
+    if excluded(str(request.url)):
+        raise FetchError(REFUSED_TRACKING)
 
 
 def _check_closed_hop(request: httpx.Request) -> None:
@@ -261,20 +279,27 @@ def download_rendered(url: str) -> tuple[str, str]:
     is aborted before it is sent (`FetchError(CLOSED_REDIRECT)`), whatever the link. While
     `guarded_link` is `url`, one that fails `_refusal` is aborted too (`FetchError(
     REFUSED_REDIRECT)` or `REFUSED_HOST`). Waits on the `host_throttle` once before the
-    navigation; the browser's own subresource requests are not counted. Raises `FetchError`
+    navigation; the browser's own subresource requests are not counted. A request to one of the
+    `excluded_hosts` is never sent: the start link is refused before the browser starts, a
+    navigation as `FetchError(REFUSED_TRACKING)`, a subresource is aborted. Raises `FetchError`
     naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
     fetch."""
     require_http(url)
+    if excluded(url):
+        raise FetchError(REFUSED_TRACKING)
     _wait_for_host(url)
     from playwright.sync_api import Error, sync_playwright
 
     refused, hops = [], []
     start, rules = guarded_link.get(), closed_rules.get()  # read here: the route callback
     # does not run in this context, so it would see the defaults
+    hosts = excluded_hosts.get()
     guarded = start == url
 
     def blocked(address: str) -> str | None:
-        """Why a navigation to `address` must not be sent: closed first, then guarded."""
+        """Why a navigation to `address` must not be sent: excluded, closed, then guarded."""
+        if excluded(address, hosts):
+            return REFUSED_TRACKING
         if closed_redirect(address, rules):
             return CLOSED_REDIRECT
         return _refusal(address, start) if guarded else None
@@ -282,8 +307,12 @@ def download_rendered(url: str) -> tuple[str, str]:
     def check(route):
         """Chromium follows a server redirect without routing its target, so a main-frame
         navigation is fetched without redirects here: a refused target is never sent, and a
-        clean one ends this navigation and is opened as a new one (`hops`), routed in turn."""
+        clean one ends this navigation and is opened as a new one (`hops`), routed in turn. No
+        request of the page, a subresource included, goes to an excluded host."""
         request = route.request
+        if excluded(request.url, hosts) and not request.is_navigation_request():
+            route.abort()
+            return
         if not request.is_navigation_request() or request.frame.parent_frame is not None:
             route.continue_()
             return

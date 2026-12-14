@@ -73,6 +73,7 @@ from jobadvaisor.intake.alert_runs import (
     LinkInRunError,
     RunEntry,
     RunNotRunningError,
+    tracking_entry,
 )
 from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.entries import parse_entries, preview, tables_left_out
@@ -877,6 +878,13 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         return JSONResponse({"error": "settled by hand", "detail": str(error),
                              "settled": {"outcome": error.outcome}}, status_code=409)
 
+    def run_entries(entries: list[AlertRunEntryBody]) -> list[RunEntry]:
+        """The bodies' entries as run entries, each link cleaned again and flagged when it is
+        on a tracking host of the current policy pack (`tracking_entry`)."""
+        hosts = read_policy_pack(intake.root).tracking_hosts or []
+        return [tracking_entry(entry.url.strip(), entry.title, entry.force, hosts)
+                for entry in entries]
+
     @app.post("/alert-mails/runs", status_code=202)
     def start_alert_run(body: AlertRunBody) -> dict:
         """Add the chosen entries in the background, each link cleaned again first; answers
@@ -888,8 +896,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
         `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `unsettled links
         unreadable` (nothing started)."""
-        entries = [RunEntry(alert_mail.clean_link(entry.url.strip()), entry.title, entry.force)
-                   for entry in body.entries]
+        entries = run_entries(body.entries)
         try:
             return {"run_id": alert_runs.start(entries, source=body.source)}
         except AlertRunBusyError as error:
@@ -1145,8 +1152,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
         check did not offer, 422 `invalid request`, 503 `unsettled links unreadable` (no run,
         nothing marked)."""
-        entries = [RunEntry(alert_mail.clean_link(entry.url.strip()), entry.title, entry.force)
-                   for entry in body.entries]
+        entries = run_entries(body.entries)
         try:
             return {"run_id": mailbox.finish(check_id, entries)}
         except KeyError:

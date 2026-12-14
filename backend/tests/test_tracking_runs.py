@@ -1,0 +1,152 @@
+"""Alert runs never request a listed tracking host (`206-tracking-link-preview` design → Runs):
+a new submission of a tracking address ends failed without a fetch, a row or its address in
+the run; a retried old row records a failed try; the fetch guards refuse such a host on every
+hop of a run's intake."""
+
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+from conftest import write_json
+from test_alert_runs import fake_add, finished
+from test_api_alert_mails import client
+from test_triage_graph import POLICY_PACK, add_posting
+
+import jobadvaisor.intake.alert_runs as runs_module
+from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
+from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
+from jobadvaisor.intake.fetch import (
+    FetchError,
+    download_plain,
+    download_rendered,
+    excluded_hosts,
+)
+
+LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
+OLD_ROW = "https://trk.example.com/ls/click"
+JOB = "https://jobs.example.org/stelle/1"
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path / "state"))
+    root = tmp_path / "data"
+    write_json(root / "profile.json", {"schema_version": "1", "summary": "Developer"})
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": ["trk.example.com"]})
+    add_posting(root, "p1", "Engineer 1")
+    return root
+
+
+def run_to_end(api, entries) -> dict:
+    answer = api.post("/alert-mails/runs", json={"entries": entries})
+    assert answer.status_code == 202, answer.text
+    run_id = answer.json()["run_id"]
+    for _ in range(500):
+        state = api.get(f"/alert-mails/runs/{run_id}").json()
+        if state["status"] != "running":
+            return state
+    raise AssertionError("run did not finish")
+
+
+def test_a_new_tracking_submission_fails_without_a_fetch_a_row_or_its_address(
+        tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Direct tracking submission."""
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({JOB: ("p1", None)}, seen))
+    api = client(tmp_path, root)
+    state = run_to_end(api, [{"url": LISTED, "title": "Leitung"}, {"url": JOB, "title": "Job"}])
+    assert state["entries"][0] == {"url": "", "title": "Tracking-Link", "state": "failed",
+                                   "reason": "tracking host"}
+    assert state["entries"][1]["state"] == "stored" and state["done"] == 2
+    assert [url for url, _, _ in seen] == [JOB]
+    assert "trk.example.com" not in json.dumps(state)
+    assert [row.url for row in read_unsettled_links(root).links] == []
+
+
+def test_two_submissions_of_one_tracking_address_both_fail(tmp_path, root, monkeypatch):
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}))
+    state = run_to_end(client(tmp_path, root), [{"url": LISTED}, {"url": LISTED + "-2"}])
+    assert [entry["state"] for entry in state["entries"]] == ["failed", "failed"]
+    assert all(entry["url"] == "" for entry in state["entries"])
+
+
+def test_a_retried_old_row_records_a_failed_try_without_contacting_the_host(
+        tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Old open link."""
+    update_unsettled_links(root, lambda current: UnsettledLinks(schema_version="1", links=[
+        UnsettledLink(url=OLD_ROW, title="Alt", source="mailbox", state="unread", tries=2,
+                      added_at=datetime(2026, 11, 20, tzinfo=UTC))]))
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    state = run_to_end(client(tmp_path, root), [{"url": OLD_ROW, "title": "Alt"}])
+    assert state["entries"][0]["state"] == "failed"
+    assert state["entries"][0]["reason"] == "tracking host" and seen == []
+    row = read_unsettled_links(root).links[0]
+    assert (row.url, row.tries, row.state, row.reason) == (OLD_ROW, 3, "unread", "tracking host")
+
+
+def test_an_entry_listed_after_the_start_fails_in_the_worker(tmp_path, root, monkeypatch):
+    """The worker reads the current list before each entry."""
+    write_json(root / "policy-pack.json", POLICY_PACK)
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    entry = runs_module.RunEntry("https://click.example.org/job/1", "A")
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": ["click.example.org"]})
+    assert runs_module.add_entry(runs_module.Intake(root, None, None), entry) == {
+        "state": "failed", "reason": "tracking host"}
+    assert seen == []
+
+
+def test_the_single_link_intake_is_not_refused(tmp_path, root, monkeypatch):
+    calls = []
+
+    def add(intake, url, *args, **options):
+        calls.append((url, excluded_hosts.get()))
+        raise ValueError("stop here")
+
+    monkeypatch.setattr("jobadvaisor.api.app.add_from_url", add)
+    client(tmp_path, root).post("/postings", data={"url": OLD_ROW})
+    assert calls == [(OLD_ROW, ())]
+
+
+def test_a_redirect_to_an_excluded_host_is_not_sent():
+    sent = []
+
+    def answer(request):
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"Location": LISTED})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True)
+    token = excluded_hosts.set(("trk.example.com",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            download_plain(JOB, http, retry=False)
+        with pytest.raises(FetchError, match="tracking host"):
+            download_plain(LISTED, http, retry=False)
+    finally:
+        excluded_hosts.reset(token)
+    assert sent == [JOB]
+
+
+def test_the_browser_refuses_an_excluded_host(closed_site):
+    token = excluded_hosts.set(("127.0.0.1",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            download_rendered(f"{closed_site.url}/open")
+    finally:
+        excluded_hosts.reset(token)
+    assert closed_site.hits == []
+
+
+def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monkeypatch):
+    excluded = []
+
+    def add(intake, url, *, allow_text_duplicate=False):
+        excluded.append(excluded_hosts.get())
+        return "p1", None, None, []
+
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    runs = runs_module.AlertRuns(runs_module.Intake(root, None, None))
+    finished(runs, runs.start([runs_module.RunEntry(JOB, "Job")], source="paste"))
+    assert excluded == [("trk.example.com",)] and excluded_hosts.get() == ()
