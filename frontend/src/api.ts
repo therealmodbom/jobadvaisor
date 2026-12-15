@@ -319,14 +319,17 @@ export type HandOutcome = 'closed' | 'unreachable'
  * posting the link matches, `settled` the outcome the user set on the link by hand (null with a
  * `duplicate`), `login_walled` marks a host the app never fetches, and `ambiguous`
  * a link several different postings share. `offered_in` (mailbox pick list only) names the mail
- * of the check that offers the same link first; this copy cannot be picked. */
+ * of the check that offers the same link first; this copy cannot be picked. A non-null
+ * `resolution_error` (a code, never shown) marks a locked entry whose tracking link did not lead
+ * to a posting: its `url` is null, so the UI tells such entries apart by their position. */
 export type AlertEntry = {
-  url: string
+  url: string | null
   title: string
   duplicate: { posting_id: string; title: string } | null
   settled: { outcome: HandOutcome } | null
   login_walled: boolean
   ambiguous: boolean
+  resolution_error: string | null
   offered_in?: { key: string; sender: string; subject: string }
 }
 

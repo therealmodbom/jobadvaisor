@@ -3,7 +3,7 @@ import { Info, Lock } from 'lucide-react'
 import type { AlertEntry } from '@/api'
 import { Badge, OriginalLink } from '@/components/posting'
 import { Button } from '@/components/ui/button'
-import { locked as isLocked, PANEL, ROW, ROW_BUTTON } from '@/lib/alert'
+import { locked as isLocked, PANEL, resolutionReason, ROW, ROW_BUTTON } from '@/lib/alert'
 import type { StartError } from '@/lib/alert-run'
 import { handMark } from '@/lib/unsettled-links'
 import { cn, isWebUrl } from '@/lib/utils'
@@ -91,10 +91,18 @@ export function PickRow({ entry, id, checked, onToggle, onText }: {
              aria-describedby={locked || entry.login_walled ? why : undefined} onChange={onToggle}
              className="mt-0.5 size-[22px] flex-none accent-primary disabled:cursor-not-allowed disabled:opacity-50" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <label htmlFor={id} className="font-bold">{entry.title || entry.url}</label>
+        <label htmlFor={id} className="font-bold">{entry.title || entry.url || 'Eintrag ohne Titel'}</label>
         {isWebUrl(entry.url)
           ? <OriginalLink url={entry.url} label={entry.url} name={entry.title} className="self-start font-mono text-sm" />
-          : <span className="font-mono text-sm break-all text-muted-foreground">{entry.url}</span>}
+          : entry.url && <span className="font-mono text-sm break-all text-muted-foreground">{entry.url}</span>}
+        {entry.resolution_error && (
+          <>
+            <Badge className="self-start bg-muted text-foreground">Kein Stellenlink</Badge>
+            <span id={why} className="text-sm text-muted-foreground">{resolutionReason(entry.resolution_error)}</span>
+            <Button type="button" size="sm" variant="outline" onClick={onText}
+                    className={cn(ROW_BUTTON, 'sm:self-start')}>Text einfügen</Button>
+          </>
+        )}
         {entry.duplicate && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <Badge id={why} className="bg-muted text-foreground">Schon gespeichert</Badge>

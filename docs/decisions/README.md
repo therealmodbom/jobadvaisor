@@ -19,7 +19,7 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0009 | [A release image from GHCR, published to the private network from the loopback port](0009-container-from-ghcr-behind-tailscale-serve.md) | Accepted, hand commit and push superseded by 0010 |
 | 0010 | [The app commits and pushes the data repository](0010-the-app-commits-and-pushes-the-data-repository.md) | Accepted |
 | 0011 | [Alert mails read by link rules, and a model that picks link numbers](0011-alert-mails-read-by-link-rules-and-a-model-that-picks-link-numbers.md) | Accepted |
-| 0012 | [Links from a mail cleaned by an allow-list, not a deny-list](0012-links-from-a-mail-cleaned-by-an-allow-list.md) | Accepted |
+| 0012 | [Links from a mail cleaned by an allow-list, not a deny-list](0012-links-from-a-mail-cleaned-by-an-allow-list.md) | Accepted; exception in [0024](0024-tracking-requests-in-mail-previews.md) |
 | 0013 | [Pass progress and cancel kept in memory, beside the checkpoint](0013-pass-progress-and-cancel-in-memory-beside-the-checkpoint.md) | Accepted |
 | 0014 | [Closed rules add to the code defaults](0014-closed-rules-add-to-the-code-defaults.md) | Accepted |
 | 0015 | [Hard delete, with git history as the way back](0015-hard-delete-with-git-history-as-the-way-back.md) | Accepted |
@@ -31,3 +31,4 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0021 | [Links added for a text duplicate, recorded apart](0021-links-added-for-a-text-duplicate-recorded-apart.md) | Accepted |
 | 0022 | [Hand outcome kept on the unsettled link's row](0022-hand-outcome-kept-on-the-unsettled-link-row.md) | Accepted |
 | 0023 | [Long-failing link judged by its time in the list and its tries](0023-long-failing-link-judged-by-time-in-the-list-and-tries.md) | Accepted |
+| 0024 | [Tracking requests in mail previews](0024-tracking-requests-in-mail-previews.md) | Accepted |

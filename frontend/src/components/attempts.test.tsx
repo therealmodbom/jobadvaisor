@@ -39,6 +39,7 @@ const REASONS: [string, string][] = [
   ['screening failed', 'Inhaltsprüfung gescheitert'],
   ['withheld by the content guard', 'vom Inhaltsfilter zurückgehalten'],
   ['search failed', 'Websuche gescheitert'],
+  ['tracking host', 'Tracking-Host, nicht abgerufen'],
 ]
 
 test.each(REASONS)('the reason „%s“ shows German and never its English text', (reason, german) => {

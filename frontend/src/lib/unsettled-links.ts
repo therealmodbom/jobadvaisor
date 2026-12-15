@@ -20,6 +20,11 @@ export type UnsettledLink = {
   in_run: boolean
 }
 
+/** A posting of a handled mailbox mail whose tracking link led to no posting (`locked` of
+ * `GET /unsettled-links`, newest first): its title, the `reason` code (`resolutionReason`) and when
+ * it was kept. It has no link: the user pastes its text or removes it. */
+export type LockedEntry = { title: string; reason: string; added_at: string }
+
 /** The failed tries from which an open link counts as long-failing. */
 export const LONG_FAILING_TRIES = 2
 
@@ -47,12 +52,12 @@ export const HAND_WORDS: Record<HandOutcome, string> = { closed: 'geschlossen', 
  * pick list, a run's row and the results of „Anzeige hinzufügen“. */
 export const handMark = (outcome: HandOutcome) => `Von dir als ${HAND_WORDS[outcome]} markiert`
 
-/** What a view knows of the list: not read yet, the rows with `run_id` (the computing alert run,
- * else null), the file unreadable (503, `detail` is the loader's English problem), or the server
+/** What a view knows of the list: not read yet, the rows with `run_id` (the computing alert run
+ * else null) and the `locked` entries, the file unreadable (503, `detail` is the loader's English problem), or the server
  * not answering. */
 export type UnsettledState =
   | { kind: 'loading' }
-  | { kind: 'ready'; links: UnsettledLink[]; runId: string | null }
+  | { kind: 'ready'; links: UnsettledLink[]; runId: string | null; locked: LockedEntry[] }
   | { kind: 'unreadable'; detail: string }
   | { kind: 'failed' }
 
@@ -101,8 +106,8 @@ export function useUnsettledLinks(active = false): UnsettledState {
     const read = () => {
       const mine = ++latest
       open++
-      api<{ links: UnsettledLink[]; run_id: string | null }>('/unsettled-links').finally(() => { open-- }).then(
-        (answer) => { if (!stale && mine === latest) setState({ kind: 'ready', links: answer.links, runId: answer.run_id }) },
+      api<{ links: UnsettledLink[]; run_id: string | null; locked?: LockedEntry[] }>('/unsettled-links').finally(() => { open-- }).then(
+        (answer) => { if (!stale && mine === latest) setState({ kind: 'ready', links: answer.links, runId: answer.run_id, locked: answer.locked ?? [] }) },
         (error) => {
           if (stale || mine !== latest) return
           if (isUnreadable(error)) {
@@ -126,7 +131,7 @@ export function useUnsettledLinks(active = false): UnsettledState {
 }
 
 /** The number a badge shows: the links that need attention (not waiting in a computing run, not
- * settled by hand), or 0 while the list is loading, unreadable or unavailable. */
+ * settled by hand) and the locked entries, or 0 while the list is loading, unreadable or unavailable. */
 export function countOf(state: UnsettledState): number {
-  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run && !link.settled).length : 0
+  return state.kind === 'ready' ? state.links.filter((link) => !link.in_run && !link.settled).length + state.locked.length : 0
 }

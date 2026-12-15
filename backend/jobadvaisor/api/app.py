@@ -63,6 +63,7 @@ from jobadvaisor.data.writer import (
     update_pool_settings,
     write_label,
     write_login_wall_hosts,
+    write_tracking_hosts,
 )
 from jobadvaisor.index import LabelIndex, PostingIndex, state_path
 from jobadvaisor.intake import alert_mail, mailbox_checks
@@ -72,6 +73,7 @@ from jobadvaisor.intake.alert_runs import (
     LinkInRunError,
     RunEntry,
     RunNotRunningError,
+    tracking_entry,
 )
 from jobadvaisor.intake.duplicates import Duplicate
 from jobadvaisor.intake.entries import parse_entries, preview, tables_left_out
@@ -176,6 +178,14 @@ class UnsettledLinkBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: StrictStr = Field(min_length=1)
+
+
+class LockedEntryBody(BaseModel):
+    """`DELETE /unsettled-links/locked` body: the `title` of the locked entry to remove."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: StrictStr = Field(min_length=1)
 
 
 class SettleBody(BaseModel):
@@ -291,8 +301,9 @@ class RatingBody(BaseModel):
 
 
 class LoginWallHosts(BaseModel):
-    """`PUT /policy-pack/login-wall-hosts` body: the full list, replacing the stored one (an
-    empty list walls off no host). Hosts are trimmed, lower-cased and de-duplicated."""
+    """`PUT /policy-pack/login-wall-hosts` and `PUT /policy-pack/tracking-hosts` body: the full
+    list, replacing the stored one (an empty list names no host). Hosts are trimmed,
+    lower-cased and de-duplicated."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -841,15 +852,18 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
 
     @app.post("/alert-mails/preview")
     def preview_alert_mail(body: AlertMailBody) -> dict:
-        """The postings a pasted alert mail lists, nothing fetched: `{entries: [{url, title,
+        """The postings a pasted alert mail lists, no posting fetched: `{entries: [{url, title,
         duplicate: {posting_id, title} | null, settled: {outcome} | null, login_walled,
-        ambiguous}], read_by, unread_hosts: [{host, links}], held, model_skipped, screening,
-        truncated}`. `settled` says the user settled the link by hand (`outcome` `closed` or
-        `unreachable`); it is `null` for an entry with a `duplicate` (a stored link reads as
-        stored) and for every entry while the list of unsettled links cannot be read (the run
-        start then answers 503 `unsettled links unreadable`). 502
-        `screening failed` or `finder failed` (the user can retry); 422 `invalid request` for
-        an empty paste or a part over 2,000,000 characters."""
+        ambiguous, resolution_error}], read_by, unread_hosts: [{host, links}], held,
+        model_skipped, screening, truncated}`. A link on a tracking host of the policy pack is
+        replaced by the posting address its redirect names (only redirect headers are read); a
+        locked entry, whose tracking link led to no posting, has `url` null and a
+        `resolution_error` code. `settled` says the user settled the link by hand (`outcome`
+        `closed` or `unreachable`); it is `null` for an entry with a `duplicate` (a stored link
+        reads as stored) and for every entry while the list of unsettled links cannot be read
+        (the run start then answers 503 `unsettled links unreadable`). 502 `screening failed`
+        or `finder failed` (the user can retry); 422 `invalid request` for an empty paste or a
+        part over 2,000,000 characters."""
         try:
             answer = alert_mail.preview(
                 intake, body.html if (body.html or "").strip() else None, body.text, mail_record)
@@ -875,6 +889,17 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         return JSONResponse({"error": "settled by hand", "detail": str(error),
                              "settled": {"outcome": error.outcome}}, status_code=409)
 
+    def run_entries(entries: list[AlertRunEntryBody]) -> list[RunEntry] | JSONResponse:
+        """The bodies' entries as run entries, each link cleaned again and flagged when it is
+        on a tracking host of the current policy pack (`tracking_entry`). A pack that cannot be
+        read answers 503 `policy pack unreadable`, so no run starts without the flag."""
+        try:
+            hosts = read_policy_pack(intake.root).tracking_hosts or []
+        except (OSError, ValueError) as error:  # missing, unreadable or invalid
+            return problem(503, "policy pack unreadable", type(error).__name__)
+        return [tracking_entry(entry.url.strip(), entry.title, entry.force, hosts)
+                for entry in entries]
+
     @app.post("/alert-mails/runs", status_code=202)
     def start_alert_run(body: AlertRunBody) -> dict:
         """Add the chosen entries in the background, each link cleaned again first; answers
@@ -882,12 +907,15 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         new to it is listed with the body's `source`, one already listed keeps its row (a retry
         from the list posts its rows' links without `source`). A link the user settled by hand
         keeps its row unchanged, is not fetched and shows as `state: "settled"` in the run.
-        409 `{error: "alert run in
+        A new link on a tracking host is not fetched and gets no row: it shows as `{url: "",
+        title: "Tracking-Link", state: "failed", reason: "tracking host"}`; a listed one records
+        a failed try with that reason. 409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
-        `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `unsettled links
-        unreadable` (nothing started)."""
-        entries = [RunEntry(alert_mail.clean_link(entry.url.strip()), entry.title, entry.force)
-                   for entry in body.entries]
+        `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `policy pack
+        unreadable` or `unsettled links unreadable` (nothing started)."""
+        entries = run_entries(body.entries)
+        if isinstance(entries, JSONResponse):
+            return entries
         try:
             return {"run_id": alert_runs.start(entries, source=body.source)}
         except AlertRunBusyError as error:
@@ -900,9 +928,11 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def list_unsettled_links() -> dict:
         """The links alert runs could not settle (`AlertRuns.unsettled`): `{links: [{url, title,
         source, state, tries, added_at, last_tried_at, attempts: [{step, outcome}], reason,
-        settled: {outcome, at} | null, in_run}], run_id}`, newest activity first (a row settled
-        by hand by its `settled.at`); `run_id` names the computing alert run, or null. Never a
-        sender, subject or mail text. 503 `unsettled links unreadable`."""
+        settled: {outcome, at} | null, in_run}], run_id, locked: [{title, reason, added_at}]}`,
+        newest activity first (a row settled by hand by its `settled.at`); `run_id` names the
+        computing alert run, or null. `locked` lists the postings of handled mailbox mails whose
+        tracking link led to no posting, newest first, without a link. Never a sender, subject
+        or mail text. 503 `unsettled links unreadable`."""
         try:
             return alert_runs.unsettled()
         except DataRepositoryError as error:
@@ -940,6 +970,18 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return problem(404, "not found", f"{body.url} is not in the list")
         except LinkInRunError as error:
             return problem(409, "link in run", str(error))
+        except DataRepositoryError as error:
+            return unsettled_unreadable(error)
+
+    @app.delete("/unsettled-links/locked")
+    def remove_locked_entry(body: LockedEntryBody) -> dict:
+        """Remove the locked entry of `{title}` (compared case-folded, whitespace collapsed) and
+        answer `{locked}` as `GET` serves it. Changes no posting and no mail mark. 404 `not
+        found` without one, 503 `unsettled links unreadable`."""
+        try:
+            return {"locked": alert_runs.remove_locked(body.title)}
+        except KeyError:
+            return problem(404, "not found", f"{body.title} is not in the list")
         except DataRepositoryError as error:
             return unsettled_unreadable(error)
 
@@ -1138,13 +1180,16 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         unsettled with the source `mailbox` from its start. Every mail of the pick list counts
         as handled once the run has started, whatever its links' outcomes (one no model read
         waits, one whose read failed stays unmarked); a link that ends unsettled stays in
-        `GET /unsettled-links`. Answers `{run_id}` (null without entries). 404 for an unknown
-        check, 409 `alert run in progress` (with `run_id`; nothing marked), `check not done`
-        (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
-        check did not offer, 422 `invalid request`, 503 `unsettled links unreadable` (no run,
+        `GET /unsettled-links`. A locked entry of a preview has no link to finish with; its
+        mail counts as handled all the same. Answers `{run_id}` (null without entries). 404 for
+        an unknown check, 409 `alert run in progress` (with `run_id`; nothing marked), `check not
+        done` (also a second finish) or `read in progress`, 422 `entry not offered` for a link the
+        check did not offer, 422 `invalid request`, 503 `policy pack unreadable` or
+        `unsettled links unreadable` (no run,
         nothing marked)."""
-        entries = [RunEntry(alert_mail.clean_link(entry.url.strip()), entry.title, entry.force)
-                   for entry in body.entries]
+        entries = run_entries(body.entries)
+        if isinstance(entries, JSONResponse):
+            return entries
         try:
             return {"run_id": mailbox.finish(check_id, entries)}
         except KeyError:
@@ -1201,15 +1246,34 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         defaults while it names none."""
         return {"hosts": login_wall_hosts(read_policy_pack(intake.root))}
 
-    @app.put("/policy-pack/login-wall-hosts")
-    def save_login_wall_hosts(body: LoginWallHosts) -> dict:
-        """Store the login-walled hosts in the policy pack and answer them as stored; 422
-        names every entry that is not a bare host name, and nothing is written then."""
+    def save_hosts(body: LoginWallHosts, write) -> dict | JSONResponse:
+        """Store `body.hosts` trimmed, lower-cased, without blanks and repeats, through `write`
+        (a gated policy-pack writer) and answer them as stored; 422 names every entry that is
+        not a bare host name, and nothing is written then."""
         hosts = list(dict.fromkeys(host.strip().lower() for host in body.hosts if host.strip()))
         invalid = [host for host in hosts if not re.fullmatch(HOST_PATTERN, host)]
         if invalid:
             return problem(422, "invalid host", "not a host name: " + ", ".join(invalid))
-        return {"hosts": write_login_wall_hosts(intake.root, hosts).login_wall_hosts}
+        return {"hosts": write(intake.root, hosts)}
+
+    @app.put("/policy-pack/login-wall-hosts")
+    def save_login_wall_hosts(body: LoginWallHosts) -> dict:
+        """Store the login-walled hosts in the policy pack (`save_hosts`)."""
+        return save_hosts(body, lambda root, hosts: write_login_wall_hosts(
+            root, hosts).login_wall_hosts)
+
+    @app.get("/policy-pack/tracking-hosts")
+    def read_tracking_hosts() -> dict:
+        """The click-tracking hosts whose links an alert-mail preview resolves: the policy
+        pack's list, `[]` while it names none (the app has no default)."""
+        return {"hosts": read_policy_pack(intake.root).tracking_hosts or []}
+
+    @app.put("/policy-pack/tracking-hosts")
+    def save_tracking_hosts(body: LoginWallHosts) -> dict:
+        """Store the tracking hosts in the policy pack (`save_hosts`); the next preview uses
+        them. An empty list authorizes no host."""
+        return save_hosts(body, lambda root, hosts: write_tracking_hosts(
+            root, hosts).tracking_hosts)
 
     @app.post("/agent/messages")
     def agent_message(body: AgentMessages) -> dict:

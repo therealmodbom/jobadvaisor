@@ -30,6 +30,7 @@ const REASONS: Record<string, string> = {
   'screening failed': 'Inhaltsprüfung gescheitert',
   'withheld by the content guard': 'vom Inhaltsfilter zurückgehalten',
   'search failed': 'Websuche gescheitert',
+  'tracking host': 'Tracking-Host, nicht abgerufen',
 }
 
 /** Reasons with a variable tail after the prefix (an exception name, a browser message); the tail is dropped. */

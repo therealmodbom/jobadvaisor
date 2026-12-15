@@ -411,6 +411,14 @@ def write_login_wall_hosts(root: Path, hosts: list[str]) -> PolicyPack:
 
 
 @_gated
+def write_tracking_hosts(root: Path, hosts: list[str]) -> PolicyPack:
+    """Set `tracking_hosts` in `policy-pack.json` under `root` to `hosts`, keeping every other
+    key, and return the updated pack. Written like `write_login_wall_hosts`; raises
+    `ValueError` for a host that does not match `HOST_PATTERN`."""
+    return _update_json(root / "policy-pack.json", {"tracking_hosts": hosts}, PolicyPack)
+
+
+@_gated
 def write_import_mapping(root: Path, mapping: ImportMapping) -> PolicyPack:
     """Set `import_mapping` in `policy-pack.json` under `root` to `mapping`, keeping every other
     key as the file on disk holds it, and return the updated pack. Written like

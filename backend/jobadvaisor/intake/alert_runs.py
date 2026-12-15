@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 from pydantic import ValidationError
@@ -23,17 +24,30 @@ from pydantic import ValidationError
 from jobadvaisor.data.models import (
     MAX_UNSETTLED_REASON,
     MAX_UNSETTLED_TITLE,
+    LockedEntry,
     UnsettledAttempt,
     UnsettledLink,
     UnsettledLinks,
     UnsettledOutcome,
 )
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
+from jobadvaisor.intake.alert_mail import clean_link, title_key
 from jobadvaisor.intake.company_facts import HOST_SPACING_SECONDS, Throttle
 from jobadvaisor.intake.duplicates import normalize_url
-from jobadvaisor.intake.fetch import guarded_link, host_throttle
+from jobadvaisor.intake.fetch import (
+    REFUSED_TRACKING,
+    excluded,
+    excluded_hosts,
+    guarded_link,
+    host_throttle,
+)
 from jobadvaisor.intake.ladder import gone_disputed
-from jobadvaisor.intake.postings import Intake, PostingNotFoundError, add_from_url
+from jobadvaisor.intake.postings import (
+    Intake,
+    PostingNotFoundError,
+    add_from_url,
+    read_policy_pack,
+)
 
 log = logging.getLogger(__name__)
 Source = Literal["mailbox", "paste"]
@@ -57,17 +71,32 @@ class LinkInRunError(Exception):
 
 @dataclass(frozen=True)
 class RunEntry:
-    """A chosen entry: its cleaned link, its title from the mail, and `force` when the user
-    asked to store a text duplicate anyway."""
+    """A chosen entry: its cleaned link, its title from the mail, `force` when the user asked
+    to store a text duplicate anyway, and `tracking` when the submitted or the cleaned link is
+    on a listed tracking host (`tracking_entry`)."""
 
     url: str
     title: str
     force: bool = False
+    tracking: bool = False
+
+
+TRACKING_TITLE = "Tracking-Link"  # the title of a refused submission, which shows no address
+
+
+def tracking_entry(url: str, title: str, force: bool, hosts: list[str]) -> RunEntry:
+    """The run entry of a submitted link `url`: its `clean_link`, with `tracking` set when `url`
+    or its cleaned form is on one of `hosts` (a fixed rule can rewrite the host)."""
+    cleaned = clean_link(url)
+    return RunEntry(cleaned, title, force,
+                    tracking=excluded(url, tuple(hosts)) or excluded(cleaned, tuple(hosts)))
 
 
 def add_entry(intake: Intake, entry: RunEntry) -> dict:
-    """Put one entry through `add_from_url` with `guarded_link` set to its link, and return
-    its outcome: `{state: "stored", posting_id}`, `{state: "duplicate", posting_id,
+    """Put one entry through `add_from_url` with `guarded_link` set to its link and
+    `excluded_hosts` to the policy pack's tracking hosts, and return its outcome. An entry on
+    such a host is not fetched: `{state: "failed", reason: "tracking host"}`. Otherwise:
+    `{state: "stored", posting_id}`, `{state: "duplicate", posting_id,
     duplicate_by, similarity}` (`similarity` in whole percent, `null` for a duplicate by URL;
     a duplicate by text got the link added, `add_submission`), `{state: "closed", attempts}`
     when the link is gone and no other source holds the posting, or `{state: "failed"}` with
@@ -75,7 +104,14 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
     answer disputes it, `gone_disputed`) or a `reason` (a `ValueError`'s text, else the
     exception's type name). With `entry.force`, a text duplicate is stored anyway and its link
     moved out of the posting it was added to. Never raises."""
+    try:
+        hosts = tuple(read_policy_pack(intake.root).tracking_hosts or [])
+    except Exception as error:  # an unreadable pack: refuse rather than risk a tracking request
+        return {"state": "failed", "reason": type(error).__name__}
+    if excluded(entry.url, hosts):
+        return {"state": "failed", "reason": REFUSED_TRACKING}
     token = guarded_link.set(entry.url)
+    excluding = excluded_hosts.set(hosts)
     try:
         posting_id, _, duplicate, _ = add_from_url(intake, entry.url,
                                                   allow_text_duplicate=entry.force)
@@ -91,11 +127,40 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
     except Exception as error:  # one entry never stops the run
         return {"state": "failed", "reason": type(error).__name__}
     finally:
+        excluded_hosts.reset(excluding)
         guarded_link.reset(token)
     if duplicate is None:
         return {"state": "stored", "posting_id": posting_id}
     return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate.reason,
             "similarity": duplicate.similarity}
+
+
+def keep_locked(root: Path, entries: list[tuple[str, str]]) -> None:
+    """Add each `(title, reason)` of `entries`, the locked entries of handled mailbox mails, to
+    the list's `locked` entries, unless an entry with the same `title_key` is already there (the
+    first of a repeated title wins). A title is cut to `MAX_UNSETTLED_TITLE` before it is
+    compared, as it is stored. Writes nothing without a new entry. Raises like
+    `update_unsettled_links`."""
+    now = datetime.now(UTC)
+
+    def change(current: UnsettledLinks) -> UnsettledLinks:
+        kept = list(current.locked or [])
+        seen = {title_key(entry.title) for entry in kept}
+        for title, reason in entries:
+            stored = title[:MAX_UNSETTLED_TITLE]  # compared as stored, so a retry adds no twin
+            if title_key(stored) not in seen:
+                seen.add(title_key(stored))
+                kept.append(LockedEntry(title=stored, reason=reason, added_at=now))
+        return current.model_copy(update={"locked": kept or None})
+    if entries:
+        update_unsettled_links(root, change)
+
+
+def _locked(links: UnsettledLinks) -> list[dict]:
+    """The locked entries of `links` as the API serves them, `{title, reason, added_at}`,
+    newest first."""
+    return [entry.model_dump(mode="json") for entry in
+            sorted(links.locked or [], key=lambda entry: entry.added_at, reverse=True)]
 
 
 def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:
@@ -108,17 +173,24 @@ def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:
 
 
 def _taken(current: UnsettledLinks, entries: list[RunEntry], source: Source,
-           now: datetime, skipped: dict[str, UnsettledOutcome]) -> UnsettledLinks:
+           now: datetime, skipped: dict[str, UnsettledOutcome],
+           refused: set[int] | None = None) -> UnsettledLinks:
     """`current` as a run of `entries` starts: every row still `waiting` (a run lost in a
     restart) turns `not_reached`, then each distinct link of `entries` waits, a new row with
     `tries: 0` and `added_at: now`, an existing one with the entry's title and all else kept.
     A row settled by hand stays untouched (no `waiting`, no new title); its key and outcome
-    go into `skipped`, which the caller reads after the write."""
+    go into `skipped`, which the caller reads after the write. A `tracking` entry without a
+    row gets none: its index goes into `refused`, which the caller reads after the write (an
+    entry with a row is a retry and waits like any other)."""
     rows = {key: row.model_copy(update={"state": "not_reached"}) if row.state == "waiting"
             else row for key, row in _rows(current).items()}
     seen = set()
-    for entry in entries:
+    for index, entry in enumerate(entries):
         key = normalize_url(entry.url)
+        if entry.tracking and key not in rows:
+            if refused is not None:
+                refused.add(index)
+            continue
         if key in seen:
             continue
         seen.add(key)
@@ -223,16 +295,30 @@ class AlertRuns:
             self._state[run_id] = {
                 "run_id": run_id, "status": "running", "error": None,
                 "cancel_requested": False, "total": len(entries),
-                "entries": [{"url": e.url, "title": e.title, "state": "waiting"} for e in entries]}
+                "entries": [{"url": "", "title": TRACKING_TITLE, "state": "waiting"} if e.tracking
+                            else {"url": e.url, "title": e.title, "state": "waiting"}
+                            for e in entries]}
         try:
             now = datetime.now(UTC)
             skipped: dict[str, UnsettledOutcome] = {}
-            update_unsettled_links(
-                self._root, lambda current: _taken(current, entries, source, now, skipped))
+            refused: set[int] = set()
+
+            def change(current: UnsettledLinks) -> UnsettledLinks:
+                refused.clear()  # the change may run again on a retried write
+                return _taken(current, entries, source, now, skipped, refused)
+
+            update_unsettled_links(self._root, change)
             with self._lock:  # a settled row is not `waiting`, so the run does not hold its link
-                self._held = self._held - frozenset(skipped)
-                for shown in self._state[run_id]["entries"]:
-                    if outcome := skipped.get(normalize_url(shown["url"])):
+                self._held = frozenset(  # a refused entry's link stays held for another entry
+                    normalize_url(entry.url) for index, entry in enumerate(entries)
+                    if index not in refused) - frozenset(skipped)
+                for index, shown in enumerate(self._state[run_id]["entries"]):
+                    entry = entries[index]
+                    if index in refused:  # its address never shows: no link, a fixed title
+                        shown |= {"state": "failed", "reason": REFUSED_TRACKING}
+                        continue
+                    shown |= {"url": entry.url, "title": entry.title}  # a retry shows its row
+                    if outcome := skipped.get(normalize_url(entry.url)):
                         shown |= {"state": "settled", "settled": {"outcome": outcome.outcome}}
             self._executor.submit(self._run, run_id, entries, source)
         except Exception:
@@ -272,7 +358,20 @@ class AlertRuns:
             if row.state == "waiting":
                 shown |= {"in_run": True} if key in held else {"state": "not_reached"}
             answer.append(shown)
-        return {"links": answer, "run_id": run_id}
+        return {"links": answer, "run_id": run_id, "locked": _locked(links)}
+
+    def remove_locked(self, title: str) -> list[dict]:
+        """Drop the locked entry of `title` (compared by `title_key`) in one change and answer
+        the rest as `unsettled` serves them. Raises `KeyError` without one and
+        `DataRepositoryError` for an unreadable, invalid or unwritable file."""
+        key = title_key(title)
+
+        def change(current: UnsettledLinks) -> UnsettledLinks:
+            rest = [entry for entry in current.locked or [] if title_key(entry.title) != key]
+            if len(rest) == len(current.locked or []):
+                raise KeyError(title)
+            return current.model_copy(update={"locked": rest or None})
+        return _locked(update_unsettled_links(self._root, change))
 
     def remove(self, url: str) -> None:
         """Drop the row of `url` (compared by `normalize_url`) from the list in one change.
@@ -374,6 +473,9 @@ class AlertRuns:
                     if self._state[run_id]["cancel_requested"]:
                         status = "cancelled"
                         break
+                with self._lock:
+                    if self._state[run_id]["entries"][index]["state"] == "failed":
+                        continue  # a tracking address refused at the start: no fetch, no row
                 key = normalize_url(entry.url)
                 if key in seen:
                     with self._lock:

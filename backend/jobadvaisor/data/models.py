@@ -176,8 +176,10 @@ class PolicyPack(Entity):
     within each of the three lists. `login_wall_hosts` lists hosts intake never fetches
     anonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and
     absent means the defaults. `closed_rules` ADD to the app's default closed rules and never
-    replace them; absent means the defaults only. `import_mapping` is the list import's last
-    confirmed mapping; absent until the first import."""
+    replace them; absent means the defaults only. `tracking_hosts` lists the click-tracking
+    hosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);
+    the app has no default, so absent, null and empty authorize no host. `import_mapping` is the
+    list import's last confirmed mapping; absent until the first import."""
 
     schema_version: SchemaVersion
     exclusion_rules: list[ExclusionRule] = []
@@ -185,6 +187,7 @@ class PolicyPack(Entity):
     feature_set: list[Feature] = []
     login_wall_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
     closed_rules: list[ClosedRule] | None = None
+    tracking_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
     import_mapping: ImportMapping | None = None
 
     @model_validator(mode="after")
@@ -565,9 +568,27 @@ class UnsettledLink(Entity):
     settled: UnsettledOutcome | None = None
 
 
+ResolutionError = Literal["timeout", "request_failed", "no_redirect", "too_many_redirects",
+                          "invalid_target", "not_posting"]
+"""Why a tracking link led to no posting (`alert_mail` → the header read)."""
+
+
+class LockedEntry(Entity):
+    """A posting of a handled mailbox mail whose tracking link led to no posting: its `title`,
+    the `reason` it failed and when it was `added_at`. It has no link: the app never keeps a
+    tracking link."""
+
+    title: str = Field(min_length=1, max_length=MAX_UNSETTLED_TITLE)
+    reason: ResolutionError
+    added_at: AwareDatetime
+
+
 class UnsettledLinks(Entity):
-    """`unsettled-links.json`: the links alert runs could not settle, one row per link. A
-    missing file means an empty list. Holds no sender, subject or mail text."""
+    """`unsettled-links.json`: the links alert runs could not settle, one row per link, and the
+    `locked` entries without a link, one per title (`None` when there is none, so a file
+    without one stays readable by an app that predates the field). A missing file means an
+    empty list. Holds no sender, subject or mail text."""
 
     schema_version: SchemaVersion
     links: list[UnsettledLink] = []
+    locked: list[LockedEntry] | None = None

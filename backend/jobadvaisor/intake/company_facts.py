@@ -21,6 +21,7 @@ from jobadvaisor.data.writer import read_company, write_company
 from jobadvaisor.intake.fetch import (
     TIMEOUT_SECONDS,
     USER_AGENT,
+    check_excluded,
     host_throttle,
     json_ld_documents,
     request_hooks,
@@ -66,7 +67,8 @@ class Reply:
 def fetch_page(url: str, http: httpx.Client | None = None) -> Reply:
     """GET `url` once, with the intake timeout and no retry, and report what came back, whatever
     the status. In an alert run, each redirect hop waits on the run's `host_throttle` for its
-    host; the first request is the caller's to space (`look_up` does). Raises `FetchError` for
+    host; the first request is the caller's to space (`look_up` does). No request goes to one
+    of the `excluded_hosts` in force (`FetchError("tracking host")`). Raises `FetchError` for
     an address that is no http(s) URL and `httpx.HTTPError` for a transport failure (refused,
     timed out, redirect loop)."""
     require_http(url)
@@ -79,7 +81,7 @@ def fetch_page(url: str, http: httpx.Client | None = None) -> Reply:
 
     client = http or httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=True,
                                   headers={"User-Agent": USER_AGENT})
-    with client, request_hooks(client, space_hops):
+    with client, request_hooks(client, check_excluded, space_hops):
         response = client.get(url)
     return Reply(response.status_code, str(response.url), response.text)
 

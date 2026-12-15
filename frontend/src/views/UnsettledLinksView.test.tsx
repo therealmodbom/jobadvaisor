@@ -71,6 +71,67 @@ test('after a run, the tab lists each link with outcome, title, source, runs and
   for (const row of rows()) expect(row.className).not.toMatch(/danger/)
 })
 
+const LOCKED = [
+  { title: 'Senior AI Engineer (m/w/d)', reason: 'timeout', added_at: '2026-12-02T08:00:00Z' },
+  { title: 'Plattform Engineer (m/w/d)', reason: 'request_failed', added_at: '2026-12-01T08:00:00Z' },
+]
+
+/** Serves `list` as the open links and `locked` as the entries without a link; `DELETE
+ * /unsettled-links/locked` drops the one of its title. */
+function serveLocked(list: UnsettledLink[], locked = LOCKED.map((entry) => ({ ...entry }))) {
+  return serve(list, null, {
+    'GET /unsettled-links': () => ({ body: { links: list, run_id: null, locked } }),
+    'DELETE /unsettled-links/locked': (call) => {
+      const title = (call.body as { title: string }).title
+      locked.splice(0, locked.length, ...locked.filter((entry) => entry.title !== title))
+      return { body: { locked } }
+    },
+  })
+}
+
+const lockedRows = () => Array.from(screen.getByRole('list', { name: 'Ohne Link' }).children) as HTMLElement[]
+
+test('a locked entry is listed under „Ohne Link“ with its title, reason and meta line, and no link', async () => {
+  serveLocked([link(1)])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 3, name: 'Ohne Link (2)' })).toBeVisible()
+  const [first, second] = lockedRows()
+  expect(first).toHaveTextContent('Kein Stellenlink')
+  expect(first).toHaveTextContent('Senior AI Engineer (m/w/d)')
+  expect(first).toHaveTextContent('Die Anfrage hat zu lange gedauert.')
+  expect(first).toHaveTextContent(`Postfach · offen seit ${whenLabel('2026-12-02T08:00:00Z')}`)
+  expect(second).toHaveTextContent('Der Link konnte nicht abgerufen werden.')
+  expect(within(first).queryByRole('link')).toBeNull()
+  expect(within(first).queryByRole('button', { name: /Erneut versuchen/ })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Alle erneut versuchen (1)' })).toBeVisible()
+  expect(nav().getByText('3')).toBeVisible()
+  expect(await axe(document.body)).toHaveNoViolations()
+})
+
+test('„Text einfügen“ of a locked entry opens the text source', async () => {
+  serveLocked([])
+  render(<App />)
+  await screen.findByRole('heading', { level: 3, name: 'Ohne Link (2)' })
+  await userEvent.click(within(lockedRows()[0]).getByRole('button', { name: 'Text einfügen' }))
+  expect(tabs().getByRole('button', { name: 'Text einfügen' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('„Entfernen“ drops a locked entry at once, announces it and moves the focus to the next one', async () => {
+  const calls = serveLocked([])
+  render(<App />)
+  expect(await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links' })).toBeVisible()
+  expect(screen.getByText(/Darunter stehen Stellen aus Mails, die keinen Stellenlink haben/)).toBeVisible()
+  await userEvent.click(within(lockedRows()[0]).getByRole('button', { name: 'Entfernen' }))
+  expect(await screen.findByRole('heading', { level: 3, name: 'Ohne Link (1)' })).toBeVisible()
+  expect(calls).toContainEqual(expect.objectContaining({
+    method: 'DELETE', path: '/unsettled-links/locked', body: { title: 'Senior AI Engineer (m/w/d)' } }))
+  expect(screen.getByRole('status')).toHaveTextContent('„Senior AI Engineer (m/w/d)“ entfernt.')
+  expect(within(lockedRows()[0]).getByRole('button', { name: 'Entfernen' })).toHaveFocus()
+  await userEvent.click(within(lockedRows()[0]).getByRole('button', { name: 'Entfernen' }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'Keine offenen Links' })).toHaveFocus()
+  expect(screen.queryByRole('heading', { level: 3, name: /Ohne Link/ })).toBeNull()
+})
+
 test('a pasted link is labelled "Alert-Mail", and several runs read "in 3 Läufen abgerufen"', async () => {
   serve([link(1, { source: 'paste', tries: 3 })])
   render(<App />)

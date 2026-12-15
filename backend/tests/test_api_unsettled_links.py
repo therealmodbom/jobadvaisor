@@ -13,7 +13,7 @@ from test_triage_graph import POLICY_PACK, add_posting
 
 import jobadvaisor.data.writer as writer_module
 import jobadvaisor.intake.alert_runs as runs_module
-from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
+from jobadvaisor.data.models import LockedEntry, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import (
     read_unsettled_links,
     update_mailbox_account,
@@ -158,7 +158,7 @@ def test_the_list_names_the_computing_run_and_none_after_it(tmp_path, root, monk
         (A, "waiting", True)]
     release.set()
     settled(http, run_id)
-    assert http.get("/unsettled-links").json() == {"links": [], "run_id": None}
+    assert http.get("/unsettled-links").json() == {"links": [], "run_id": None, "locked": []}
 
 
 def test_a_run_takes_up_to_1000_entries(tmp_path, root, monkeypatch):
@@ -224,6 +224,48 @@ def test_a_removal_of_a_link_in_the_computing_run_is_409(tmp_path, root, monkeyp
     assert answer.status_code == 409 and answer.json()["error"] == "link in run"
     release.set()
     settled(http, run_id)
+
+
+# --- locked entries ---------------------------------------------------------------------------
+
+
+def with_locked(root, *titles: str) -> None:
+    """The list holds row A and one locked entry per title, the later title the newer."""
+    update_unsettled_links(root, lambda current: UnsettledLinks(
+        schema_version="1", links=[row(A)], locked=[
+            LockedEntry(title=title, reason="timeout",
+                        added_at=datetime(2026, 12, 1 + n, tzinfo=UTC))
+            for n, title in enumerate(titles)]))
+
+
+def test_the_list_serves_the_locked_entries_newest_first(tmp_path, root):
+    """posting-intake → Scenario: Locked entry listed."""
+    with_locked(root, "Stelle 1", "Stelle 2")
+    answer = client(tmp_path, root).get("/unsettled-links").json()
+    assert answer["locked"] == [
+        {"title": "Stelle 2", "reason": "timeout", "added_at": "2026-12-02T00:00:00Z"},
+        {"title": "Stelle 1", "reason": "timeout", "added_at": "2026-12-01T00:00:00Z"}]
+    assert client(tmp_path, root).get("/unsettled-links").json()["links"][0]["url"] == A
+
+
+def test_a_list_without_locked_entries_serves_an_empty_list(tmp_path, root):
+    listed(root, row(A))
+    assert client(tmp_path, root).get("/unsettled-links").json()["locked"] == []
+
+
+def test_a_locked_removal_answers_the_rest_and_drops_the_field_when_empty(tmp_path, root):
+    """posting-intake → Scenario: Remove a locked entry; data-repository → Scenario: Last locked
+    entry removed. The title compares by its key."""
+    with_locked(root, "Stelle 1", "Stelle 2")
+    http = client(tmp_path, root)
+    answer = http.request("DELETE", "/unsettled-links/locked", json={"title": " stelle  1 "})
+    assert answer.status_code == 200 and set(answer.json()) == {"locked"}
+    assert [entry["title"] for entry in answer.json()["locked"]] == ["Stelle 2"]
+    http.request("DELETE", "/unsettled-links/locked", json={"title": "Stelle 2"})
+    assert read_unsettled_links(root).locked is None
+    assert "locked" not in (root / "unsettled-links.json").read_text()
+    missing = http.request("DELETE", "/unsettled-links/locked", json={"title": "Stelle 2"})
+    assert missing.status_code == 404 and missing.json()["error"] == "not found"
 
 
 # --- hand outcomes ----------------------------------------------------------------------------
@@ -349,8 +391,9 @@ def refuse_list_writes(monkeypatch) -> None:
     monkeypatch.setattr(writer_module, "_replace", refusing)
 
 
-@pytest.mark.parametrize("call", ["list", "remove", "run", "settle", "remove: write fails",
-                                  "run: write fails", "settle: write fails"])
+@pytest.mark.parametrize("call", ["list", "remove", "remove locked", "run", "settle",
+                                  "remove: write fails", "run: write fails",
+                                  "settle: write fails"])
 def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypatch, call):
     """posting-intake → Scenarios: Invalid list file, List cannot be written."""
     if call.endswith("write fails"):
@@ -364,6 +407,8 @@ def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypa
     http = client(tmp_path, root)
     answer = {"list": lambda: http.get("/unsettled-links"),
               "remove": lambda: delete(http, A),
+              "remove locked": lambda: http.request("DELETE", "/unsettled-links/locked",
+                                                    json={"title": "Stelle"}),
               "settle": lambda: patch(http, A, "closed"),
               "run": lambda: http.post("/alert-mails/runs",
                                        json={"entries": [{"url": A, "title": "A"}]})}[call]()

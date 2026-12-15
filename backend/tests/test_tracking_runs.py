@@ -1,0 +1,369 @@
+"""Alert runs never request a listed tracking host (`206-tracking-link-preview` design → Runs):
+a new submission of a tracking address ends failed without a fetch, a row or its address in
+the run; a retried old row records a failed try; the fetch guards refuse such a host on every
+hop of a run's intake."""
+
+import json
+import threading
+import time
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+import pytest
+from conftest import SpacingClock, write_json
+from test_alert_runs import fake_add, finished
+from test_api_alert_mails import client
+from test_triage_graph import POLICY_PACK, add_posting
+
+import jobadvaisor.intake.alert_runs as runs_module
+from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
+from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
+from jobadvaisor.intake.alert_runs import AlertRuns
+from jobadvaisor.intake.company_facts import fetch_page
+from jobadvaisor.intake.duplicates import normalize_url
+from jobadvaisor.intake.fetch import (
+    FetchError,
+    download_plain,
+    download_rendered,
+    excluded,
+    excluded_hosts,
+    route_action,
+)
+
+LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
+OLD_ROW = "https://trk.example.com/ls/click"
+JOB = "https://jobs.example.org/stelle/1"
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path / "state"))
+    root = tmp_path / "data"
+    write_json(root / "profile.json", {"schema_version": "1", "summary": "Developer"})
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": ["trk.example.com"]})
+    add_posting(root, "p1", "Engineer 1")
+    return root
+
+
+def run_to_end(api, entries) -> dict:
+    answer = api.post("/alert-mails/runs", json={"entries": entries})
+    assert answer.status_code == 202, answer.text
+    run_id = answer.json()["run_id"]
+    for _ in range(500):
+        state = api.get(f"/alert-mails/runs/{run_id}").json()
+        if state["status"] != "running":
+            return state
+    raise AssertionError("run did not finish")
+
+
+def test_a_new_tracking_submission_fails_without_a_fetch_a_row_or_its_address(
+        tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Direct tracking submission."""
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({JOB: ("p1", None)}, seen))
+    api = client(tmp_path, root)
+    state = run_to_end(api, [{"url": LISTED, "title": "Leitung"}, {"url": JOB, "title": "Job"}])
+    assert state["entries"][0] == {"url": "", "title": "Tracking-Link", "state": "failed",
+                                   "reason": "tracking host"}
+    assert state["entries"][1]["state"] == "stored" and state["done"] == 2
+    assert [url for url, _, _ in seen] == [JOB]
+    assert "trk.example.com" not in json.dumps(state)
+    assert [row.url for row in read_unsettled_links(root).links] == []
+
+
+def test_two_submissions_of_one_tracking_address_both_fail(tmp_path, root, monkeypatch):
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}))
+    state = run_to_end(client(tmp_path, root), [{"url": LISTED}, {"url": LISTED + "-2"}])
+    assert [entry["state"] for entry in state["entries"]] == ["failed", "failed"]
+    assert all(entry["url"] == "" for entry in state["entries"])
+
+
+def test_a_retried_old_row_records_a_failed_try_without_contacting_the_host(
+        tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Old open link."""
+    update_unsettled_links(root, lambda current: UnsettledLinks(schema_version="1", links=[
+        UnsettledLink(url=OLD_ROW, title="Alt", source="mailbox", state="unread", tries=2,
+                      added_at=datetime(2026, 11, 20, tzinfo=UTC))]))
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    state = run_to_end(client(tmp_path, root), [{"url": OLD_ROW, "title": "Alt"}])
+    assert state["entries"][0]["state"] == "failed"
+    assert state["entries"][0]["reason"] == "tracking host" and seen == []
+    row = read_unsettled_links(root).links[0]
+    assert (row.url, row.tries, row.state, row.reason) == (OLD_ROW, 3, "unread", "tracking host")
+
+
+def test_an_entry_listed_after_the_start_fails_in_the_worker(tmp_path, root, monkeypatch):
+    """The worker reads the current list before each entry."""
+    write_json(root / "policy-pack.json", POLICY_PACK)
+    seen = []
+    monkeypatch.setattr(runs_module, "add_from_url", fake_add({}, seen))
+    entry = runs_module.RunEntry("https://click.example.org/job/1", "A")
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": ["click.example.org"]})
+    assert runs_module.add_entry(runs_module.Intake(root, None, None), entry) == {
+        "state": "failed", "reason": "tracking host"}
+    assert seen == []
+
+
+def test_the_single_link_intake_is_not_refused(tmp_path, root, monkeypatch):
+    calls = []
+
+    def add(intake, url, *args, **options):
+        calls.append((url, excluded_hosts.get()))
+        raise ValueError("stop here")
+
+    monkeypatch.setattr("jobadvaisor.api.app.add_from_url", add)
+    client(tmp_path, root).post("/postings", data={"url": OLD_ROW})
+    assert calls == [(OLD_ROW, ())]
+
+
+def test_a_redirect_to_an_excluded_host_is_not_sent():
+    sent = []
+
+    def answer(request):
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"Location": LISTED})
+
+    http = httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=True)
+    token = excluded_hosts.set(("trk.example.com",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            download_plain(JOB, http, retry=False)
+        with pytest.raises(FetchError, match="tracking host"):
+            download_plain(LISTED, http, retry=False)
+    finally:
+        excluded_hosts.reset(token)
+    assert sent == [JOB]
+
+
+def test_the_browser_refuses_an_excluded_host(closed_site):
+    token = excluded_hosts.set(("127.0.0.1",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            download_rendered(f"{closed_site.url}/open")
+    finally:
+        excluded_hosts.reset(token)
+    assert closed_site.hits == []
+
+
+def test_a_host_written_with_a_trailing_dot_is_still_excluded():
+    """Review finding: `trk.example.com.` names the same host as `trk.example.com`."""
+    assert excluded("https://trk.example.com./next?upn=x", ("trk.example.com",))
+    assert excluded("https://sub.trk.example.com./x", ("trk.example.com",))
+    assert runs_module.tracking_entry("https://trk.example.com./ls", "t", False,
+                                      ["trk.example.com"]).tracking
+
+
+def test_a_company_facts_lookup_does_not_reach_an_excluded_host():
+    """Review finding: the lookup's own client is guarded like the posting fetch."""
+    sent = []
+
+    def handler(request):
+        sent.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://trk.example.com/ls/click"})
+
+    token = excluded_hosts.set(("trk.example.com",))
+    try:
+        with pytest.raises(FetchError, match="tracking host"):
+            fetch_page("https://firma.example.com/about",
+                       httpx.Client(transport=httpx.MockTransport(handler),
+                                    follow_redirects=True))
+        with pytest.raises(FetchError, match="tracking host"):
+            fetch_page("https://trk.example.com/x",
+                       httpx.Client(transport=httpx.MockTransport(handler)))
+    finally:
+        excluded_hosts.reset(token)
+    assert sent == ["https://firma.example.com/about"]
+
+
+TRK, POSTING = "https://trk.example.com/frame", "https://jobs.example.com/stellen/1"
+
+
+@pytest.mark.parametrize(("url", "navigation", "main_frame", "action"), [
+    (TRK, True, False, "abort"),  # an iframe: a navigation request, but not the page's own
+    (TRK, False, False, "abort"),  # an image, a script, a beacon
+    (POSTING, True, False, "continue"),
+    (POSTING, False, False, "continue"),
+    (TRK, True, True, "navigate"),  # the page's own navigation: `blocked` refuses it
+    (POSTING, True, True, "navigate"),
+])
+def test_the_browser_route_aborts_every_frame_and_subresource_on_an_excluded_host(
+        url, navigation, main_frame, action):
+    """Review finding: a subframe navigation reached the excluded host."""
+    assert route_action(url, navigation, main_frame, ("trk.example.com",)) == action
+
+
+class RedirectingSite(BaseHTTPRequestHandler):
+    """A page on 127.0.0.1 whose image, frame and script fetch each redirect to `localhost` (the
+    stand-in for a listed tracking host), one image over two hops, one popup too; one more
+    image, a second popup, a WebSocket and a service worker's fetch go to `localhost` directly.
+    `hits` records each `/track-*` path that reached `localhost`. Two script POSTs redirect on
+    127.0.0.1 with 303 and 307, and two script fetches with an `Authorization` header redirect
+    to the same origin and to the `other` port; `posts` records the method, body and
+    `Authorization` value that reached each `/after-*` target."""
+
+    def do_GET(self):
+        base = f"http://127.0.0.1:{self.server.server_port}"
+        tracker = f"http://localhost:{self.server.server_port}"
+        if self.path == "/page":
+            post = '{method: "POST", body: "form-body"}'
+            auth = '{headers: {Authorization: "Bearer x"}}'
+            self._send(200, body=(
+                f'<script>fetch("{base}/auth-same", {auth}); fetch("{base}/auth-other", {auth})'
+                f'</script>'
+                f'<p>Stelle</p><img src="{tracker}/track-direct">'
+                f'<img src="{base}/r-img"><iframe src="{base}/r-frame"></iframe>'
+                f'<img src="{base}/hop-img"><script>fetch("{base}/r-fetch");'
+                f'fetch("{base}/post-303", {post}); fetch("{base}/post-307", {post});'
+                f'new WebSocket("ws://localhost:{self.server.server_port}/track-ws");'
+                f'navigator.serviceWorker.register("/sw.js"); window.open("{base}/r-popup");'
+                f'window.open("{tracker}/track-popup-direct"); fetch("{base}/slow")</script>'))
+        elif self.path == "/slow":  # the page's network-idle wait covers no popup: hold it open
+            time.sleep(1)
+            self._send(200)
+        elif self.path == "/sw.js":
+            self._send(200, body=f'fetch("{tracker}/track-sw")', type="text/javascript")
+        elif self.path == "/auth-same":
+            self._send(302, location="/after-auth-same")
+        elif self.path == "/auth-other":
+            self._send(302, location=f"http://127.0.0.1:{self.server.other}/after-auth-other")
+        elif self.path == "/hop-img":  # unlisted -> unlisted -> listed
+            self._send(302, location=f"{base}/r-hop")
+        elif self.path.startswith("/r-"):
+            self._send(302, location=f"{tracker}/track-{self.path[3:]}")
+        else:
+            if self.path.startswith("/track-") and self.headers["Host"].startswith("localhost"):
+                self.server.hits.append(self.path)
+            self._record_post("GET")
+            self._send(200)
+
+    def do_POST(self):
+        if self.path.startswith("/post-"):
+            status = int(self.path[6:])
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self._send(status, location=f"/after-{status}")
+        else:
+            self._record_post("POST")
+            self._send(200)
+
+    def _record_post(self, method):
+        if self.path.startswith("/after-"):
+            body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+            self.server.posts.append((self.path, method, body,
+                                      self.headers.get("Authorization", "")))
+
+    def _send(self, status, location=None, body="", type="text/html"):
+        self.send_response(status)
+        self.send_header("Content-Type", type)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Authorization")
+        if location:
+            self.send_header("Location", location)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(monkeypatch):
+    """Review findings: Chromium follows a subresource's server redirect without routing its
+    target, so a redirect to an excluded host reached it; a popup, a service worker and a
+    WebSocket passed no route either; a redirect keeps the browser's rules for the method and
+    for an `Authorization` header."""
+    from playwright.sync_api import BrowserType
+
+    launch = BrowserType.launch
+    # test browser only: a page fulfilled by the route counts as public, and Chromium's
+    # local-network checks would otherwise block every loopback subresource of it
+    monkeypatch.setattr(BrowserType, "launch", lambda self, **options: launch(
+        self, args=["--disable-features=LocalNetworkAccessChecks,"
+                    "BlockInsecurePrivateNetworkRequests"], **options))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)
+    other = ThreadingHTTPServer(("127.0.0.1", 0), RedirectingSite)  # another origin, not listed
+    server.hits, server.posts, server.other = [], [], other.server_port
+    other.hits, other.posts = server.hits, server.posts
+    for each in (server, other):
+        threading.Thread(target=each.serve_forever, daemon=True).start()
+    redirected = ["/track-direct", "/track-fetch", "/track-frame", "/track-hop", "/track-img",
+                  "/track-popup", "/track-popup-direct", "/track-ws"]
+    # the browser's rules: a 303 turns a POST into a GET without body, a 307 keeps both, and a
+    # redirect to another origin drops the `Authorization` header
+    posts = [("/after-303", "GET", "", ""), ("/after-307", "POST", "form-body", ""),
+             ("/after-auth-other", "GET", "", ""), ("/after-auth-same", "GET", "", "Bearer x")]
+
+    def render(hosts):
+        server.hits.clear()
+        server.posts.clear()
+        token = excluded_hosts.set(hosts)
+        try:
+            _, html = download_rendered(f"http://127.0.0.1:{server.server_port}/page")
+        finally:
+            excluded_hosts.reset(token)
+        assert "Stelle" in html
+        assert sorted(server.posts) == posts
+        return sorted(server.hits)
+
+    try:
+        assert render(()) == sorted([*redirected, "/track-sw"])  # the control: it can fail
+        # an unlisted chain is still followed; with hosts listed no service worker starts
+        assert render(("trk.example.com",)) == redirected
+        assert render(("localhost",)) == []
+    finally:
+        server.shutdown()
+        other.shutdown()
+
+
+def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
+                                                                         monkeypatch):
+    """Review finding: the run still holds the link that its normal entry fetches."""
+    release = threading.Event()
+
+    def add(intake, url, *args, **options):
+        release.wait(5)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    runs = AlertRuns(runs_module.Intake(root, None, None), SpacingClock().throttle())
+    url = "https://jobs.example.com/stellen/42"
+    run_id = runs.start([runs_module.RunEntry(url, "a", tracking=True),
+                         runs_module.RunEntry(url, "b")], source="paste")
+    try:
+        assert normalize_url(url) in runs._holding()[1]
+    finally:
+        release.set()
+    finished(runs, run_id)
+
+
+@pytest.mark.parametrize("pack", ["{not json", None])
+def test_an_unreadable_policy_pack_answers_503_at_run_start(tmp_path, root, pack):
+    """Review finding: the start reads the pack for the tracking flag, so a broken pack is a
+    documented 503 and no row is written."""
+    path = root / "policy-pack.json"
+    if pack is None:
+        path.unlink()
+    else:
+        path.write_text(pack)
+    before = (root / "unsettled-links.json").read_text() if (
+        root / "unsettled-links.json").exists() else None
+    answer = client(tmp_path, root).post("/alert-mails/runs", json={"entries": [
+        {"url": "https://trk.example.com/ls/click?upn=x", "title": "x"}]})
+    assert answer.status_code == 503
+    assert answer.json()["error"] == "policy pack unreadable"
+    after = (root / "unsettled-links.json").read_text() if (
+        root / "unsettled-links.json").exists() else None
+    assert after == before
+
+
+def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monkeypatch):
+    excluded = []
+
+    def add(intake, url, *, allow_text_duplicate=False):
+        excluded.append(excluded_hosts.get())
+        return "p1", None, None, []
+
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    runs = runs_module.AlertRuns(runs_module.Intake(root, None, None))
+    finished(runs, runs.start([runs_module.RunEntry(JOB, "Job")], source="paste"))
+    assert excluded == [("trk.example.com",)] and excluded_hosts.get() == ()

@@ -47,6 +47,7 @@ def _writes(root):
         "update_pool_settings": lambda: writer.update_pool_settings(root, PoolSettings()),
         "merge_extraction_labels": lambda: writer.merge_extraction_labels(root, {}),
         "write_login_wall_hosts": lambda: writer.write_login_wall_hosts(root, ["example.com"]),
+        "write_tracking_hosts": lambda: writer.write_tracking_hosts(root, ["example.com"]),
         "write_import_mapping": lambda: writer.write_import_mapping(root, ImportMapping()),
         "update_unsettled_links": lambda: writer.update_unsettled_links(root, lambda now: now),
     }

@@ -23,8 +23,8 @@ from jobadvaisor import mailbox_secret
 from jobadvaisor.data.models import Mailbox, MailRef
 from jobadvaisor.data.writer import mark_mails, read_mailbox, update_mailbox
 from jobadvaisor.intake import alert_mail
-from jobadvaisor.intake.alert_mail import FinderError
-from jobadvaisor.intake.alert_runs import AlertRunBusyError, AlertRuns, RunEntry
+from jobadvaisor.intake.alert_mail import FinderError, title_key
+from jobadvaisor.intake.alert_runs import AlertRunBusyError, AlertRuns, RunEntry, keep_locked
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.mailbox import (
     Candidate,
@@ -82,11 +82,12 @@ class ReadInProgressError(Exception):
 
 
 class EntryNotOfferedError(ValueError):
-    """An entry's link is not one the check offered; `url` names it."""
+    """An entry's link is not one the check offered; `url` names it. The message never does:
+    a refused link can be a tracking address with a token (ADR 0024)."""
 
     def __init__(self, url: str):
         self.url = url
-        super().__init__(f"the check did not offer {url}")
+        super().__init__("the check did not offer one of the entries")
 
 
 @dataclass
@@ -126,11 +127,13 @@ def _marked_offered(check: _Check, mail: dict, answer: dict) -> dict:
     offers: they join `check.offers`, except an `ambiguous` one, which cannot be picked and so
     offers nothing (a later mail with the same link offers it itself), and a `settled` one (a
     link the user settled by hand, `preview`), which is locked in every mail and so shows its
-    own mark instead of „also in the mail of …“. The lock is held."""
-    entries = [entry | {"offered_in": holder} if (holder := check.offers.get(
+    own mark instead of „also in the mail of …“. A locked entry without a link
+    (`resolution_error`) is neither marked nor an offer. The lock is held."""
+    entries = [entry | {"offered_in": holder} if entry["url"] and (holder := check.offers.get(
         normalize_url(entry["url"]))) else entry for entry in answer["entries"]]
     for entry in entries:  # after the first loop: a link twice in one mail is no copy of itself
-        if "offered_in" not in entry and not entry["ambiguous"] and not entry.get("settled"):
+        if ("offered_in" not in entry and entry["url"] and not entry["ambiguous"]
+                and not entry.get("settled")):
             check.offers.setdefault(normalize_url(entry["url"]), {
                 name: mail[name] for name in ("key", "sender", "subject")})
     return answer | {"entries": entries}
@@ -230,7 +233,8 @@ class MailboxChecks:
         oversized, reading, read_failed, preview}` with `preview` the finder's answer or `None`
         for an unread oversized mail. An entry of a preview carries `settled: {outcome} | null`,
         the hand outcome of its link (`alert_mail.preview`); a settled entry is no offer, so it
-        never names another mail. An entry whose link (`normalize_url`) another
+        never names another mail. A locked entry (`url` null, a `resolution_error` code) is no
+        offer either and carries no `offered_in`. An entry whose link (`normalize_url`) another
         mail of the check offers carries `offered_in: {key, sender, subject}` of that mail and
         is not selectable; the other reports hold `{folder, sender, subject, date}`
         and, for `failed`, `reason`. Never the kept parts of an oversized mail."""
@@ -336,25 +340,39 @@ class MailboxChecks:
         first, which lists its links as waiting among the unsettled links. Then every mail of
         the pick list, unread oversized ones included, counts as handled at once, whatever the
         outcomes of its links: one no model read waits, and one whose read on request failed
-        stays unmarked. A link that ends unsettled stays in the list, not with its mail. Answers
-        the run's ID, or `None` without entries. Everything runs under the lock, so a second
-        finish (a double click) is refused and an account change waits for the marks. Raises
-        `KeyError` (unknown check), `CheckNotDoneError`, `ReadInProgressError`,
-        `EntryNotOfferedError`, and with nothing marked `AlertRunBusyError` and whatever the
-        run's start raises (`DataRepositoryError` for an unreadable list of unsettled links).
-        A failing mark after the run started closes the pick list and propagates."""
+        stays unmarked. A link that ends unsettled stays in the list, not with its mail. Before
+        the run starts, the locked entries of the handled mails go into the list's `locked`
+        entries (`keep_locked`), except a title that an entry with a link of the pick list
+        carries too; a title already there is not added twice, so a refused finish can repeat.
+        Answers the run's ID, or `None` without entries. Everything runs under the lock, so a
+        second finish (a double click) is refused and an account change waits for the marks.
+        Raises `KeyError` (unknown check), `CheckNotDoneError`, `ReadInProgressError`,
+        `EntryNotOfferedError`, and with nothing marked `DataRepositoryError` (an unreadable or
+        unwritable list of unsettled links), `AlertRunBusyError` and whatever else the run's
+        start raises. A failing mark after the run started closes the pick list and
+        propagates."""
         with self._lock:
             check = self._open(check_id)
             offered = {normalize_url(entry["url"]) for mail in check.state["mails"]
-                       if mail["preview"] for entry in mail["preview"]["entries"]}
+                       if mail["preview"] for entry in mail["preview"]["entries"]
+                       if entry["url"]}  # a locked entry has no link to offer
             for entry in entries:
                 if normalize_url(entry.url) not in offered:
                     raise EntryNotOfferedError(entry.url)
-            handled, waiting = [], []
+            handled, waiting, locked = [], [], []
             for mail in check.state["mails"]:
                 if not mail["read_failed"]:
                     waits = bool(mail["preview"] and _waits(mail["preview"]))
                     (waiting if waits else handled).append(check.refs[mail["key"]])
+                    if not waits and mail["preview"]:
+                        locked += [(entry["title"], entry["resolution_error"])
+                                   for entry in mail["preview"]["entries"]
+                                   if entry.get("resolution_error")]
+            linked = {title_key(entry["title"]) for mail in check.state["mails"]
+                      if mail["preview"] for entry in mail["preview"]["entries"] if entry["url"]}
+            # first, so an unwritable list refuses the finish before anything starts or is marked
+            keep_locked(self._root, [(title, reason) for title, reason in locked
+                                     if title_key(title) not in linked])
             run_id = self._alert_runs.start(entries, source="mailbox") if entries else None
             try:
                 mark_mails(self._root, handled=handled, waiting=waiting)

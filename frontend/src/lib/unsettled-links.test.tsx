@@ -58,6 +58,15 @@ test('the badge leaves out the links settled by hand: five rows, two of them set
   expect(countOf(result.current)).toBe(3)
 })
 
+test('the badge counts each locked entry too: one open link and two without a link, count three', async () => {
+  const locked = (n: number) => ({ title: `Ohne ${n}`, reason: 'timeout', added_at: '2026-12-01T00:00:00Z' })
+  stubApi({ 'GET /unsettled-links': { body: { links: [link(1)], run_id: null, locked: [locked(1), locked(2)] } } })
+  const { result } = renderHook(() => useUnsettledLinks())
+  await waitFor(() => expect(result.current.kind).toBe('ready'))
+  expect(result.current).toMatchObject({ locked: [locked(1), locked(2)] })
+  expect(countOf(result.current)).toBe(3)
+})
+
 test('an unreadable file gives the unreadable state with the problem, and no count', async () => {
   stubApi({ 'GET /unsettled-links': { status: 503, body: { error: 'unsettled links unreadable', detail: 'unsettled-links.json: bad' } } })
   const { result } = renderHook(() => useUnsettledLinks())
