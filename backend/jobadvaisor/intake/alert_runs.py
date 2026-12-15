@@ -138,7 +138,8 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
 def keep_locked(root: Path, entries: list[tuple[str, str]]) -> None:
     """Add each `(title, reason)` of `entries`, the locked entries of handled mailbox mails, to
     the list's `locked` entries, unless an entry with the same `title_key` is already there (the
-    first of a repeated title wins). Writes nothing without a new entry. Raises like
+    first of a repeated title wins). A title is cut to `MAX_UNSETTLED_TITLE` before it is
+    compared, as it is stored. Writes nothing without a new entry. Raises like
     `update_unsettled_links`."""
     now = datetime.now(UTC)
 
@@ -146,10 +147,10 @@ def keep_locked(root: Path, entries: list[tuple[str, str]]) -> None:
         kept = list(current.locked or [])
         seen = {title_key(entry.title) for entry in kept}
         for title, reason in entries:
-            if title_key(title) not in seen:
-                seen.add(title_key(title))
-                kept.append(LockedEntry(title=title[:MAX_UNSETTLED_TITLE], reason=reason,
-                                        added_at=now))
+            stored = title[:MAX_UNSETTLED_TITLE]  # compared as stored, so a retry adds no twin
+            if title_key(stored) not in seen:
+                seen.add(title_key(stored))
+                kept.append(LockedEntry(title=stored, reason=reason, added_at=now))
         return current.model_copy(update={"locked": kept or None})
     if entries:
         update_unsettled_links(root, change)

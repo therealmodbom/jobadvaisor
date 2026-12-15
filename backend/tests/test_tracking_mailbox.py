@@ -33,10 +33,11 @@ from test_triage_graph import POLICY_PACK
 
 import jobadvaisor.intake.alert_runs as runs_module
 from jobadvaisor.data.loader import DataRepositoryError
+from jobadvaisor.data.models import MAX_UNSETTLED_TITLE
 from jobadvaisor.data.writer import read_unsettled_links
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import clean_link
-from jobadvaisor.intake.alert_runs import AlertRuns, RunEntry
+from jobadvaisor.intake.alert_runs import AlertRuns, RunEntry, keep_locked
 from jobadvaisor.intake.mailbox_checks import EntryNotOfferedError, MailboxChecks
 from jobadvaisor.intake.postings import Intake, PostingNotFoundError
 from jobadvaisor.tools.guard import ContentGuard
@@ -135,6 +136,16 @@ def test_a_finished_pick_list_keeps_a_locked_entry_once_by_title(daten_fails, ro
     again = checks(root)  # a later check that locks Daten again adds no second row
     again.finish(done(again)["check_id"], [])
     assert [row.title for row in read_unsettled_links(root).locked] == [DATEN]
+
+
+def test_a_title_over_the_stored_length_is_kept_once_across_finishes(root):
+    """A title is compared as it is stored (cut to `MAX_UNSETTLED_TITLE`), so a repeated
+    finish adds no second row."""
+    long = "Senior Engineer " * 30
+    keep_locked(root, [(long, "timeout")])
+    keep_locked(root, [(long, "timeout"), (long[:MAX_UNSETTLED_TITLE] + " anders", "timeout")])
+    assert [row.title for row in read_unsettled_links(root).locked] == [
+        long[:MAX_UNSETTLED_TITLE]]
 
 
 def test_an_unwritable_list_refuses_the_finish_and_loses_no_locked_entry(daten_fails, root):

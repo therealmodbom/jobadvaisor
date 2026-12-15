@@ -15,7 +15,7 @@ import { dayLabel, daysBefore, whenLabel } from '@/lib/german'
 import { mailboxReason, oversizedFailure } from '@/lib/mailbox'
 import { useMailbox } from '@/lib/mailbox-check'
 import { SETTINGS_HASH } from '@/lib/sections'
-import { isUnreadable } from '@/lib/unsettled-links'
+import { isUnreadable, notifyUnsettledLinks } from '@/lib/unsettled-links'
 import { cn, without } from '@/lib/utils'
 
 const MAILBOX_SECTION = `${SETTINGS_HASH}/postfach`
@@ -116,6 +116,7 @@ export function MailboxView({ active, onText, onPdf }: { active: boolean; onText
         method: 'POST', json: { entries: runEntries(entries) },
       })
       box.dismiss()
+      notifyUnsettledLinks()  // the finish may have kept locked entries, also without a run
       if (id) run.attach(id, runEntries(entries))
       else setFlash('Nichts hinzugefügt. Die Mails der Prüfung werden nicht noch einmal angeboten.')
     } catch (error) {
