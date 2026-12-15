@@ -1013,7 +1013,7 @@ When „Postfach prüfen“ is refused because an alert run computes, the view S
 - **THEN** the view shows that run's progress, and says that the check can start once it has ended
 
 ### Requirement: Note on handled mails below the pick list
-Below the mailbox pick list, the view SHALL say that every mail of the pick list counts as handled once its entries are being added, that a mail from which nothing is added counts as handled at once, and that a link that a run could not read is kept under „Offene Links“ instead of bringing its mail back. The note SHALL say that locked entries without links are not kept there.
+Below the mailbox pick list, the view SHALL say that every mail of the pick list counts as handled once its entries are being added, that a mail from which nothing is added counts as handled at once, and that a link that a run could not read is kept under „Offene Links“ instead of bringing its mail back. The note SHALL say that locked entries without links stay there by their title, so the user can paste their text.
 
 #### Scenario: Note below the pick list
 - **WHEN** a check ends with a pick list
@@ -1021,7 +1021,7 @@ Below the mailbox pick list, the view SHALL say that every mail of the pick list
 
 #### Scenario: Locked entry in a finished pick list
 - **WHEN** an entry has no link after a resolution failure
-- **THEN** the note says the entry is not kept in „Offene Links“
+- **THEN** the note says the entry stays in „Offene Links“ by its title
 
 ### Requirement: Run row attempts collapsed
 The attempts of a closed or failed run row SHALL sit behind a collapsed control „Details: n Versuche“ („Details: 1 Versuch“ for one), collapsed by default for every row, keyboard-operable and announcing whether it is expanded. The outcome, title, link, the explanation of the outcome and the row's buttons SHALL stay visible outside it.
@@ -1187,7 +1187,7 @@ The tab „Offene Links“ SHALL have its own address, so a reload and the link 
 - **THEN** the tab says that the list cannot be read and names the file, and no badge shows
 
 ### Requirement: Count of unsettled links
-The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and the hand-settled ones. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
+The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and the hand-settled ones, and every locked entry. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
 
 #### Scenario: Open links after a run
 - **WHEN** a run has ended with 12 links unsettled and the list was empty before
@@ -1211,6 +1211,10 @@ The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen
 
 #### Scenario: Settled links not counted
 - **WHEN** the list holds five links and the user settles two of them by hand
+- **THEN** both badges show 3
+
+#### Scenario: Locked entries counted
+- **WHEN** the list holds one open link and two locked entries
 - **THEN** both badges show 3
 
 ### Requirement: Remove an unsettled link
@@ -1513,6 +1517,24 @@ Both pick lists SHALL show a failed resolution with its title, „Kein Stellenli
 #### Scenario: No redirect
 - **WHEN** the tracking service returns no redirect
 - **THEN** the row says „Der Link leitet nicht weiter.“ and offers text entry only
+
+### Requirement: Locked entries in „Offene Links“
+„Offene Links“ SHALL list the locked entries below the open links in a section „Ohne Link (n)“, newest first. Each row SHALL show „Kein Stellenlink“, the title, the German reason, „Postfach · offen seit <date>“, „Text einfügen“ and „Entfernen“. A row SHALL show no link and SHALL offer no retry, no hand outcome and no long-failing hint. The head's link count and „Alle erneut versuchen“ SHALL leave the locked entries out.
+
+#### Scenario: Locked entry shown
+- **WHEN** the list holds one open link and two locked entries
+- **THEN** the section „Ohne Link (2)“ lists both without a link, and „Alle erneut versuchen (1)“ sends the open link only
+
+### Requirement: Actions on a locked entry
+„Text einfügen“ of a locked entry SHALL open the text source. „Entfernen“ SHALL remove the entry at once, announce it and move the focus to the next locked entry's „Entfernen“, else to the heading.
+
+#### Scenario: Paste the text of a locked entry
+- **WHEN** the user chooses „Text einfügen“ on a locked entry
+- **THEN** the intake view shows the text source
+
+#### Scenario: Remove a locked entry
+- **WHEN** the user removes the first of two locked entries
+- **THEN** the section counts one, the view announces the removal, and the focus is on the remaining entry's „Entfernen“
 
 ### Requirement: Refused tracking submission in a run
 The run view SHALL show a refused direct tracking submission with its fixed failure reason and without a link.

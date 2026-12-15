@@ -47,7 +47,7 @@ A non-null `resolution_error` flags a locked row. The entry carries `url: null`,
 
 The preview skips URL lookups for failures. Both `_marked_offered` passes and `MailboxChecks.finish` skip them before normalization. The UI skips link rendering and selection for failures and uses row positions to distinguish them. Successful entries feed existing duplicate, settlement, login-wall, offer, run and unsettled-link logic unchanged.
 
-The mailbox marks a mail handled after the pick list finishes even if a resolution failed. The pick list explains that locked entries are not kept in „Offene Links“. The next check reads an unhandled mail again if the user leaves the pick list unfinished. The user can also paste text.
+The mailbox marks a mail handled after the pick list finishes even if a resolution failed. Before that, `MailboxChecks.finish` writes each locked entry of a handled mail to the optional `locked` list of `unsettled-links.json` (`keep_locked`): title, reason code and time, never an address. It skips a title that an entry with a link of the same pick list carries, keeps one entry per `title_key`, and writes before the run starts, so an unwritable list refuses the finish with nothing marked. The field stays absent while empty, so an older app still reads the file. „Offene Links“ lists the entries under „Ohne Link (n)“ with „Text einfügen“ and „Entfernen“ (`DELETE /unsettled-links/locked`), and the badges count them. A pasted mail keeps no locked entry: the user holds that mail in the text field. The next check reads an unhandled mail again if the user leaves the pick list unfinished.
 
 ### Runs
 

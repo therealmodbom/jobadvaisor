@@ -568,9 +568,27 @@ class UnsettledLink(Entity):
     settled: UnsettledOutcome | None = None
 
 
+ResolutionError = Literal["timeout", "request_failed", "no_redirect", "too_many_redirects",
+                          "invalid_target", "not_posting"]
+"""Why a tracking link led to no posting (`alert_mail` → the header read)."""
+
+
+class LockedEntry(Entity):
+    """A posting of a handled mailbox mail whose tracking link led to no posting: its `title`,
+    the `reason` it failed and when it was `added_at`. It has no link: the app never keeps a
+    tracking link."""
+
+    title: str = Field(min_length=1, max_length=MAX_UNSETTLED_TITLE)
+    reason: ResolutionError
+    added_at: AwareDatetime
+
+
 class UnsettledLinks(Entity):
-    """`unsettled-links.json`: the links alert runs could not settle, one row per link. A
-    missing file means an empty list. Holds no sender, subject or mail text."""
+    """`unsettled-links.json`: the links alert runs could not settle, one row per link, and the
+    `locked` entries without a link, one per title (`None` when there is none, so a file
+    without one stays readable by an app that predates the field). A missing file means an
+    empty list. Holds no sender, subject or mail text."""
 
     schema_version: SchemaVersion
     links: list[UnsettledLink] = []
+    locked: list[LockedEntry] | None = None

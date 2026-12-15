@@ -23,8 +23,8 @@ from jobadvaisor import mailbox_secret
 from jobadvaisor.data.models import Mailbox, MailRef
 from jobadvaisor.data.writer import mark_mails, read_mailbox, update_mailbox
 from jobadvaisor.intake import alert_mail
-from jobadvaisor.intake.alert_mail import FinderError
-from jobadvaisor.intake.alert_runs import AlertRunBusyError, AlertRuns, RunEntry
+from jobadvaisor.intake.alert_mail import FinderError, title_key
+from jobadvaisor.intake.alert_runs import AlertRunBusyError, AlertRuns, RunEntry, keep_locked
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.mailbox import (
     Candidate,
@@ -340,13 +340,17 @@ class MailboxChecks:
         first, which lists its links as waiting among the unsettled links. Then every mail of
         the pick list, unread oversized ones included, counts as handled at once, whatever the
         outcomes of its links: one no model read waits, and one whose read on request failed
-        stays unmarked. A link that ends unsettled stays in the list, not with its mail. Answers
-        the run's ID, or `None` without entries. Everything runs under the lock, so a second
-        finish (a double click) is refused and an account change waits for the marks. Raises
-        `KeyError` (unknown check), `CheckNotDoneError`, `ReadInProgressError`,
-        `EntryNotOfferedError`, and with nothing marked `AlertRunBusyError` and whatever the
-        run's start raises (`DataRepositoryError` for an unreadable list of unsettled links).
-        A failing mark after the run started closes the pick list and propagates."""
+        stays unmarked. A link that ends unsettled stays in the list, not with its mail. Before
+        the run starts, the locked entries of the handled mails go into the list's `locked`
+        entries (`keep_locked`), except a title that an entry with a link of the pick list
+        carries too; a title already there is not added twice, so a refused finish can repeat.
+        Answers the run's ID, or `None` without entries. Everything runs under the lock, so a
+        second finish (a double click) is refused and an account change waits for the marks.
+        Raises `KeyError` (unknown check), `CheckNotDoneError`, `ReadInProgressError`,
+        `EntryNotOfferedError`, and with nothing marked `DataRepositoryError` (an unreadable or
+        unwritable list of unsettled links), `AlertRunBusyError` and whatever else the run's
+        start raises. A failing mark after the run started closes the pick list and
+        propagates."""
         with self._lock:
             check = self._open(check_id)
             offered = {normalize_url(entry["url"]) for mail in check.state["mails"]
@@ -355,11 +359,20 @@ class MailboxChecks:
             for entry in entries:
                 if normalize_url(entry.url) not in offered:
                     raise EntryNotOfferedError(entry.url)
-            handled, waiting = [], []
+            handled, waiting, locked = [], [], []
             for mail in check.state["mails"]:
                 if not mail["read_failed"]:
                     waits = bool(mail["preview"] and _waits(mail["preview"]))
                     (waiting if waits else handled).append(check.refs[mail["key"]])
+                    if not waits and mail["preview"]:
+                        locked += [(entry["title"], entry["resolution_error"])
+                                   for entry in mail["preview"]["entries"]
+                                   if entry.get("resolution_error")]
+            linked = {title_key(entry["title"]) for mail in check.state["mails"]
+                      if mail["preview"] for entry in mail["preview"]["entries"] if entry["url"]}
+            # first, so an unwritable list refuses the finish before anything starts or is marked
+            keep_locked(self._root, [(title, reason) for title, reason in locked
+                                     if title_key(title) not in linked])
             run_id = self._alert_runs.start(entries, source="mailbox") if entries else None
             try:
                 mark_mails(self._root, handled=handled, waiting=waiting)

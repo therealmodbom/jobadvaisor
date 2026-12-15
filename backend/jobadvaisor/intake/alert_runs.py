@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
+from pathlib import Path
 from typing import Literal
 
 from pydantic import ValidationError
@@ -23,13 +24,14 @@ from pydantic import ValidationError
 from jobadvaisor.data.models import (
     MAX_UNSETTLED_REASON,
     MAX_UNSETTLED_TITLE,
+    LockedEntry,
     UnsettledAttempt,
     UnsettledLink,
     UnsettledLinks,
     UnsettledOutcome,
 )
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
-from jobadvaisor.intake.alert_mail import clean_link
+from jobadvaisor.intake.alert_mail import clean_link, title_key
 from jobadvaisor.intake.company_facts import HOST_SPACING_SECONDS, Throttle
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import (
@@ -131,6 +133,33 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
         return {"state": "stored", "posting_id": posting_id}
     return {"state": "duplicate", "posting_id": posting_id, "duplicate_by": duplicate.reason,
             "similarity": duplicate.similarity}
+
+
+def keep_locked(root: Path, entries: list[tuple[str, str]]) -> None:
+    """Add each `(title, reason)` of `entries`, the locked entries of handled mailbox mails, to
+    the list's `locked` entries, unless an entry with the same `title_key` is already there (the
+    first of a repeated title wins). Writes nothing without a new entry. Raises like
+    `update_unsettled_links`."""
+    now = datetime.now(UTC)
+
+    def change(current: UnsettledLinks) -> UnsettledLinks:
+        kept = list(current.locked or [])
+        seen = {title_key(entry.title) for entry in kept}
+        for title, reason in entries:
+            if title_key(title) not in seen:
+                seen.add(title_key(title))
+                kept.append(LockedEntry(title=title[:MAX_UNSETTLED_TITLE], reason=reason,
+                                        added_at=now))
+        return current.model_copy(update={"locked": kept or None})
+    if entries:
+        update_unsettled_links(root, change)
+
+
+def _locked(links: UnsettledLinks) -> list[dict]:
+    """The locked entries of `links` as the API serves them, `{title, reason, added_at}`,
+    newest first."""
+    return [entry.model_dump(mode="json") for entry in
+            sorted(links.locked or [], key=lambda entry: entry.added_at, reverse=True)]
 
 
 def _rows(links: UnsettledLinks) -> dict[str, UnsettledLink]:
@@ -328,7 +357,20 @@ class AlertRuns:
             if row.state == "waiting":
                 shown |= {"in_run": True} if key in held else {"state": "not_reached"}
             answer.append(shown)
-        return {"links": answer, "run_id": run_id}
+        return {"links": answer, "run_id": run_id, "locked": _locked(links)}
+
+    def remove_locked(self, title: str) -> list[dict]:
+        """Drop the locked entry of `title` (compared by `title_key`) in one change and answer
+        the rest as `unsettled` serves them. Raises `KeyError` without one and
+        `DataRepositoryError` for an unreadable, invalid or unwritable file."""
+        key = title_key(title)
+
+        def change(current: UnsettledLinks) -> UnsettledLinks:
+            rest = [entry for entry in current.locked or [] if title_key(entry.title) != key]
+            if len(rest) == len(current.locked or []):
+                raise KeyError(title)
+            return current.model_copy(update={"locked": rest or None})
+        return _locked(update_unsettled_links(self._root, change))
 
     def remove(self, url: str) -> None:
         """Drop the row of `url` (compared by `normalize_url`) from the list in one change.

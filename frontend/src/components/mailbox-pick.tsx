@@ -301,8 +301,8 @@ export function MailboxPickList({ check, reading, failures, finishing, finishFai
       <p className="text-sm text-muted-foreground">
         Die Anzeigen werden nacheinander abgerufen. Jede Mail dieser Liste gilt als gelesen, sobald ihre Anzeigen
         hinzugefügt werden; eine Mail, aus der du nichts hinzufügst, sofort. Links, die nicht gelesen werden können,
-        landen unter „Offene Links“ und bringen ihre Mail nicht zurück. Einträge ohne Stellenlink werden nicht unter
-        „Offene Links“ aufbewahrt.
+        landen unter „Offene Links“ und bringen ihre Mail nicht zurück. Einträge ohne Stellenlink bleiben mit ihrem
+        Titel unter „Offene Links“, damit du ihren Text einfügen kannst.
       </p>
     </section>
   )

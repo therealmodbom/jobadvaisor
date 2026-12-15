@@ -1,17 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Ban, CalendarX, ChevronDown, CircleAlert, CirclePause, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
+import { Ban, CalendarX, ChevronDown, CircleAlert, CirclePause, ClipboardPaste, Clock, Flag, RotateCw, Trash2, Undo2, Unlink } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { api, ApiError, type HandOutcome } from '@/api'
 import { Notice, StartFailed, UNREADABLE_LIST_FILE } from '@/components/alert-pick'
 import { AlertRunView, AttemptDetails } from '@/components/alert-run'
-import { OriginalLink } from '@/components/posting'
+import { Badge, OriginalLink } from '@/components/posting'
 import { ErrorWithRetry, Loading } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { WhyDisabled } from '@/components/why'
-import { PANEL, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
+import { PANEL, resolutionReason, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { whenLabel } from '@/lib/german'
-import { daysInList, HAND_WORDS, isLongFailing, isUnreadable, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
+import { daysInList, HAND_WORDS, isLongFailing, isUnreadable, type LockedEntry, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 /** The outcome word of a row, its tone and icon. Capitalised like every outcome word of the list;
@@ -76,7 +76,11 @@ const BUSY_REASON = 'Gerade rechnet ein Lauf. Danach kannst du die Links erneut 
  * array. The head adds „, n davon zum Entscheiden“ (a single open link: „, zum Entscheiden“). A
  * long-failing link is a hint only: nothing about its retry or removal changes. `onText` and
  * `onPdf` switch the intake view to the other sources, for an entry of the retry run that could
- * not be read. */
+ * not be read.
+ *
+ * The section „Ohne Link (n)“ below the open links lists the locked entries (`state.locked`), one
+ * `LockedRow` each with „Text einfügen“ (`onText`) and „Entfernen“; they take no retry, no hand
+ * outcome and no long-failing hint, and the head's link count leaves them out. */
 export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledState; onText: () => void; onPdf: () => void }) {
   const run = useAlertRun(retryRuns)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -104,6 +108,17 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
     const next = goal.next ? buttons.current.get(`${goal.button}:${goal.next}`) : undefined
     if (next && !next.disabled) next.focus()
     else if (goal.fallback === 'summary' && summaryRef.current) summaryRef.current.focus()
+    else headingRef.current?.focus()
+  }, [state])
+
+  /** The locked entry just removed and the one whose „Entfernen“ takes the focus once it is gone. */
+  const lockedFocus = useRef<{ gone: string; next: string | null } | null>(null)
+  useEffect(() => {
+    const goal = lockedFocus.current
+    if (!goal || state.kind !== 'ready' || state.locked.some((entry) => entry.title === goal.gone)) return
+    lockedFocus.current = null
+    const next = goal.next ? buttons.current.get(`locked:${goal.next}`) : undefined
+    if (next) next.focus()
     else headingRef.current?.focus()
   }, [state])
 
@@ -191,6 +206,28 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
       `„${link.title || link.url}“ ist wieder offen.`, { inRun: failed, failed })
   }
 
+  /** Removes the locked `entry` at `index` at once (no posting or mail changes) and announces it;
+   * the focus goes to the next locked entry's „Entfernen“, else the heading. A 404 counts as done,
+   * any other failure is a problem and the focus stays. The list is read again either way. */
+  async function removeLocked(entry: LockedEntry, index: number) {
+    setProblem('')
+    const locked = state.kind === 'ready' ? state.locked : []
+    const next = locked[index + 1] ?? locked[index - 1]
+    try {
+      await api('/unsettled-links/locked', { method: 'DELETE', json: { title: entry.title } })
+      setAnnounce(`„${entry.title}“ entfernt.`)
+      lockedFocus.current = { gone: entry.title, next: next?.title ?? null }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        setAnnounce(`„${entry.title}“ ist nicht mehr in der Liste.`)
+        lockedFocus.current = { gone: entry.title, next: next?.title ?? null }
+      } else {
+        setProblem(isUnreadable(error) ? UNREADABLE_LIST_FILE : 'Entfernen hat nicht geklappt. Versuch es noch einmal.')
+      }
+    }
+    notifyUnsettledLinks()
+  }
+
   /** Opens the section „Von dir erledigt“, scrolls to it and focuses its summary. It is a button
    * and not an anchor: the app routes by the hash, so an in-page anchor would change the route. */
   const showSettled = () => {
@@ -223,7 +260,9 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
           </h2>
           <p className="mt-0.5 text-[15px] text-muted-foreground">
             {open.length === 0
-              ? settled.length > 0
+              ? state.locked.length > 0
+                ? 'Darunter stehen Stellen aus Mails, die keinen Stellenlink haben.'
+                : settled.length > 0
                 ? 'Die übrigen Links hast du selbst erledigt.'
                 : 'Jeder Link der letzten Läufe wurde gespeichert, war schon da oder ist geschlossen.'
               : 'Diese Links konnte ein Lauf nicht klären. Ihre Mails gelten als gelesen, die Links warten hier. Versuche sie erneut, oder entferne einen, wenn du ihn nicht mehr brauchst.'}
@@ -250,6 +289,21 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
                      onRemove={() => void remove(link, index)} onSettle={(outcome) => void settle(link, index, outcome)} />
           ))}
         </ul>
+      )}
+      {state.locked.length > 0 && (
+        <section aria-labelledby="locked-title" className="flex flex-col gap-2.5">
+          <h3 id="locked-title" className="text-[17px] font-bold">{`Ohne Link (${state.locked.length})`}</h3>
+          <p className="text-[15px] text-muted-foreground">
+            Diese Stellen standen in einer Mail aus dem Postfach, ihr Link führte aber zu keiner Stellenanzeige. Such die
+            Stelle in der Mail oder beim Anbieter und füge ihren Text ein, oder entferne sie.
+          </p>
+          <ul aria-label="Ohne Link" className="flex flex-col gap-2.5">
+            {state.locked.map((entry, index) => (
+              <LockedRow key={entry.title} entry={entry} removeRef={buttonRef(`locked:${entry.title}`)} onText={onText}
+                         onRemove={() => void removeLocked(entry, index)} />
+            ))}
+          </ul>
+        </section>
       )}
       {settled.length > 0 && (
         <details ref={detailsRef} className="flex flex-col gap-2.5">
@@ -395,6 +449,36 @@ function SettleMenu({ buttonRef, disabled, describedBy, onChoose }: {
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+  )
+}
+
+/** One locked entry: the badge „Kein Stellenlink“, its title, the German reason, the meta line
+ * („Postfach · offen seit …“), „Text einfügen“ (`onText`, the text source) and „Entfernen“
+ * (`onRemove`); `removeRef` hands that button to the list, for the focus move. No link, no retry:
+ * the app kept no address to fetch. */
+function LockedRow({ entry, removeRef, onText, onRemove }: {
+  entry: LockedEntry
+  removeRef: (button: HTMLButtonElement | null) => void
+  onText: () => void
+  onRemove: () => void
+}) {
+  return (
+    <li className={cn(ROW, 'max-sm:flex-col')}>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <Badge className="self-start bg-muted text-foreground">Kein Stellenlink</Badge>
+        <span className="font-bold">{entry.title}</span>
+        <span className="text-[15px]">{resolutionReason(entry.reason)}</span>
+        <span className="text-sm text-muted-foreground">{`Postfach · offen seit ${whenLabel(entry.added_at)}`}</span>
+      </div>
+      <div className={cn(COLUMN, 'max-sm:w-full')}>
+        <Button type="button" size="sm" variant="outline" onClick={onText} className={STACKED}>
+          <ClipboardPaste className="size-4" aria-hidden="true" />Text einfügen
+        </Button>
+        <Button type="button" size="sm" variant="outline" ref={removeRef} onClick={onRemove} className={STACKED}>
+          <Trash2 className="size-4" aria-hidden="true" />Entfernen
+        </Button>
+      </div>
+    </li>
   )
 }
 

@@ -32,6 +32,7 @@ from test_tracking_links import (
 from test_triage_graph import POLICY_PACK
 
 import jobadvaisor.intake.alert_runs as runs_module
+from jobadvaisor.data.loader import DataRepositoryError
 from jobadvaisor.data.writer import read_unsettled_links
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import clean_link
@@ -101,6 +102,50 @@ def test_a_finished_pick_list_with_a_locked_entry_marks_its_mails_handled(tracke
     made.finish(check_id, [RunEntry(TARGET_TECHNIK, TECHNIK), RunEntry(TARGET_DATEN, DATEN)])
     assert runs.started == [[RunEntry(TARGET_TECHNIK, TECHNIK), RunEntry(TARGET_DATEN, DATEN)]]
     assert handled(root) == {1, 2}
+
+
+def test_a_locked_title_resolved_in_another_mail_is_not_kept(tracker, root):
+    """posting-intake → Scenario: Locked entry offered elsewhere. Mail 2's Daten is locked, but
+    mail 1 offers it."""
+    made = checks(root)
+    made.finish(done(made)["check_id"], [RunEntry(TARGET_TECHNIK, TECHNIK)])
+    assert read_unsettled_links(root).locked is None
+
+
+@pytest.fixture
+def daten_fails(monkeypatch):
+    """Daten's tracking link fails in both mails: once by status, once by timeout."""
+    made = Tracker({trk(2): (302, TARGET_TECHNIK + PRIVATE),
+                    trk(2).replace("TOKEN-", "TOKEN-B"): (302, TARGET_TECHNIK + "?sso=OTHER"),
+                    trk(90): (500, None),
+                    trk(90).replace("TOKEN-", "TOKEN-B"): httpx.ReadTimeout("slow")})
+    monkeypatch.setattr(alert_mail, "tracking_transport", lambda: httpx.MockTransport(made))
+
+
+def test_a_finished_pick_list_keeps_a_locked_entry_once_by_title(daten_fails, root):
+    """posting-intake → Scenario: Locked entries. Both mails hold Daten locked: one row, with
+    the first mail's reason, and no part of a tracking link in the file."""
+    runs = StubRuns()
+    made = checks(root, runs)
+    made.finish(done(made)["check_id"], [])
+    assert runs.started == [] and handled(root) == {1, 2}
+    [row] = read_unsettled_links(root).locked
+    assert (row.title, row.reason) == (DATEN, "request_failed")
+    assert "TOKEN" not in (root / "unsettled-links.json").read_text()
+    again = checks(root)  # a later check that locks Daten again adds no second row
+    again.finish(done(again)["check_id"], [])
+    assert [row.title for row in read_unsettled_links(root).locked] == [DATEN]
+
+
+def test_an_unwritable_list_refuses_the_finish_and_loses_no_locked_entry(daten_fails, root):
+    """posting-intake → Scenario: Locked entry list cannot be written."""
+    (root / "unsettled-links.json").write_text("{")
+    runs = StubRuns()
+    made = checks(root, runs)
+    check_id = done(made)["check_id"]
+    with pytest.raises(DataRepositoryError):
+        made.finish(check_id, [RunEntry(TARGET_TECHNIK, TECHNIK)])
+    assert runs.started == [] and handled(root) == set()
 
 
 def test_a_tracking_address_is_not_offered(tracker, root):

@@ -131,8 +131,8 @@ A mail SHALL count as handled as soon as the finder has read it and returned no 
 - **THEN** the mails of that pick list count as handled, and the links the run did not reach are in the list of unsettled links as not reached
 
 #### Scenario: Locked entries
-- **WHEN** a user finishes a pick list containing a locked entry for any resolution failure
-- **THEN** the mail counts as handled and the entry is not added to the unsettled links list
+- **WHEN** a user finishes a mailbox pick list containing a locked entry for any resolution failure
+- **THEN** the mail counts as handled, and the entry's title is in the list of unsettled links as a locked entry without a link
 
 ## ADDED Requirements
 
@@ -170,6 +170,28 @@ The preview SHALL return a locked entry with a reason and no URL for transport e
 #### Scenario: Sign-in
 - **WHEN** a redirect leads to a sign-in page
 - **THEN** the preview retains the title and reports that the destination is not a posting
+
+### Requirement: Locked entries kept without a link
+The mailbox SHALL keep each locked entry of a handled mail in the list of unsettled links when its pick list is finished. A locked entry SHALL hold the title, the resolution failure and the time it was kept, and no part of the tracking link. The mailbox SHALL keep one locked entry per title, compared case-folded with collapsed whitespace, and SHALL skip a title that an entry with a link in the same pick list carries. The finish SHALL write the locked entries before the run starts and before any mail counts as handled.
+
+#### Scenario: Locked entry offered elsewhere
+- **WHEN** one mail of a pick list holds a posting as a locked entry and another mail offers the same title with a link
+- **THEN** the finish keeps no locked entry for that title
+
+#### Scenario: Locked entry list cannot be written
+- **WHEN** a pick list with a locked entry is finished and the list of unsettled links cannot be written
+- **THEN** the finish is refused, no run starts, and no mail counts as handled
+
+### Requirement: Locked entries served and removed
+The API SHALL serve the locked entries with the list of unsettled links and SHALL remove one by its title, compared as the mailbox compares titles. A removal SHALL change no posting and no mail mark.
+
+#### Scenario: Locked entry listed
+- **WHEN** the list holds two locked entries
+- **THEN** the list serves both, newest first, each with its title, reason and time
+
+#### Scenario: Remove a locked entry
+- **WHEN** the user removes a locked entry
+- **THEN** the list no longer holds it, and a second removal of the same title answers that it is not found
 
 ### Requirement: Tracking hosts excluded from alert runs
 An alert run SHALL refuse requests to listed tracking hosts. An otherwise runnable entry on such a host SHALL end failed with a reason before any fetch, including a direct submission or retry.

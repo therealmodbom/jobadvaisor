@@ -1,6 +1,42 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "LockedEntry": {
+      "additionalProperties": false,
+      "description": "A posting of a handled mailbox mail whose tracking link led to no posting: its `title`,\nthe `reason` it failed and when it was `added_at`. It has no link: the app never keeps a\ntracking link.",
+      "properties": {
+        "title": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "timeout",
+            "request_failed",
+            "no_redirect",
+            "too_many_redirects",
+            "invalid_target",
+            "not_posting"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "added_at": {
+          "format": "date-time",
+          "title": "Added At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "reason",
+        "added_at"
+      ],
+      "title": "LockedEntry",
+      "type": "object"
+    },
     "UnsettledAttempt": {
       "additionalProperties": false,
       "description": "One ladder attempt of a link's last try: its `step` and `outcome` only, never the\naddress it fetched (a redirect hop may carry a tracking token).",
@@ -147,7 +183,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`unsettled-links.json`: the links alert runs could not settle, one row per link. A\nmissing file means an empty list. Holds no sender, subject or mail text.",
+  "description": "`unsettled-links.json`: the links alert runs could not settle, one row per link, and the\n`locked` entries without a link, one per title (`None` when there is none, so a file\nwithout one stays readable by an app that predates the field). A missing file means an\nempty list. Holds no sender, subject or mail text.",
   "properties": {
     "schema_version": {
       "const": "1",
@@ -161,6 +197,21 @@
       },
       "title": "Links",
       "type": "array"
+    },
+    "locked": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/LockedEntry"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Locked"
     }
   },
   "required": [

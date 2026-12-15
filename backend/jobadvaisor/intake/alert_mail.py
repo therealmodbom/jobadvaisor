@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import get_args
 from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
@@ -23,6 +24,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from jobadvaisor.data.loader import DataRepositoryError
+from jobadvaisor.data.models import ResolutionError
 from jobadvaisor.intake.bundesagentur import reference_number
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import MAX_REDIRECTS, USER_AGENT, host_matches
@@ -320,14 +322,14 @@ def _model_path(items: list[str | Link], model, guard, hosts: dict[str, int],
     placed: list[tuple[int, Entry]] = []
     for url, picked in groups.items():
         titles = list(dict.fromkeys(title for _, title in picked))
-        distinct = {_title_key(title) for title in titles}
+        distinct = {title_key(title) for title in titles}
         for title in (titles[:1] if len(distinct) == 1 else titles):
             placed.append((next(n for n, t in picked if t == title),
                            Entry(url, title, ambiguous=len(distinct) > 1)))
-    seen = {_title_key(entry.title) for _, entry in placed}
+    seen = {title_key(entry.title) for _, entry in placed}
     for n, entry in failed:  # a title that has a link, or failed before, is no second posting
-        if _title_key(entry.title) not in seen:
-            seen.add(_title_key(entry.title))
+        if title_key(entry.title) not in seen:
+            seen.add(title_key(entry.title))
             placed.append((n, entry))
     entries = [entry for _, entry in sorted(placed, key=lambda item: item[0])]
     cut = len(numbered) < sum(isinstance(i, Link) and not dropped(i) for i in items)
@@ -335,14 +337,15 @@ def _model_path(items: list[str | Link], model, guard, hosts: dict[str, int],
                  truncated=len(entries) > MAX_ENTRIES or cut)
 
 
-def _title_key(title: str) -> str:
+def title_key(title: str) -> str:
+    """`title` case-folded with its whitespace collapsed: two titles name the same posting when
+    their keys are equal."""
     return " ".join(title.casefold().split())
 
 
 # --- the header read of a tracking link (design.md → Request boundary, Entry contract) ---------
 
-RESOLUTION_ERRORS = ("timeout", "request_failed", "no_redirect", "too_many_redirects",
-                     "invalid_target", "not_posting")
+RESOLUTION_ERRORS = get_args(ResolutionError)
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 TRACKING_TIMEOUT = httpx.Timeout(5.0)  # per phase: the read needs headers only
 # Path segments (decoded, case-folded) of a sign-in or account page: such a destination is no

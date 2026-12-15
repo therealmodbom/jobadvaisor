@@ -467,9 +467,9 @@ test('a mail with a locked entry only has a disabled head checkbox', async () =>
   expect(within(mailItemOf('Neue Stellen m1')).getByText('0 von 0 ausgewählt')).toBeVisible()
 })
 
-test('the note below the pick list says that entries without a link are not kept in „Offene Links“', async () => {
+test('the note below the pick list says that entries without a link are kept in „Offene Links“ by their title', async () => {
   await openPicks(withLocked('timeout'))
-  expect(screen.getByText(/Einträge ohne Stellenlink werden nicht unter „Offene Links“ aufbewahrt/)).toBeVisible()
+  expect(screen.getByText(/Einträge ohne Stellenlink bleiben mit ihrem Titel unter „Offene Links“, damit du ihren Text einfügen kannst/)).toBeVisible()
 })
 
 test('an entry another mail of the list offers names that mail, cannot be picked and is not counted', async () => {

@@ -180,6 +180,14 @@ class UnsettledLinkBody(BaseModel):
     url: StrictStr = Field(min_length=1)
 
 
+class LockedEntryBody(BaseModel):
+    """`DELETE /unsettled-links/locked` body: the `title` of the locked entry to remove."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: StrictStr = Field(min_length=1)
+
+
 class SettleBody(BaseModel):
     """`PATCH /unsettled-links` body: the `url` of the row and its hand `outcome`, `closed` or
     `unreachable`, or `null` to undo it. `outcome` has no default, so a body without it is
@@ -920,9 +928,11 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def list_unsettled_links() -> dict:
         """The links alert runs could not settle (`AlertRuns.unsettled`): `{links: [{url, title,
         source, state, tries, added_at, last_tried_at, attempts: [{step, outcome}], reason,
-        settled: {outcome, at} | null, in_run}], run_id}`, newest activity first (a row settled
-        by hand by its `settled.at`); `run_id` names the computing alert run, or null. Never a
-        sender, subject or mail text. 503 `unsettled links unreadable`."""
+        settled: {outcome, at} | null, in_run}], run_id, locked: [{title, reason, added_at}]}`,
+        newest activity first (a row settled by hand by its `settled.at`); `run_id` names the
+        computing alert run, or null. `locked` lists the postings of handled mailbox mails whose
+        tracking link led to no posting, newest first, without a link. Never a sender, subject
+        or mail text. 503 `unsettled links unreadable`."""
         try:
             return alert_runs.unsettled()
         except DataRepositoryError as error:
@@ -960,6 +970,18 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return problem(404, "not found", f"{body.url} is not in the list")
         except LinkInRunError as error:
             return problem(409, "link in run", str(error))
+        except DataRepositoryError as error:
+            return unsettled_unreadable(error)
+
+    @app.delete("/unsettled-links/locked")
+    def remove_locked_entry(body: LockedEntryBody) -> dict:
+        """Remove the locked entry of `{title}` (compared case-folded, whitespace collapsed) and
+        answer `{locked}` as `GET` serves it. Changes no posting and no mail mark. 404 `not
+        found` without one, 503 `unsettled links unreadable`."""
+        try:
+            return {"locked": alert_runs.remove_locked(body.title)}
+        except KeyError:
+            return problem(404, "not found", f"{body.title} is not in the list")
         except DataRepositoryError as error:
             return unsettled_unreadable(error)
 
