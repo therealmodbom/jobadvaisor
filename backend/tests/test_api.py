@@ -834,6 +834,37 @@ def test_patch_stores_each_status_at_version_2_and_the_pool_serves_it(api, root,
     assert rows["p1"]["status"] == status
 
 
+@pytest.mark.parametrize(("posting_id", "status", "total"), [
+    ("linked", "applied", 0), ("linked", "in_progress", 1), ("p1", "applied", 1)])
+def test_patch_answers_the_check_count_the_pool_then_serves(api, root, posting_id, status, total):
+    """The pool row's status change takes the check button's count from this answer (#202): a
+    linked posting leaving open and `in_progress` lowers it, one without a link changes nothing."""
+    add_posting(root, "linked", "Engineer 9", urls=["https://a.example.org/1"])
+    assert api.client.get("/pool").json()["next_check"] == {"total": 1}
+    response = api.client.patch(f"/postings/{posting_id}", json={"status": status})
+    assert response.json()["next_check"] == {"total": total}
+    assert api.client.get("/pool").json()["next_check"] == {"total": total}
+
+
+def test_patch_answers_the_check_count_when_the_status_comes_back(api, root):
+    add_posting(root, "linked", "Engineer 9", urls=["https://a.example.org/1"])
+    api.client.patch("/postings/linked", json={"status": "applied"})
+    response = api.client.patch("/postings/linked", json={"status": "open"})
+    assert response.json()["next_check"] == {"total": 1}
+
+
+def test_patch_answers_a_stored_change_without_a_count_the_repository_cannot_give(api, root):
+    """An unrelated invalid file fails the load behind the count, not the stored change (#202):
+    200, the stored posting, and no `next_check`."""
+    (root / "companies").mkdir(exist_ok=True)
+    (root / "companies" / "broken.json").write_text("{not json")
+    response = api.client.patch("/postings/p1", json={"status": "applied"})
+    assert response.status_code == 200
+    assert response.json()["posting"]["status"] == "applied"
+    assert "next_check" not in response.json()
+    assert json.loads((root / "postings" / "p1.json").read_text())["status"] == "applied"
+
+
 def test_patch_records_a_changed_status_once_and_a_repeat_not(api, root):
     """The menu and „Status der Liste übernehmen“ are the same `PATCH`."""
     assert api.client.patch("/postings/p1", json={"status": "interview"}).status_code == 200

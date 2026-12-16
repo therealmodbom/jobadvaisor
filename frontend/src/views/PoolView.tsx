@@ -630,13 +630,38 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
   }, [load, clearBusy])
   const { pass, busy, notice, start, answer, cancel, cancelling, ended, pollFailed, retryPoll, dismissEnd } = usePass(passDone)
   const check = useCheck(load)
+  const statusSent = useRef(0)
+  const statusOpen = useRef(0)
+  const statusOwed = useRef(false)
+  const recounting = useRef(0)
+
+  /** Saves that overlapped leave the count to `GET /pool` once the last one ended: the server may
+   * store them in another order than they were sent, so no single answer is known to be newest. A
+   * save that starts while such a recount runs makes it stale, and owes a recount of its own. */
+  function recount() {
+    const since = statusSent.current
+    ++recounting.current
+    api<Pool>('/pool').then((next) => {
+      if (statusSent.current !== since) return // the later save recounts once it ended
+      setPool((current) => current && { ...current, next_check: next.next_check })
+    }, () => { /* the count stays until the pool reloads */ }).finally(() => { --recounting.current })
+  }
 
   async function setStatus(postingId: string, status: Status) {
+    ++statusSent.current
+    if (++statusOpen.current > 1 || recounting.current > 0) statusOwed.current = true
     setSaving((current) => ({ ...current, [postingId]: true }))
     setFailed((current) => without(current, postingId))
     try {
-      await api(`/postings/${encodeURIComponent(postingId)}`, { method: 'PATCH', json: { status } })
-      setPool((current) => current && { ...current,
+      // The answer's `next_check` is the check count after the change: the row does not say
+      // whether its posting holds a link a check can read. It counts only for a save that ran
+      // alone; overlapping saves, and a save during their recount, take the count afresh when the
+      // last one ends, whether it succeeded or not.
+      const answer = await api<{ next_check?: Pool['next_check'] }>(`/postings/${encodeURIComponent(postingId)}`,
+        { method: 'PATCH', json: { status } })
+      const count = statusOwed.current ? undefined : answer?.next_check
+      if (!answer?.next_check) statusOwed.current = true // a stored change without a count
+      setPool((current) => current && { ...current, next_check: count ?? current.next_check,
         rows: current.rows.map((row) => (row.posting_id === postingId ? { ...row, status } : row)) })
       const changed = pool?.rows.find((row) => row.posting_id === postingId)
       if (changed) {
@@ -647,6 +672,10 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
       setFailed((current) => ({ ...current, [postingId]: status }))
     } finally {
       setSaving((current) => without(current, postingId))
+      if (--statusOpen.current === 0 && statusOwed.current) {
+        statusOwed.current = false
+        recount()
+      }
     }
   }
 
