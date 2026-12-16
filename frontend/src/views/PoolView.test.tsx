@@ -2423,6 +2423,17 @@ test('a save that fails while the recount of overlapping saves runs leaves the c
   expect(calls.filter((call) => call.path === '/pool')).toHaveLength(3) // the load and two recounts
 })
 
+test('a save that answers without a count takes the count from GET /pool after it', async () => {
+  let pools = 0
+  const calls = stubApi({ 'GET /pool': () => ({ body: ++pools === 1 ? POOL : { ...POOL, next_check: { total: 7 } } }),
+    'PATCH /postings/p2': { body: { posting_id: 'p2', posting: {} } } })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (7)' })).toBeEnabled()
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
+})
+
 test('a status change the check count does not cover keeps the count', async () => {
   stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': statusAnswer(8) })
   render(<PoolView />)
