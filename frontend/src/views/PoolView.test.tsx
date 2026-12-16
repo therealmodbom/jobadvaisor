@@ -2353,6 +2353,21 @@ test('a status change in a row takes the check count the server answers, and bac
   expect(calls.filter((call) => call.path === '/pool')).toHaveLength(1) // no reload
 })
 
+test('an older status answer arriving last does not overwrite the check count of a newer one', async () => {
+  let first: (reply: { body: unknown }) => void = () => {}
+  stubApi({ 'GET /pool': { body: POOL },
+    'PATCH /postings/p2': () => new Promise((resolve) => { first = resolve }),
+    'PATCH /postings/p1': { body: { posting_id: 'p1', posting: {}, next_check: { total: 6 } } } })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await userEvent.selectOptions(row(DATA_ANALYST).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (6)' })).toBeEnabled()
+  first(statusAnswer(7))
+  await screen.findByText(`${ENGINEER}: Bewerbungsstatus wartet auf Antwort.`, { exact: false })
+  expect(checkStart('Verfügbarkeit prüfen (6)')).toBeEnabled()
+})
+
 test('a status change the check count does not cover keeps the count', async () => {
   stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': statusAnswer(8) })
   render(<PoolView />)

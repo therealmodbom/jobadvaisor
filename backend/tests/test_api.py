@@ -853,6 +853,18 @@ def test_patch_answers_the_check_count_when_the_status_comes_back(api, root):
     assert response.json()["next_check"] == {"total": 1}
 
 
+def test_patch_answers_a_stored_change_without_a_count_the_repository_cannot_give(api, root):
+    """An unrelated invalid file fails the load behind the count, not the stored change (#202):
+    200, the stored posting, and no `next_check`."""
+    (root / "companies").mkdir(exist_ok=True)
+    (root / "companies" / "broken.json").write_text("{not json")
+    response = api.client.patch("/postings/p1", json={"status": "applied"})
+    assert response.status_code == 200
+    assert response.json()["posting"]["status"] == "applied"
+    assert "next_check" not in response.json()
+    assert json.loads((root / "postings" / "p1.json").read_text())["status"] == "applied"
+
+
 def test_patch_records_a_changed_status_once_and_a_repeat_not(api, root):
     """The menu and „Status der Liste übernehmen“ are the same `PATCH`."""
     assert api.client.patch("/postings/p1", json={"status": "interview"}).status_code == 200
