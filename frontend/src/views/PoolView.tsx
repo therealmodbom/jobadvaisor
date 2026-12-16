@@ -635,8 +635,11 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
     setSaving((current) => ({ ...current, [postingId]: true }))
     setFailed((current) => without(current, postingId))
     try {
-      await api(`/postings/${encodeURIComponent(postingId)}`, { method: 'PATCH', json: { status } })
-      setPool((current) => current && { ...current,
+      // The answer's `next_check` is the check count after the change: the row does not say
+      // whether its posting holds a link a check can read.
+      const answer = await api<{ next_check?: Pool['next_check'] }>(`/postings/${encodeURIComponent(postingId)}`,
+        { method: 'PATCH', json: { status } })
+      setPool((current) => current && { ...current, next_check: answer?.next_check ?? current.next_check,
         rows: current.rows.map((row) => (row.posting_id === postingId ? { ...row, status } : row)) })
       const changed = pool?.rows.find((row) => row.posting_id === postingId)
       if (changed) {

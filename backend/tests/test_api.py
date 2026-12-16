@@ -834,21 +834,23 @@ def test_patch_stores_each_status_at_version_2_and_the_pool_serves_it(api, root,
     assert rows["p1"]["status"] == status
 
 
-@pytest.mark.parametrize("status", ["applied", "in_progress", "open"])
-def test_patch_answers_the_check_count_the_pool_then_serves(api, root, status):
-    """The pool row's status change takes the check button's count from this answer (#202)."""
-    before = api.client.get("/pool").json()["next_check"]["total"]
-    response = api.client.patch("/postings/p1", json={"status": status})
-    served = api.client.get("/pool").json()["next_check"]
-    assert response.json()["next_check"] == served
-    assert served["total"] == (before - 1 if status == "applied" else before)
+@pytest.mark.parametrize(("posting_id", "status", "total"), [
+    ("linked", "applied", 0), ("linked", "in_progress", 1), ("p1", "applied", 1)])
+def test_patch_answers_the_check_count_the_pool_then_serves(api, root, posting_id, status, total):
+    """The pool row's status change takes the check button's count from this answer (#202): a
+    linked posting leaving open and `in_progress` lowers it, one without a link changes nothing."""
+    add_posting(root, "linked", "Engineer 9", urls=["https://a.example.org/1"])
+    assert api.client.get("/pool").json()["next_check"] == {"total": 1}
+    response = api.client.patch(f"/postings/{posting_id}", json={"status": status})
+    assert response.json()["next_check"] == {"total": total}
+    assert api.client.get("/pool").json()["next_check"] == {"total": total}
 
 
 def test_patch_answers_the_check_count_when_the_status_comes_back(api, root):
-    before = api.client.get("/pool").json()["next_check"]["total"]
-    api.client.patch("/postings/p1", json={"status": "applied"})
-    response = api.client.patch("/postings/p1", json={"status": "open"})
-    assert response.json()["next_check"] == {"total": before}
+    add_posting(root, "linked", "Engineer 9", urls=["https://a.example.org/1"])
+    api.client.patch("/postings/linked", json={"status": "applied"})
+    response = api.client.patch("/postings/linked", json={"status": "open"})
+    assert response.json()["next_check"] == {"total": 1}
 
 
 def test_patch_records_a_changed_status_once_and_a_repeat_not(api, root):

@@ -1222,7 +1222,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
     def amend(posting_id: str, body: PostingPatch) -> dict:
         """Correct title, company or location, set the application `status`, set the hand
         setting `availability` and/or release a flagged posting; answers the stored posting
-        (a `status` makes it schema version 2). A hand setting replaces any availability, one a
+        (a `status` makes it schema version 2) and `next_check` as `GET /pool` serves it after
+        the change, so a status change in a pool row updates the check button. A hand setting replaces any availability, one a
         check set included, and keeps the version; the next check replaces it in turn. 404 for
         an unknown posting, 409 for releasing one the content guard did not flag. The check and
         the write run under `write_gate`, so a delete falls before or after them."""
@@ -1238,7 +1239,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                                         bool(body.release), availability=body.availability)
             except NotFlaggedError as error:
                 return problem(409, "not flagged", str(error))
-            return {"posting_id": posting_id, "posting": posting.model_dump(mode="json")}
+            return {"posting_id": posting_id, "posting": posting.model_dump(mode="json"),
+                    "next_check": {"total": len(check_batch(load(intake.root)))}}
 
     @app.get("/policy-pack/login-wall-hosts")
     def read_login_wall_hosts() -> dict:
