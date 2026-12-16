@@ -2333,6 +2333,61 @@ test('with nothing to check the button is inert and an info icon says why', asyn
   expect(checkCalls(calls)).toHaveLength(0)
 })
 
+/** The `PATCH /postings/{id}` answer the server gives for a status change, with the check count
+ * after it (#202). */
+const statusAnswer = (total: number) => ({ body: { posting_id: 'p2', posting: {}, next_check: { total } } })
+
+test('a status change in a row takes the check count the server answers, and back again', async () => {
+  let total = 8
+  const calls = stubApi({ 'GET /pool': { body: POOL },
+    'PATCH /postings/p2': ({ body }) => statusAnswer((total = (body as { status: string }).status === 'applied' ? 7 : 8)) })
+  render(<PoolView />)
+  await titles()
+  expect(checkStart('Verfügbarkeit prüfen (8)')).toBeEnabled()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (7)' })).toBeEnabled()
+  expect(total).toBe(7)
+  await pickFilter('Wartet auf Antwort')
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'open')
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (8)' })).toBeEnabled()
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(1) // no reload
+})
+
+test('a status change the check count does not cover keeps the count', async () => {
+  stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': statusAnswer(8) })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'in_progress')
+  await screen.findByText(`${ENGINEER}: Bewerbungsstatus in Arbeit. Die Anzeige ist nicht mehr in dieser Ansicht.`)
+  expect(checkStart('Verfügbarkeit prüfen (8)')).toBeEnabled()
+})
+
+test('a failed status save keeps the check count', async () => {
+  stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': { status: 500, body: { error: 'x', detail: '' } } })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await screen.findByText('Der Bewerbungsstatus wurde nicht gespeichert.')
+  expect(checkStart('Verfügbarkeit prüfen (8)')).toBeEnabled()
+})
+
+test('a status change that updates the check count keeps the filter, range, search text and row order', async () => {
+  stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': statusAnswer(7) })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(sortSelect(), 'score-desc')
+  await userEvent.selectOptions(von(), '3')
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Titel oder Firma' }), 'Dat')
+  expect(await titles()).toEqual([DATA_ANALYST, ENGINEER, 'Datenjournalist (m/w/d)'])
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (7)' })).toBeEnabled()
+  expect(await titles()).toEqual([DATA_ANALYST, 'Datenjournalist (m/w/d)'])
+  expect(filterSelect()).toHaveDisplayValue('Offen')
+  expect(von()).toHaveValue('3')
+  expect(sortSelect()).toHaveValue('score-desc')
+  expect(screen.getByRole('searchbox', { name: 'Titel oder Firma' })).toHaveValue('Dat')
+})
+
 test('a press starts the check, shows its progress and offers the cancel button instead of a second start', async () => {
   let polls = 0
   const calls = await openStartableCheck(() => ++polls === 1 ? checkState() : checkState({ done: 5, counts: { available: 3, closed: 2, unknown: 0 } }))
