@@ -631,21 +631,31 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
   const { pass, busy, notice, start, answer, cancel, cancelling, ended, pollFailed, retryPoll, dismissEnd } = usePass(passDone)
   const check = useCheck(load)
   const statusSent = useRef(0)
-  const statusCounted = useRef(0)
+  const statusOpen = useRef(0)
+  const statusOverlap = useRef(false)
+
+  /** Saves that overlapped leave the count to `GET /pool` once the last one ended: the server may
+   * store them in another order than they were sent, so no single answer is known to be newest. */
+  function recount() {
+    const since = statusSent.current
+    api<Pool>('/pool').then((next) => {
+      if (statusSent.current !== since) return // a later save brings its own count
+      setPool((current) => current && { ...current, next_check: next.next_check })
+    }, () => { /* the count stays until the pool reloads */ })
+  }
 
   async function setStatus(postingId: string, status: Status) {
-    // Rows save independently: an answer sets the count only while no change sent later has set
-    // it, so an older answer arriving last does not overwrite a newer one.
-    const sent = ++statusSent.current
+    ++statusSent.current
+    if (++statusOpen.current > 1) statusOverlap.current = true
     setSaving((current) => ({ ...current, [postingId]: true }))
     setFailed((current) => without(current, postingId))
     try {
       // The answer's `next_check` is the check count after the change: the row does not say
-      // whether its posting holds a link a check can read.
+      // whether its posting holds a link a check can read. It counts only for a save that ran
+      // alone; overlapping saves take the count afresh when the last one ends.
       const answer = await api<{ next_check?: Pool['next_check'] }>(`/postings/${encodeURIComponent(postingId)}`,
         { method: 'PATCH', json: { status } })
-      const count = sent > statusCounted.current ? answer?.next_check : undefined
-      if (count) statusCounted.current = sent
+      const count = statusOverlap.current ? undefined : answer?.next_check
       setPool((current) => current && { ...current, next_check: count ?? current.next_check,
         rows: current.rows.map((row) => (row.posting_id === postingId ? { ...row, status } : row)) })
       const changed = pool?.rows.find((row) => row.posting_id === postingId)
@@ -657,6 +667,10 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
       setFailed((current) => ({ ...current, [postingId]: status }))
     } finally {
       setSaving((current) => without(current, postingId))
+      if (--statusOpen.current === 0 && statusOverlap.current) {
+        statusOverlap.current = false
+        recount()
+      }
     }
   }
 
