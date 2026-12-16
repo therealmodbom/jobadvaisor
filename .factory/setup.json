@@ -1,0 +1,13 @@
+{
+  "install": "uv sync --locked --directory backend && uv run --directory backend playwright install chromium && npm --prefix frontend ci",
+  "dev": "D=$(mktemp -d) && cp -R fixtures/demo-persona $D/data && npm --prefix frontend run build && LLM_MODEL=none EMBEDDING_MODEL=none LLM_BASE_URL=http://127.0.0.1:9/v1 LLM_API_KEY=none DATA_REPOSITORY=$D/data STATE_DIRECTORY=$D/state uv run --directory backend uvicorn --factory jobadvaisor.api.app:create_app --host 0.0.0.0 --port $PORT",
+  "checks": {
+    "backend-lint": "uv run --locked --directory backend ruff check",
+    "backend-test": "uv run --locked --directory backend pytest",
+    "frontend-install": "npm --prefix frontend ci",
+    "frontend-lint": "npm --prefix frontend run lint",
+    "frontend-test": "npm --prefix frontend test",
+    "frontend-build": "npm --prefix frontend run build",
+    "e2e": "uv run --locked --directory backend pytest -m e2e"
+  }
+}
