@@ -480,7 +480,7 @@ test('a pass shows its progress, then reloads the pool when done', async () => {
   await tick()
   expect(screen.queryByText(/Scoren läuft/)).toBeNull()
   expect(await screen.findByRole('button', { name: 'Anzeigen ohne Score scoren (0)' })).toHaveAttribute('aria-disabled', 'true')
-  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2)
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
   expect(sessionStorage.length).toBe(0)
 })
 
@@ -2353,18 +2353,44 @@ test('a status change in a row takes the check count the server answers, and bac
   expect(calls.filter((call) => call.path === '/pool')).toHaveLength(1) // no reload
 })
 
-test('an older status answer arriving last does not overwrite the check count of a newer one', async () => {
-  let first: (reply: { body: unknown }) => void = () => {}
-  stubApi({ 'GET /pool': { body: POOL },
-    'PATCH /postings/p2': () => new Promise((resolve) => { first = resolve }),
-    'PATCH /postings/p1': { body: { posting_id: 'p1', posting: {}, next_check: { total: 6 } } } })
+/** Two rows save at once: p2's PATCH is sent first and p1's second, each answer waits for the
+ * test. After the last answer the pool asks `GET /pool` for the count, which serves `served`. */
+function overlappingSaves(served: number) {
+  const answers: Record<string, (reply: { body: unknown }) => void> = {}
+  let pools = 0
+  const calls = stubApi({ 'GET /pool': () => ({ body: ++pools === 1 ? POOL : { ...POOL, next_check: { total: served } } }),
+    'PATCH /postings/p2': () => new Promise((resolve) => { answers.p2 = resolve }),
+    'PATCH /postings/p1': () => new Promise((resolve) => { answers.p1 = resolve }) })
+  return { answers, calls }
+}
+
+test('overlapping status saves take the count the server serves after both, when the first sent is stored last', async () => {
+  // The server stores p1 first (answer 7) and p2 second (answer 6): the answer to the save sent
+  // first holds the newest count, so the send order cannot pick the answer to keep.
+  const { answers, calls } = overlappingSaves(6)
   render(<PoolView />)
   await titles()
   await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
   await userEvent.selectOptions(row(DATA_ANALYST).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await act(async () => answers.p1({ body: { posting_id: 'p1', posting: {}, next_check: { total: 7 } } }))
+  await act(async () => answers.p2(statusAnswer(6)))
   expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (6)' })).toBeEnabled()
-  first(statusAnswer(7))
+  await act(async () => {})
+  expect(checkStart('Verfügbarkeit prüfen (6)')).toBeEnabled()
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
+})
+
+test('overlapping status saves take the count the server serves after both, when an older answer arrives last', async () => {
+  // The server stores p2 first (answer 7) and p1 second (answer 6), but p2's answer arrives last.
+  const { answers } = overlappingSaves(6)
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await userEvent.selectOptions(row(DATA_ANALYST).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await act(async () => answers.p1({ body: { posting_id: 'p1', posting: {}, next_check: { total: 6 } } }))
+  await act(async () => answers.p2(statusAnswer(7)))
   await screen.findByText(`${ENGINEER}: Bewerbungsstatus wartet auf Antwort.`, { exact: false })
+  await act(async () => {})
   expect(checkStart('Verfügbarkeit prüfen (6)')).toBeEnabled()
 })
 
@@ -2435,7 +2461,7 @@ test('a check that ends reloads the pool and shows its report with the closed po
   const { calls } = await openCheck(() => finished(2), {
     'GET /pool': () => ({ body: ++reloads === 1 ? POOL : poolWith({ next_check: { total: 3 } }) }) })
   await titles()
-  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2)
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
   const report = within(checkColumn()).getByRole('status')
   expect(within(report).getByRole('heading', { name: 'Prüfung fertig: 2 Stellen neu geschlossen' })).toBeVisible()
   const links = within(report).getAllByRole('link')
