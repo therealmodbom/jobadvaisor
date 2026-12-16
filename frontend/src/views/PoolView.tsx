@@ -630,8 +630,13 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
   }, [load, clearBusy])
   const { pass, busy, notice, start, answer, cancel, cancelling, ended, pollFailed, retryPoll, dismissEnd } = usePass(passDone)
   const check = useCheck(load)
+  const statusSent = useRef(0)
+  const statusCounted = useRef(0)
 
   async function setStatus(postingId: string, status: Status) {
+    // Rows save independently: an answer sets the count only while no change sent later has set
+    // it, so an older answer arriving last does not overwrite a newer one.
+    const sent = ++statusSent.current
     setSaving((current) => ({ ...current, [postingId]: true }))
     setFailed((current) => without(current, postingId))
     try {
@@ -639,7 +644,9 @@ export function PoolView({ active = true, reloadKey = 0 }: { active?: boolean; r
       // whether its posting holds a link a check can read.
       const answer = await api<{ next_check?: Pool['next_check'] }>(`/postings/${encodeURIComponent(postingId)}`,
         { method: 'PATCH', json: { status } })
-      setPool((current) => current && { ...current, next_check: answer?.next_check ?? current.next_check,
+      const count = sent > statusCounted.current ? answer?.next_check : undefined
+      if (count) statusCounted.current = sent
+      setPool((current) => current && { ...current, next_check: count ?? current.next_check,
         rows: current.rows.map((row) => (row.posting_id === postingId ? { ...row, status } : row)) })
       const changed = pool?.rows.find((row) => row.posting_id === postingId)
       if (changed) {
