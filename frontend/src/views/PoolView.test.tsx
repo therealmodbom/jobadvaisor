@@ -480,7 +480,7 @@ test('a pass shows its progress, then reloads the pool when done', async () => {
   await tick()
   expect(screen.queryByText(/Scoren läuft/)).toBeNull()
   expect(await screen.findByRole('button', { name: 'Anzeigen ohne Score scoren (0)' })).toHaveAttribute('aria-disabled', 'true')
-  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2)
   expect(sessionStorage.length).toBe(0)
 })
 
@@ -2394,6 +2394,35 @@ test('overlapping status saves take the count the server serves after both, when
   expect(checkStart('Verfügbarkeit prüfen (6)')).toBeEnabled()
 })
 
+test('a save that fails while the recount of overlapping saves runs leaves the count to a recount after it', async () => {
+  // Two overlapping saves succeed, then a third starts before their recount returns and fails: the
+  // recount answered before the third save ended, so the pool asks again once it has ended.
+  const answers: Record<string, (reply: { body: unknown }) => void> = {}
+  let pools = 0
+  let recount: (reply: { body: unknown }) => void = () => {}
+  const calls = stubApi({
+    'GET /pool': () => {
+      if (++pools === 1) return { body: POOL }
+      if (pools === 2) return new Promise((resolve) => { recount = resolve })
+      return { body: { ...POOL, next_check: { total: 6 } } }
+    },
+    'PATCH /postings/p2': () => new Promise((resolve) => { answers.p2 = resolve }),
+    'PATCH /postings/p1': () => new Promise((resolve) => { answers.p1 = resolve }),
+    'PATCH /postings/imp1': { status: 500 } })
+  render(<PoolView />)
+  await titles()
+  await userEvent.selectOptions(row(ENGINEER).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await userEvent.selectOptions(row(DATA_ANALYST).getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  await act(async () => answers.p1({ body: { posting_id: 'p1', posting: {}, next_check: { total: 7 } } }))
+  await act(async () => answers.p2(statusAnswer(6)))
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the recount is out
+  await userEvent.selectOptions(row('Importierte Stelle (m/w/d)').getByRole('combobox', { name: /Bewerbungsstatus/ }), 'applied')
+  expect(await row('Importierte Stelle (m/w/d)').findByText('Der Bewerbungsstatus wurde nicht gespeichert.')).toBeVisible()
+  await act(async () => recount({ body: { ...POOL, next_check: { total: 6 } } }))
+  expect(await screen.findByRole('button', { name: 'Verfügbarkeit prüfen (6)' })).toBeEnabled()
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(3) // the load and two recounts
+})
+
 test('a status change the check count does not cover keeps the count', async () => {
   stubApi({ 'GET /pool': { body: POOL }, 'PATCH /postings/p2': statusAnswer(8) })
   render(<PoolView />)
@@ -2461,7 +2490,7 @@ test('a check that ends reloads the pool and shows its report with the closed po
   const { calls } = await openCheck(() => finished(2), {
     'GET /pool': () => ({ body: ++reloads === 1 ? POOL : poolWith({ next_check: { total: 3 } }) }) })
   await titles()
-  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2) // the load and one recount
+  expect(calls.filter((call) => call.path === '/pool')).toHaveLength(2)
   const report = within(checkColumn()).getByRole('status')
   expect(within(report).getByRole('heading', { name: 'Prüfung fertig: 2 Stellen neu geschlossen' })).toBeVisible()
   const links = within(report).getAllByRole('link')
