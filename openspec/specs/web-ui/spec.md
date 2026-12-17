@@ -657,7 +657,7 @@ Wherever the pool view lists a closed posting, its row SHALL carry the mark „S
 - **THEN** its row is listed and marked as closed
 
 ### Requirement: Posting no check can read, on its page
-A posting no check can read is never checked: one added as pasted text or a PDF, and one whose links are all login-walled or not on a public host. The note below its availability on the posting page SHALL say so and SHALL NOT promise a next check, also after a hand setting. A check covers only postings with application status open or „in Arbeit“, so for a posting with any other application status the note of a hand setting SHALL NOT promise a next check either.
+A posting no check can read is never checked: one that holds no link, such as a posting added as pasted text or a PDF without an open link, and one whose links are all login-walled or not on a public host. The note below its availability on the posting page SHALL say so and SHALL NOT promise a next check, also after a hand setting. A check covers only postings with application status open or „in Arbeit“, so for a posting with any other application status the note of a hand setting SHALL NOT promise a next check either.
 
 #### Scenario: Posting without a link
 - **WHEN** the user opens a posting added as pasted text and sets it to closed
@@ -673,6 +673,10 @@ A posting no check can read is never checked: one added as pasted text or a PDF,
 
 #### Scenario: Posting in progress set by hand
 - **WHEN** the user sets a posting with application status „in Arbeit“ and a checkable link to closed
+- **THEN** the note says it was set by hand and that the next check replaces it
+
+#### Scenario: Text added for an open link
+- **WHEN** the user opens a posting that was stored from text for an open link, the link is on a public host that is neither login-walled nor a listed tracking host, and the user sets the posting to closed
 - **THEN** the note says it was set by hand and that the next check replaces it
 
 ### Requirement: Availability on the posting page
@@ -1187,7 +1191,7 @@ The tab „Offene Links“ SHALL have its own address, so a reload and the link 
 - **THEN** the tab says that the list cannot be read and names the file, and no badge shows
 
 ### Requirement: Count of unsettled links
-The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and the hand-settled ones, and every locked entry. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, and every few seconds while an alert run computes.
+The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen“ SHALL each show, as a badge, the number of unsettled links that need attention: every link of the list except those a computing run still has to fetch and the hand-settled ones, and every locked entry. At 0 there SHALL be no badge. The number SHALL be part of the accessible name of both. It SHALL be read when the app loads and when the tab is opened, and again when a run starts, each time it ends an entry, when it ends, after a link was removed, settled by hand or undone, after a posting was added for an entry of the list, and every few seconds while an alert run computes.
 
 #### Scenario: Open links after a run
 - **WHEN** a run has ended with 12 links unsettled and the list was empty before
@@ -1216,6 +1220,10 @@ The source tab „Offene Links“ and the navigation item „Anzeige hinzufügen
 #### Scenario: Locked entries counted
 - **WHEN** the list holds one open link and two locked entries
 - **THEN** both badges show 3
+
+#### Scenario: Text added for an entry
+- **WHEN** the list holds two open links and one locked entry, and the user adds the text of one open link
+- **THEN** both badges show 2, without a reload
 
 ### Requirement: Remove an unsettled link
 Each open row of „Offene Links“ SHALL offer „Entfernen“, which removes the link at once and without a confirm step, since no posting or mail changes. The view SHALL announce the removal, update the count and move the focus to the next row, or to the list's heading after the last one. While the computing run has not yet ended a link, its „Entfernen“ SHALL be disabled, with an info icon beside it that says why.
@@ -1260,19 +1268,23 @@ Each open row of „Offene Links“ SHALL offer „Entfernen“, which removes t
 - **THEN** the head offers „Alle erneut versuchen (5)“, and pressing it starts a run of the five open links
 
 ### Requirement: Buttons of an open unsettled link's row
-An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ on its right, each label on one line, with their icons and texts left-aligned. The buttons SHALL stack below the row's text at full width on a phone. „Von Hand erledigen“ SHALL be disabled, with the info icon of „Entfernen“, while the row's link is still waiting in the computing run.
+An open row of „Offene Links“ SHALL stack „Erneut versuchen“, „Text einfügen“, „Entfernen“ and „Von Hand erledigen“ on its right, in this order, each label on one line, with their icons and texts left-aligned. „Text einfügen“ SHALL look like the button of the same name under „Ohne Link“. The buttons SHALL stack below the row's text at full width on a phone. „Text einfügen“ and „Von Hand erledigen“ SHALL be disabled, with the info icon of „Entfernen“, while the row's link is still waiting in the computing run.
 
 #### Scenario: Buttons line up
 - **WHEN** the user opens „Offene Links“ on a desktop
-- **THEN** the icons of „Erneut versuchen“, „Entfernen“ and „Von Hand erledigen“ of a row start at the same left edge, and each label fits on one line
+- **THEN** the icons of „Erneut versuchen“, „Text einfügen“, „Entfernen“ and „Von Hand erledigen“ of a row start at the same left edge, and each label fits on one line
 
-#### Scenario: Three buttons on a phone
+#### Scenario: Four buttons on a phone
 - **WHEN** the user opens „Offene Links“ at a phone's width
-- **THEN** each open row's three buttons stack below its text at full width
+- **THEN** each open row's four buttons stack below its text at full width
 
 #### Scenario: Link still in the run
 - **WHEN** a run computes and the user opens „Offene Links“
-- **THEN** the rows of the links still waiting in that run show „Von Hand erledigen“ disabled, and their info icon says that the run still has to fetch the link
+- **THEN** the rows of the links still waiting in that run show „Text einfügen“ and „Von Hand erledigen“ disabled, and their info icon says that the run still has to fetch the link
+
+#### Scenario: Link not in the computing run
+- **WHEN** a run computes that does not hold an open link
+- **THEN** that link's „Text einfügen“ is enabled
 
 ### Requirement: Set an unsettled link's outcome by hand
 „Von Hand erledigen“ SHALL be a button with a flag icon that opens a menu. The menu SHALL ask what the user saw on opening the link, SHALL say that the app does not fetch the link again afterwards, and SHALL offer „Stelle geschlossen“ and „Seite nicht erreichbar“. Choosing one SHALL set the outcome at once, without a confirm step, move the row into „Von dir erledigt“ and announce it. The menu SHALL work by keyboard.
@@ -1437,8 +1449,12 @@ Where a link was added to a stored posting for a duplicate by text, in an alert 
 - **THEN** its row shows the meter with the marker at 35 % of the bar's width and „87 %“ beside it
 
 #### Scenario: Pasted text duplicate
-- **WHEN** a single add of pasted text ends as a duplicate by text
+- **WHEN** a single add of pasted text without an open link ends as a duplicate by text
 - **THEN** the result shows no meter
+
+#### Scenario: Pasted text for an open link
+- **WHEN** an add of pasted text for an open link ends as a duplicate by text with the similarity 87, and the link was added to the stored posting
+- **THEN** the result shows the meter with „87 %“ beside it
 
 #### Scenario: Same text
 - **WHEN** a single add reports a duplicate by text with the similarity 100
@@ -1526,11 +1542,11 @@ Both pick lists SHALL show a failed resolution with its title, „Kein Stellenli
 - **THEN** the section „Ohne Link (2)“ lists both without a link, and „Alle erneut versuchen (1)“ sends the open link only
 
 ### Requirement: Actions on a locked entry
-„Text einfügen“ of a locked entry SHALL open the text source. „Entfernen“ SHALL remove the entry at once, announce it and move the focus to the next locked entry's „Entfernen“, else to the heading.
+„Text einfügen“ of a locked entry SHALL open the text form with that entry named. „Entfernen“ SHALL remove the entry at once, announce it and move the focus to the next locked entry's „Entfernen“, else to the heading.
 
 #### Scenario: Paste the text of a locked entry
-- **WHEN** the user chooses „Text einfügen“ on a locked entry
-- **THEN** the intake view shows the text source
+- **WHEN** the user chooses „Text einfügen“ on a locked entry and adds a text that resembles no stored posting
+- **THEN** a new posting is stored, and the section „Ohne Link“ no longer lists the entry
 
 #### Scenario: Remove a locked entry
 - **WHEN** the user removes the first of two locked entries
@@ -1542,3 +1558,93 @@ The run view SHALL show a refused direct tracking submission with its fixed fail
 #### Scenario: Direct tracking submission
 - **WHEN** a client submits a new address on a listed tracking host to an alert run
 - **THEN** the run row reports the failure and exposes no address
+
+### Requirement: Entry named in the text and PDF form
+„Text einfügen“ of an entry in „Offene Links“ SHALL open the text form with an empty text field, no chosen file and the focus in the text field. A grey note above the field SHALL name the entry's title, show an open link as a link that opens in a new tab, and say that the entry leaves „Offene Links“ when the posting is stored. The note of an open link SHALL also say that the posting gets the link unless the link is on a tracking host.
+
+#### Scenario: Open link named
+- **WHEN** the user chooses „Text einfügen“ on an open link
+- **THEN** the text form names that link's title, shows the link and says that the posting gets it unless it is on a tracking host, and its field is empty and has the focus
+
+#### Scenario: Locked entry named
+- **WHEN** the user chooses „Text einfügen“ on an entry under „Ohne Link“
+- **THEN** the text form names that entry's title, shows no link and does not promise one for the posting
+
+#### Scenario: Second link after the first
+- **WHEN** the user added the text of one open link and then chooses „Text einfügen“ on the next one
+- **THEN** the text field is empty, so the first text cannot be added for the second link
+
+### Requirement: How long the form names the entry
+The entry SHALL stay named when the user switches between „Text einfügen“ and „PDF“. „Zuordnung lösen“ in the note, another source or a successful add SHALL end the naming.
+
+#### Scenario: PDF instead of text
+- **WHEN** the user chooses „Text einfügen“ on an open link, switches to „PDF“ and adds a file
+- **THEN** the PDF is added for that open link
+
+#### Scenario: Detached
+- **WHEN** the user presses „Zuordnung lösen“ and then adds the text
+- **THEN** the note is gone, the pasted text stays in the field until it is added, and „Offene Links“ stays as it is
+
+#### Scenario: Text form opened directly
+- **WHEN** the user leaves the named form for „Link(s)“ and then chooses „Text einfügen“ among the sources
+- **THEN** the form names no entry
+
+### Requirement: Result of an add for an entry of „Offene Links“
+The result of an add for an entry SHALL say whether the entry left „Offene Links“, with a link there. It SHALL ask the user to remove an entry that is still in the list. The result for an open link SHALL also say that the posting got the link, that it already had the link, or that it did not get the link. It SHALL give the reason and show the open link when the posting did not get it.
+
+#### Scenario: New posting
+- **WHEN** an add of text for an open link that is not on a listed tracking host stores a new posting
+- **THEN** the result says that the posting got the link and that the entry left „Offene Links“, both badges count one less, and „Anzeige öffnen“ leads to the link
+
+#### Scenario: Entry without a link
+- **WHEN** an add of text for an entry under „Ohne Link“ stores a new posting
+- **THEN** the result says that the entry left „Offene Links“ and mentions no link of the posting
+
+#### Scenario: Link on a tracking host
+- **WHEN** an add of text for an open link on a listed tracking host stores a new posting
+- **THEN** the result says that the entry left „Offene Links“ and that the posting did not get the link because it is on a tracking host, and shows the link
+
+#### Scenario: Posting already had the link
+- **WHEN** an add of text for an open link ends as a duplicate by link, also for a link on a listed tracking host
+- **THEN** the result shows the stored posting, says that it already had the link and that the entry left „Offene Links“, and shows no similarity meter
+
+#### Scenario: Entry still listed
+- **WHEN** the posting is stored and the answer says that the entry is still in the list
+- **THEN** the result shows the posting as added, says what happened to the link, and asks the user to remove the entry under „Offene Links“
+
+### Requirement: Duplicate by text for an open link
+The result SHALL say that the text equals or resembles the shown stored posting, and that the link was added to it, when an add for an open link ends as a duplicate by text and the stored posting got the link. It SHALL offer no „Als eigene Anzeige speichern“.
+
+#### Scenario: Stored posting
+- **WHEN** an add of text for an open link that is not on a listed tracking host ends as a duplicate by similar text
+- **THEN** the result shows the stored posting's title and company, says that the link was added to it, shows the similarity meter and offers no „Als eigene Anzeige speichern“
+
+#### Scenario: Stored posting without the tracking link
+- **WHEN** an add of text for an open link on a listed tracking host ends as a duplicate by text
+- **THEN** the result shows the stored posting's title and company, says that the posting did not get the link because it is on a tracking host, and shows no similarity meter
+
+### Requirement: Refused add for an entry in the form
+A refused or failed add for an entry SHALL keep the text, the file and the named entry in the form, and the view SHALL say why the add did not work.
+
+#### Scenario: Refused add
+- **WHEN** the add is refused because a run still has to fetch the link
+- **THEN** the view says so, and the form still holds the text and names the entry
+
+#### Scenario: Unreadable policy pack
+- **WHEN** the add is refused because the policy pack cannot be read
+- **THEN** the view says that the rules file cannot be read and that nothing was added, and the form still holds the text and names the entry
+
+### Requirement: Failed run entry hands over its link
+„Text einfügen“ and „PDF hochladen“ of a failed entry in a run view SHALL open the text or PDF form with that entry named, as „Text einfügen“ in „Offene Links“ does. This SHALL hold for the run of a pasted mail, of a mailbox check and of a retry. An entry shown without a link SHALL open the form without a named entry.
+
+#### Scenario: Failed retry
+- **WHEN** a retry from „Offene Links“ ends with an entry failed whose link is not on a listed tracking host, and the user chooses „Text einfügen“ on it and adds a text that resembles no stored posting
+- **THEN** a new posting is stored with that entry's link, and „Offene Links“ no longer lists the link
+
+#### Scenario: PDF of a failed mailbox entry
+- **WHEN** a mailbox run ends with an entry failed, and the user chooses „PDF hochladen“ on it
+- **THEN** the PDF form names that entry
+
+#### Scenario: Refused tracking entry
+- **WHEN** a run shows a refused tracking submission without a link, and the user chooses „Text einfügen“ on it
+- **THEN** the text form names no entry
