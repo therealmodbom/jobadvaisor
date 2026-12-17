@@ -951,10 +951,15 @@ def test_a_tracking_link_a_posting_holds_requests_and_logs_nothing(tmp_path, roo
 
 
 def test_the_observers_see_a_request_and_a_record(outbound, every_record):
-    """The control: a request to the link and a record naming it are both seen."""
+    """The control: a request to the link and a record naming it are both seen.
+
+    The request ignores the proxy settings of the environment (``trust_env``
+    off), so a proxy in ``ALL_PROXY`` or ``HTTPS_PROXY`` never stands between
+    the request and the observer.
+    """
     import httpx
-    with pytest.raises(httpx.ConnectError):
-        httpx.get(SECRET_TRACKER)
+    with pytest.raises(httpx.ConnectError), httpx.Client(trust_env=False) as client:
+        client.get(SECRET_TRACKER)
     logging.getLogger("jobadvaisor").debug("open link %s", SECRET_TRACKER)
     with pytest.raises(AssertionError):
         neither_requested_nor_logged(outbound, every_record)
