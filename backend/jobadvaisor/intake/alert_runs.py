@@ -360,6 +360,26 @@ class AlertRuns:
             answer.append(shown)
         return {"links": answer, "run_id": run_id, "locked": _locked(links)}
 
+    def _refuse_held(self, url: str, row: UnsettledLink | None) -> None:
+        """Raise `LinkInRunError` when `row`, the row of `url`, is `waiting` and the computing
+        run holds its link (`_holding`): the one condition of `remove`, `settle` and
+        `waiting`."""
+        run_id, held = self._holding()
+        if row is not None and row.state == "waiting" and normalize_url(url) in held:
+            raise LinkInRunError(f"{url} is still in alert run {run_id}")
+
+    def waiting(self, url: str) -> bool:
+        """Whether the computing run still has to fetch `url` (compared by `normalize_url`):
+        its row is `waiting` and the run holds the link, as `remove` and `settle` refuse it.
+        Read-only. False for an ended link, a link of no run and a link without a row. Raises
+        `DataRepositoryError` for an unreadable or invalid file."""
+        row = _rows(read_unsettled_links(self._root)).get(normalize_url(url))
+        try:
+            self._refuse_held(url, row)
+        except LinkInRunError:
+            return True
+        return False
+
     def remove_locked(self, title: str) -> list[dict]:
         """Drop the locked entry of `title` (compared by `title_key`) in one change and answer
         the rest as `unsettled` serves them. Raises `KeyError` without one and
@@ -386,9 +406,7 @@ class AlertRuns:
             rows = _rows(current)
             if key not in rows:
                 raise KeyError(url)
-            run_id, held = self._holding()
-            if rows[key].state == "waiting" and key in held:
-                raise LinkInRunError(f"{url} is still in alert run {run_id}")
+            self._refuse_held(url, rows[key])
             del rows[key]
             return current.model_copy(update={"links": list(rows.values())})
         update_unsettled_links(self._root, change)
@@ -412,9 +430,7 @@ class AlertRuns:
             found = rows[key]
             if outcome is None and found.settled is None:
                 return current
-            run_id, held = self._holding()
-            if found.state == "waiting" and key in held:
-                raise LinkInRunError(f"{url} is still in alert run {run_id}")
+            self._refuse_held(url, found)
             changes: dict = {"settled": outcome and UnsettledOutcome(
                 outcome=outcome, at=datetime.now(UTC))}
             if outcome and found.state == "waiting":

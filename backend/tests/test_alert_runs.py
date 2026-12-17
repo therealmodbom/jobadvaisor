@@ -1215,3 +1215,31 @@ def test_a_settled_row_sorts_by_its_hand_time_not_its_last_try(runs, tmp_path):
                settled=HAND | {"at": datetime(2026, 11, 25, tzinfo=UTC)}),
            row(LINKS[2], last_tried_at=datetime(2026, 11, 23, tzinfo=UTC)))
     assert list(shown(runs)) == [LINKS[1], LINKS[2], LINKS[0]]
+
+
+# --- read-only check for an add of text (`openspec/changes/215-open-link-as-text` D2) -------
+
+
+def test_waiting_names_only_a_link_the_computing_run_has_not_ended(runs, tmp_path, monkeypatch):
+    """True for a waiting link of the computing run; false for one it ended, for a link of no
+    run and for a link without a row. Shares its condition with `remove`."""
+    listed(tmp_path, row(LINKS[2]))
+    entered, release = holding_first(monkeypatch)
+    run_id = runs.start([RunEntry(LINKS[0], "A"), RunEntry(LINKS[1], "B")], source="paste")
+    assert entered.wait(10)
+    assert runs.waiting(f"{LINKS[1]}?utm_source=mail") is True
+    with pytest.raises(LinkInRunError):
+        runs.remove(LINKS[1])
+    assert runs.waiting(LINKS[2]) is False  # a row of no run
+    assert runs.waiting("https://jobs.example.org/stelle/9") is False  # no row
+    release.set()
+    finished(runs, run_id)
+    assert runs.waiting(LINKS[1]) is False  # ended: stored, so the row is gone
+    listed(tmp_path, row(LINKS[0], state="waiting"))  # a row a lost run left waiting
+    assert runs.waiting(LINKS[0]) is False
+
+
+def test_waiting_raises_for_an_unreadable_list(runs, tmp_path):
+    (tmp_path / "unsettled-links.json").write_text("{")
+    with pytest.raises(DataRepositoryError):
+        runs.waiting(LINKS[0])
