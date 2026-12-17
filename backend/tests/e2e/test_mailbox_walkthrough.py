@@ -8,8 +8,9 @@ machine). The tests share one server and run in order, each building on the one 
 as a set: `pytest -m e2e` after `npm --prefix frontend run build`. The last tests add two mails that
 offer one posting and a link whose fetch is disputed: the run, the next check (which does not
 offer the mails again), the link under „Offene Links“ at a phone's width, then the link set to
-closed by hand (the layout of the three row buttons at both widths, a pasted mail and a single
-add that fetch nothing and show the mark, the undo), a retry and a removal."""
+closed by hand (the layout of the four row buttons at both widths, a text added for the open link
+and for an entry without a link, a pasted mail and a single add that fetch nothing and show the
+mark, the undo), a retry and a removal."""
 
 import json
 import threading
@@ -27,7 +28,13 @@ from test_triage_graph import POLICY_PACK, Harness
 
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
-from jobadvaisor.data.writer import read_mailbox, read_unsettled_links, update_unsettled_links
+from jobadvaisor.data.models import LockedEntry
+from jobadvaisor.data.writer import (
+    delete_posting,
+    read_mailbox,
+    read_unsettled_links,
+    update_unsettled_links,
+)
 from jobadvaisor.intake.alert_runs import AlertRuns
 from jobadvaisor.intake.fetch import FetchError
 from jobadvaisor.intake.fetch import Page as FetchedPage
@@ -477,7 +484,7 @@ def box(locator) -> dict:
     return found
 
 
-ROW_BUTTONS = ("Erneut versuchen", "Entfernen", "Von Hand erledigen")  # the open row's column
+ROW_BUTTONS = ("Erneut versuchen", "Text einfügen", "Entfernen", "Von Hand erledigen")  # column
 PASTE = """([html, plain]) => {
   const data = new DataTransfer()
   data.setData('text/html', html)
@@ -525,13 +532,15 @@ def test_on_a_phone_the_retry_buttons_sit_below_their_text_at_full_width(page):
         row = page.get_by_role("list", name="Offene Links").locator("> li").first
         outer = box(row)
         text = box(row.locator("> div").first)
-        retry, remove, settle = (box(row.get_by_role("button", name=name))
-                                 for name in ROW_BUTTONS)
-        for button in (retry, remove, settle):
+        buttons = [box(row.get_by_role("button", name=name)) for name in ROW_BUTTONS]
+        retry = buttons[0]
+        for button in buttons:
             assert button["y"] >= text["y"] + text["height"] - 1  # below the row's text
             assert abs(button["width"] - retry["width"]) <= 1
-        assert remove["y"] >= retry["y"] + retry["height"] - 1  # stacked, not side by side
-        assert settle["y"] >= remove["y"] + remove["height"] - 1
+            assert button["x"] >= outer["x"] - 1  # inside the row
+            assert button["x"] + button["width"] <= outer["x"] + outer["width"] + 1
+        for above, below in zip(buttons, buttons[1:], strict=False):  # stacked, in this order
+            assert below["y"] >= above["y"] + above["height"] - 1
         # at the row's width: its inner width, less the border and the padding of 16 px a side
         assert abs(retry["width"] - (outer["width"] - 34)) <= 2
         assert_icons_share_an_edge(row)
@@ -541,7 +550,7 @@ def test_on_a_phone_the_retry_buttons_sit_below_their_text_at_full_width(page):
         page.set_viewport_size({"width": 1280, "height": 720})
 
 
-def test_at_desktop_width_the_three_row_buttons_line_up(page):
+def test_at_desktop_width_the_four_row_buttons_line_up(page):
     """Scenario „Buttons line up“: one left edge, one width and a label of one line each."""
     page.wait_for_function("document.getAnimations().length === 0")
     row = page.get_by_role("list", name="Offene Links").locator("> li").first
@@ -553,6 +562,72 @@ def test_at_desktop_width_the_three_row_buttons_line_up(page):
     for button in buttons:
         assert lines_of(button) == 1, button  # no label wraps
     assert_icons_share_an_edge(row)
+
+
+LOCKED_TITLE = "Sachbearbeitung Einkauf (m/w/d)"  # a locked entry the next test adds and removes
+
+
+def test_a_text_added_for_the_open_link_and_for_a_locked_entry_takes_each_out_of_the_list(
+        page, app_url, data_root):
+    """„Text einfügen“ on the open row opens an empty, focused text field that names the link;
+    the add stores a posting with that link, the row leaves the list and both badges count one
+    less. The same for an entry under „Ohne Link“, whose posting gets no link. The list and the
+    postings are restored afterwards, since later tests settle, retry and remove the row."""
+    original = read_unsettled_links(data_root)
+    before = set(load(data_root).postings)
+    update_unsettled_links(data_root, lambda current: current.model_copy(update={"locked": [
+        LockedEntry(title=LOCKED_TITLE, reason="timeout", added_at=datetime.now(UTC))]}))
+    try:
+        page.reload()
+        expect(page.get_by_role("link", name="Anzeige hinzufügen, 2 offene Links", exact=True)
+               ).to_be_visible()
+        row = page.get_by_role("list", name="Offene Links").locator("> li").first
+        row.get_by_role("button", name="Text einfügen").click()
+        field = page.get_by_label("Anzeigentext")
+        expect(field).to_have_value("")
+        expect(field).to_be_focused()
+        expect(page.get_by_text(f"Für den offenen Link „{TITLES[DISPUTED]}“")).to_be_visible()
+        field.fill("Referent Beschaffung bei einer Demo GmbH in Musterstadt. Sie verhandeln "
+                   "Rahmenverträge und pflegen Lieferantendaten.")
+        page.get_by_role("button", name="Hinzufügen", exact=True).click()
+        expect(page.get_by_text("Die Anzeige hat den Link bekommen.")).to_be_visible(timeout=WAIT)
+        expect(page.get_by_text("Der Eintrag ist aus „Offene Links“ verschwunden.")
+               ).to_be_visible()
+        expect(page.get_by_role("link", name="Anzeige hinzufügen, 1 offener Link", exact=True)
+               ).to_be_visible()
+        expect(source(page, "Offene Links, 1 offener Link")).to_be_visible()
+        assert read_unsettled_links(data_root).links == []
+        (linked,) = set(load(data_root).postings) - before
+        posting = load(data_root).postings[linked]
+        assert (posting.urls, posting.source_type, posting.availability) == (
+            [DISPUTED], "text", None)
+        page.get_by_role("link", name="Anzeige ansehen").click()
+        expect(page.get_by_role("link", name="Originalanzeige öffnen")).to_have_attribute(
+            "href", DISPUTED)
+
+        page.goto(f"{app_url}/#/offene-links")
+        locked = page.get_by_role("list", name="Ohne Link").locator("> li")
+        expect(locked).to_have_count(1)
+        locked.get_by_role("button", name="Text einfügen").click()
+        expect(field).to_have_value("")
+        expect(field).to_be_focused()
+        expect(page.get_by_text(f"Für den Eintrag „{LOCKED_TITLE}“ ohne Link")).to_be_visible()
+        field.fill("Sachbearbeitung Einkauf bei einer Demo AG in Beispielhausen. Sie bestellen "
+                   "Material und prüfen Rechnungen.")
+        page.get_by_role("button", name="Hinzufügen", exact=True).click()
+        expect(page.get_by_text("Der Eintrag ist aus „Offene Links“ verschwunden.")
+               ).to_be_visible(timeout=WAIT)
+        expect(page.get_by_role("link", name="Anzeige hinzufügen", exact=True)).to_be_visible()
+        assert read_unsettled_links(data_root).locked is None
+        (unlinked,) = set(load(data_root).postings) - before - {linked}
+        assert load(data_root).postings[unlinked].urls == []
+    finally:
+        for posting_id in set(load(data_root).postings) - before:
+            delete_posting(data_root, posting_id)
+        update_unsettled_links(data_root, lambda current: original)
+        page.goto(f"{app_url}/#/offene-links")
+    expect(page.get_by_role("heading", name="1 offener Link", exact=True)).to_be_visible()
+    expect(page.get_by_role("list", name="Ohne Link")).to_have_count(0)
 
 
 def test_the_link_is_set_to_closed_by_keyboard_and_moves_under_von_dir_erledigt(page, data_root):
