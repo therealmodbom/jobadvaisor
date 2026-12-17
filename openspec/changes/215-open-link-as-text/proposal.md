@@ -21,7 +21,7 @@ This change implements [#215 (Offene Links: a link stays open after its posting 
 - **A posting that is already stored.** The app stores no second posting when the text matches a stored one. The stored posting gets the link, and the entry leaves the list. The result shows which posting that is.
 - **The same from a run's failed entry.** „Text einfügen“ and „PDF hochladen“ of a failed entry in a run view carry that entry's link too.
 - **Side effect: the availability check covers the posting.** A posting added as text has no link today, so no check reads it. The next check reads a posting that holds the open link, unless the link's host is on the login-wall list. The app sets no availability when it stores the text.
-- **Exception: a link on a tracking host.** The app does not store a link on a listed tracking host, because the check would request it. The entry still leaves the list, and the result shows the link and says that the posting did not get it.
+- **Exception: a link on a tracking host.** The app does not store a link on a listed tracking host, because the check would request it. The entry still leaves the list, and the result shows the link and says that the posting did not get it. A posting that already holds such a link keeps it.
 
 ## Non-goals
 

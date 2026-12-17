@@ -27,9 +27,9 @@ Rejected: the client stores the posting and then calls `DELETE /unsettled-links`
 The route runs these steps for a named entry:
 
 1. It validates the fields (422).
-2. It reads the list of unsettled links. An unreadable list answers 503 `unsettled links unreadable`.
+2. It reads the policy pack for an open link (D4) and the list of unsettled links. An unreadable file answers 503 `policy pack unreadable` or `unsettled links unreadable`.
 3. It answers 409 `link in run` when the computing run still has to fetch the link.
-4. It stores the posting or finds the duplicate (`add_submission`).
+4. It stores the posting or finds the duplicate (`add_submission`, or case 1 of D4).
 5. It removes the row or the locked entry.
 
 Steps 1 to 3 store nothing and call no model. The route treats a missing entry (`KeyError`) in step 5 as removed. It does not fail the request on `LinkInRunError` or `DataRepositoryError` in step 5: it logs the error's type and answers `removed: false`. The posting is stored at that point, and an error answer would tell the user the opposite.
@@ -43,7 +43,7 @@ A run can start with the same link between step 3 and step 5. The outcome depend
 | checked for duplicates before step 4, and its fetch yields the posting or a closed page after step 5 | `LinkInRunError`, answers `removed: false` | The run drops the row. `_recheck` finds the stored posting by its link, so no second posting is stored. |
 | checked for duplicates before step 4, and its fetch fails after step 5 | `LinkInRunError`, answers `removed: false` | The row stays as a failed try. The answer told the user so. The next retry finds the link on the stored posting, fetches nothing and drops the row. |
 
-The posting does not hold a link on a tracking host (D4). A run never requests that link and records a failed try, so its row stays until the user removes it.
+A run never requests a link on a tracking host and records a failed try without a duplicate check (`add_entry`). The row of such a link therefore stays until the user removes it, also when a stored posting holds the link.
 
 Rejected: step 5 removes the row although the run holds the link. `_settled` writes a missing row again when the link fails, so the row would come back after the app reported it as gone.
 
@@ -57,7 +57,7 @@ The route sets `Submission.urls` to `[clean_link(open_link)]`. `add_submission` 
 
 - A new posting is stored with the link in `urls`. It is a link the posting was stored with (`stored_with`), not an added one.
 - A duplicate by text gets the link in `urls` and `added_urls`.
-- A stored posting that holds the link already is a duplicate by `url` and stays as it is.
+- A stored posting that holds the link already is a duplicate by `url` and stays as it is, whatever the added text says.
 
 One line has to change. `_recheck` sets the availability to available for every submission with links that is not `closed`. It has to do so only for `source_type` `url`, because the app read no page for a text or a PDF. `reopened` stays false in that case. `_prepare` distinguishes the source type already. The docstrings of `Submission` and `add_submission` say so.
 
@@ -65,14 +65,19 @@ The company lookup (`look_up`) stays in `add_from_url` and does not run for a te
 
 ### D4: Tracking hosts
 
-A row can hold a link on a host that the user listed as a tracking host later. The availability check does not exclude tracking hosts, so it would request a stored tracking link. The route therefore leaves the link out of `Submission.urls` when the submitted or the cleaned link is on a listed host (`tracking_entry(...).tracking`), and still removes the row. It answers `linked: false`, and the result shows the link and the reason (D7), because the row was the only place that showed it. The route answers 503 `policy pack unreadable` for a policy pack that it cannot read, before it stores anything, as `run_entries` does.
+A row can hold a link on a host that the user listed as a tracking host later. The availability check does not exclude tracking hosts, so it would request a stored tracking link. The route therefore handles a link on a listed host (`tracking_entry(...).tracking`, for the submitted or the cleaned link) in this order, and still removes the row:
+
+1. A stored posting already holds the link, for example since a time before the user listed the host. The route answers that posting as a duplicate by `url` (`duplicate_of` with the link, then `read_posting`, as `add_from_url` does) and does not call `add_submission`. It changes nothing on the posting. Without this step, a different text would be stored as a second posting.
+2. No stored posting holds the link. The route calls `add_submission` with empty `Submission.urls`. It answers `linked: false`, and the result shows the link and the reason (D7), because the row was the only place that showed it.
+
+The route answers 503 `policy pack unreadable` for a policy pack that it cannot read, before it stores anything, as `run_entries` does.
 
 ### D5: Answer
 
 `stored_answer` gets the field `entry`. It is `null` for an add without a named entry, and otherwise `{"removed": bool, "linked": bool}`:
 
 - `removed`: the list no longer holds the entry.
-- `linked`: the answered posting holds the open link (compared by `normalize_url`). It is false for an open link only when the link is on a tracking host (D4), and it is always false for a locked entry.
+- `linked`: the answered posting holds the open link (compared by `normalize_url`). It is true for a duplicate by `url`, also for a link on a tracking host. It is false for an open link only in case 2 of D4, and it is always false for a locked entry.
 
 ### D6: The form holds the entry
 
@@ -96,7 +101,8 @@ The change reuses elements that the app already has.
   - A row without a title shows its link in place of the title.
 - **Result in `IntakeResult`:** one sentence about the link and one about the entry, then `OpenLinksAnchor`.
   - Link, only for an open link:
-    - `linked`: „Die Anzeige hat den Link bekommen.“
+    - `linked`, and `duplicate_by` is `url`: „Die Anzeige hat diesen Link schon.“
+    - `linked` otherwise: „Die Anzeige hat den Link bekommen.“
     - Not `linked`: „Die Anzeige hat den Link nicht bekommen, weil er auf einem Tracking-Host liegt.“, then the link as `OriginalLink`.
   - Entry:
     - `removed`: „Der Eintrag ist aus „Offene Links“ verschwunden.“

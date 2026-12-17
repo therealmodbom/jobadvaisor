@@ -676,7 +676,7 @@ A posting no check can read is never checked: one that holds no link, such as a 
 - **THEN** the note says it was set by hand and that the next check replaces it
 
 #### Scenario: Text added for an open link
-- **WHEN** the user opens a posting that was stored from text for an open link on a public host that is not login-walled, and sets it to closed
+- **WHEN** the user opens a posting that was stored from text for an open link, the link is on a public host that is neither login-walled nor a listed tracking host, and the user sets the posting to closed
 - **THEN** the note says it was set by hand and that the next check replaces it
 
 ### Requirement: Availability on the posting page
@@ -1590,10 +1590,10 @@ The entry SHALL stay named when the user switches between „Text einfügen“ a
 - **THEN** the form names no entry
 
 ### Requirement: Result of an add for an entry of „Offene Links“
-The result of an add for an entry SHALL say whether the entry left „Offene Links“, with a link there. It SHALL ask the user to remove an entry that is still in the list. The result for an open link SHALL also say whether the posting got the link. It SHALL give the reason and show the open link when the posting did not get it.
+The result of an add for an entry SHALL say whether the entry left „Offene Links“, with a link there. It SHALL ask the user to remove an entry that is still in the list. The result for an open link SHALL also say that the posting got the link, that it already had the link, or that it did not get the link. It SHALL give the reason and show the open link when the posting did not get it.
 
 #### Scenario: New posting
-- **WHEN** an add of text for an open link stores a new posting
+- **WHEN** an add of text for an open link that is not on a listed tracking host stores a new posting
 - **THEN** the result says that the posting got the link and that the entry left „Offene Links“, both badges count one less, and „Anzeige öffnen“ leads to the link
 
 #### Scenario: Entry without a link
@@ -1604,15 +1604,19 @@ The result of an add for an entry SHALL say whether the entry left „Offene Lin
 - **WHEN** an add of text for an open link on a listed tracking host stores a new posting
 - **THEN** the result says that the entry left „Offene Links“ and that the posting did not get the link because it is on a tracking host, and shows the link
 
+#### Scenario: Posting already had the link
+- **WHEN** an add of text for an open link ends as a duplicate by link, also for a link on a listed tracking host
+- **THEN** the result shows the stored posting, says that it already had the link and that the entry left „Offene Links“, and shows no similarity meter
+
 #### Scenario: Entry still listed
 - **WHEN** the posting is stored and the answer says that the entry is still in the list
-- **THEN** the result shows the posting as added, says whether it got the link, and asks the user to remove the entry under „Offene Links“
+- **THEN** the result shows the posting as added, says what happened to the link, and asks the user to remove the entry under „Offene Links“
 
 ### Requirement: Duplicate by text for an open link
 The result SHALL say that the text equals or resembles the shown stored posting, and that the link was added to it, when an add for an open link ends as a duplicate by text and the stored posting got the link. It SHALL offer no „Als eigene Anzeige speichern“.
 
 #### Scenario: Stored posting
-- **WHEN** an add of text for an open link ends as a duplicate by similar text
+- **WHEN** an add of text for an open link that is not on a listed tracking host ends as a duplicate by similar text
 - **THEN** the result shows the stored posting's title and company, says that the link was added to it, shows the similarity meter and offers no „Als eigene Anzeige speichern“
 
 #### Scenario: Stored posting without the tracking link
@@ -1634,7 +1638,7 @@ A refused or failed add for an entry SHALL keep the text, the file and the named
 „Text einfügen“ and „PDF hochladen“ of a failed entry in a run view SHALL open the text or PDF form with that entry named, as „Text einfügen“ in „Offene Links“ does. This SHALL hold for the run of a pasted mail, of a mailbox check and of a retry. An entry shown without a link SHALL open the form without a named entry.
 
 #### Scenario: Failed retry
-- **WHEN** a retry from „Offene Links“ ends with an entry failed, and the user chooses „Text einfügen“ on it and adds the text
+- **WHEN** a retry from „Offene Links“ ends with an entry failed whose link is not on a listed tracking host, and the user chooses „Text einfügen“ on it and adds the text
 - **THEN** the posting is stored with that entry's link, and „Offene Links“ no longer lists the link
 
 #### Scenario: PDF of a failed mailbox entry
