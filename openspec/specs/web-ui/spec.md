@@ -1545,8 +1545,8 @@ Both pick lists SHALL show a failed resolution with its title, „Kein Stellenli
 „Text einfügen“ of a locked entry SHALL open the text form with that entry named. „Entfernen“ SHALL remove the entry at once, announce it and move the focus to the next locked entry's „Entfernen“, else to the heading.
 
 #### Scenario: Paste the text of a locked entry
-- **WHEN** the user chooses „Text einfügen“ on a locked entry and adds the text
-- **THEN** the posting is stored, and the section „Ohne Link“ no longer lists the entry
+- **WHEN** the user chooses „Text einfügen“ on a locked entry and adds a text that resembles no stored posting
+- **THEN** a new posting is stored, and the section „Ohne Link“ no longer lists the entry
 
 #### Scenario: Remove a locked entry
 - **WHEN** the user removes the first of two locked entries
@@ -1638,8 +1638,8 @@ A refused or failed add for an entry SHALL keep the text, the file and the named
 „Text einfügen“ and „PDF hochladen“ of a failed entry in a run view SHALL open the text or PDF form with that entry named, as „Text einfügen“ in „Offene Links“ does. This SHALL hold for the run of a pasted mail, of a mailbox check and of a retry. An entry shown without a link SHALL open the form without a named entry.
 
 #### Scenario: Failed retry
-- **WHEN** a retry from „Offene Links“ ends with an entry failed whose link is not on a listed tracking host, and the user chooses „Text einfügen“ on it and adds the text
-- **THEN** the posting is stored with that entry's link, and „Offene Links“ no longer lists the link
+- **WHEN** a retry from „Offene Links“ ends with an entry failed whose link is not on a listed tracking host, and the user chooses „Text einfügen“ on it and adds a text that resembles no stored posting
+- **THEN** a new posting is stored with that entry's link, and „Offene Links“ no longer lists the link
 
 #### Scenario: PDF of a failed mailbox entry
 - **WHEN** a mailbox run ends with an entry failed, and the user chooses „PDF hochladen“ on it

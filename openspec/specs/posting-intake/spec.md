@@ -1159,8 +1159,8 @@ The app SHALL accept an open link together with pasted text or a PDF, also a lin
 - **THEN** the posting is stored with that link
 
 #### Scenario: Text without an open link
-- **WHEN** the user adds pasted text without naming an entry, and its title equals the title of an open link
-- **THEN** the posting is stored without a link, and the list stays as it is
+- **WHEN** the user adds pasted text without naming an entry, its title equals the title of an open link, and no stored posting holds a similar text
+- **THEN** a new posting is stored without a link, and the list stays as it is
 
 ### Requirement: Text or PDF for a stored posting adds the open link
 The app SHALL add an open link that is not on a listed tracking host to a stored posting, as an added link, when that posting holds the same or a similar text as the added text or PDF. It SHALL store no new posting. It SHALL leave the stored posting's availability and source type as they are, since it read no page. The app SHALL change nothing on a stored posting that already holds the link.
@@ -1177,8 +1177,8 @@ The app SHALL add an open link that is not on a listed tracking host to a stored
 The app SHALL accept the title of a locked entry together with pasted text or a PDF. It SHALL store the posting without a link, or find the stored posting that the text duplicates. It SHALL compare the title as for a removal.
 
 #### Scenario: Text for a locked entry
-- **WHEN** the user adds pasted text for a locked entry
-- **THEN** the posting is stored without a link, and the list no longer holds the locked entry
+- **WHEN** the user adds pasted text for a locked entry, and no stored posting holds a similar text
+- **THEN** a new posting is stored without a link, and the list no longer holds the locked entry
 
 #### Scenario: Stored posting for a locked entry
 - **WHEN** the user adds text for a locked entry, and a stored posting holds the same text
@@ -1188,8 +1188,8 @@ The app SHALL accept the title of a locked entry together with pasted text or a 
 The app SHALL NOT add an open link on a listed tracking host to a new or a stored posting. It SHALL handle the text or PDF as an add without a link, and its answer SHALL say that the posting does not hold the link. The app SHALL answer a stored posting that already holds the link as a duplicate by link instead, and SHALL leave that posting and its link as they are.
 
 #### Scenario: Host listed after the link entered the list
-- **WHEN** the list holds an open link, the user lists its host as a tracking host and then adds text for that link
-- **THEN** the posting is stored without a link, the answer says that the posting does not hold the link, and the link is no longer in the list
+- **WHEN** the list holds an open link, the user lists its host as a tracking host and then adds text for that link, and no stored posting holds the link or a similar text
+- **THEN** a new posting is stored without a link, the answer says that the posting does not hold the link, and the link is no longer in the list
 
 #### Scenario: Tracking link and a stored posting
 - **WHEN** the user adds text for an open link on a listed tracking host, and a stored posting without that link holds a similar text
