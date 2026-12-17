@@ -1,6 +1,7 @@
 """The localhost API (`design.md` → API and frontend). Serve it with
 `uvicorn --factory jobadvaisor.api.app:create_app`. Every error answers `{error, detail}`."""
 
+import logging
 import re
 from collections.abc import Callable
 from dataclasses import asdict
@@ -59,6 +60,7 @@ from jobadvaisor.data.writer import (
     read_pool,
     read_posting,
     read_scores,
+    read_unsettled_links,
     update_mailbox_account,
     update_pool_settings,
     write_label,
@@ -75,7 +77,7 @@ from jobadvaisor.intake.alert_runs import (
     RunNotRunningError,
     tracking_entry,
 )
-from jobadvaisor.intake.duplicates import Duplicate
+from jobadvaisor.intake.duplicates import Duplicate, duplicate_of, normalize_url
 from jobadvaisor.intake.entries import parse_entries, preview, tables_left_out
 from jobadvaisor.intake.imports import ImportBusyError, Imports
 from jobadvaisor.intake.ladder import login_wall_hosts
@@ -111,6 +113,7 @@ from jobadvaisor.triage.runs import RunBusyError, Runs, RunStateError
 HTTP_URL = re.compile(r"https?://[^\s/]+\S*")
 NOT_FOUND_DETAIL = "no attempt yielded the posting; paste its text or upload a PDF instead"
 UNSETTLED_UNREADABLE = "unsettled links unreadable"  # the error code of an invalid list file
+log = logging.getLogger(__name__)
 
 
 class BatchBody(BaseModel):
@@ -706,7 +709,9 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
                     title: Annotated[str | None, Form()] = None,
                     company: Annotated[str | None, Form()] = None,
                     location_raw: Annotated[str | None, Form()] = None,
-                    force: Annotated[bool, Form()] = False) -> dict:
+                    force: Annotated[bool, Form()] = False,
+                    open_link: Annotated[str | None, Form()] = None,
+                    locked_title: Annotated[str | None, Form()] = None) -> dict:
         """Store a posting from pasted `text`, a `url` or an uploaded PDF `file` (form-encoded,
         exactly one), with optional fields the user supplies. Answers as `stored_answer`, with
         the ladder's attempts for a URL. A link whose page duplicates a stored posting by text
@@ -720,7 +725,20 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         `{error: "settled by hand", detail, settled: {outcome}}` (`outcome` `closed` or
         `unreachable`); one that is stored as a posting answers that posting first. 503
         `unsettled links unreadable` while the list of unsettled links cannot be read (a `url`
-        only; nothing fetched)."""
+        only; nothing fetched).
+
+        A text or file may name the entry of „Offene Links“ it is for
+        (`openspec/changes/215-open-link-as-text/design.md` D1 to D5): `open_link`, a row's
+        http(s) link on a public host, or `locked_title`, a locked entry's title; not both and
+        not with `url` (422 `invalid request`). The posting is stored with the cleaned link
+        (`clean_link`), or the stored posting it duplicates by text gets it as an added link; a
+        stored posting that holds the link is a duplicate by `url` and stays as it is. A link
+        on a tracking host of the policy pack (`tracking_entry`) is never stored: a posting that
+        holds it answers as a duplicate by `url`, else the text is added without a link. Before
+        anything is stored: 503 `policy pack unreadable` (an `open_link` only), 503
+        `unsettled links unreadable`, 409 `link in run` while the computing run still has to
+        fetch the link. After the store, the entry leaves the list (`entry_removed`). The
+        answer's `entry` is `{removed, linked}` for a named entry, else null."""
         given = [value for value in (text and text.strip(), url and url.strip(), file) if value]
         if len(given) != 1:
             return problem(422, "invalid request", "submit exactly one of text, url or file")
@@ -728,18 +746,42 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return problem(422, "invalid request", "url must be an http or https address")
         if force and not url:
             return problem(422, "invalid request", "force needs a url")
+        open_link = (open_link or "").strip() or None
+        locked_title = (locked_title or "").strip() or None
+        if (open_link or locked_title) and url:
+            return problem(422, "invalid request", "a named entry needs text or a file")
+        if open_link and locked_title:
+            return problem(422, "invalid request", "name either open_link or locked_title")
+        if open_link and not (HTTP_URL.fullmatch(open_link) and alert_mail.public_link(open_link)):
+            return problem(422, "invalid request",
+                           "open_link must be an http or https address on a public host")
         supplied = {name: value for name, value in
                     (("title", title), ("company", company), ("location_raw", location_raw))
                     if value and value.strip()}
+        named = None if open_link is None else open_entry(open_link)
+        if isinstance(named, JSONResponse):
+            return named
+        if locked_title:
+            try:
+                read_unsettled_links(intake.root)
+            except DataRepositoryError as error:
+                return unsettled_unreadable(error)
         attempts = None
         try:
             if url:
                 posting_id, posting, duplicate, attempts = add_from_url(
                     intake, url.strip(), supplied, allow_text_duplicate=force)
             else:
-                submission = (Submission(text, "text", supplied=supplied) if file is None else
-                              Submission(pdf_text(file.file.read()), "pdf", supplied=supplied))
-                posting_id, posting, duplicate = add_submission(intake, submission)
+                source_text, source_type = ((text, "text") if file is None else
+                                            (pdf_text(file.file.read()), "pdf"))
+                if named and named.tracking and (found := duplicate_of(
+                        intake.postings(), urls=[open_link, named.url])):
+                    posting_id, duplicate = found.posting_id, found
+                    posting = read_posting(intake.root, posting_id)
+                else:
+                    urls = [named.url] if named and not named.tracking else []
+                    posting_id, posting, duplicate = add_submission(
+                        intake, Submission(source_text, source_type, urls, supplied))
         except PostingNotFoundError as error:
             return JSONResponse({
                 "error": "posting not found", "detail": NOT_FOUND_DETAIL,
@@ -750,7 +792,56 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return unsettled_unreadable(error)
         except NoPostingTextError as error:
             return problem(422, "no posting text", str(error))
-        return stored_answer(posting_id, posting, duplicate, attempts)
+        entry = None
+        if named:
+            held = {normalize_url(link) for link in posting.urls}
+            entry = {"removed": entry_removed(open_link, named.url, None),
+                     "linked": bool({normalize_url(open_link), normalize_url(named.url)} & held)}
+        elif locked_title:
+            entry = {"removed": entry_removed(None, None, locked_title), "linked": False}
+        return stored_answer(posting_id, posting, duplicate, attempts, entry)
+
+    def open_entry(link: str) -> RunEntry | JSONResponse:
+        """The open link of an add of text or a file as a run entry (`tracking_entry`: cleaned,
+        flagged on a tracking host of the policy pack), or the refusal that stores nothing: 503
+        `policy pack unreadable`, 503 `unsettled links unreadable`, 409 `link in run` while the
+        computing run still has to fetch the link (`AlertRuns.waiting`)."""
+        try:
+            hosts = read_policy_pack(intake.root).tracking_hosts or []
+        except (OSError, ValueError) as error:  # missing, unreadable or invalid
+            return problem(503, "policy pack unreadable", type(error).__name__)
+        named = tracking_entry(link, "", False, hosts)
+        try:
+            if alert_runs.waiting(link) or alert_runs.waiting(named.url):
+                return problem(409, "link in run", f"{named.url} is still in the alert run")
+        except DataRepositoryError as error:
+            return unsettled_unreadable(error)
+        return named
+
+    def entry_removed(link: str | None, cleaned: str | None, title: str | None) -> bool:
+        """Remove the row of `link` (or of its `cleaned` form) or the locked entry of `title`
+        after its posting was stored; whether the list no longer holds it. A missing entry
+        counts as removed. A run that holds the link (`LinkInRunError`) or a list that cannot
+        be read or written (`DataRepositoryError`) keeps it: logged by the error's type, never
+        raised, because the posting is stored."""
+        try:
+            if title is not None:
+                try:
+                    alert_runs.remove_locked(title)
+                except KeyError:
+                    pass
+                return True
+            for candidate in dict.fromkeys((link, cleaned)):
+                try:
+                    alert_runs.remove(candidate)
+                    return True
+                except KeyError:
+                    continue
+            return True
+        except (LinkInRunError, DataRepositoryError) as error:
+            log.warning("a posting was stored for an entry of the unsettled links, but the "
+                        "entry stays in the list (%s)", type(error).__name__)
+            return False
 
     @app.post("/postings/batch")
     def add_postings(body: BatchBody) -> dict:
@@ -1203,19 +1294,22 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
             return unsettled_unreadable(error)
 
     def stored_answer(posting_id: str, posting: Posting, duplicate: Duplicate | None,
-                      attempts: list | None) -> JSONResponse:
+                      attempts: list | None, entry: dict | None = None) -> JSONResponse:
         """201 with a new posting; 200 with the stored posting a submission duplicates, as
         written (with a link added for a text duplicate), `duplicate_by` naming the match
         ("url", "text" or "similar_text"), `similarity` (whole percent, `null` unless a
         duplicate by text) and `reopened` (the added link made a closed or unknown posting
-        available). Also `posting_id`, `duplicate`, `attempts` and `screening`."""
+        available). Also `posting_id`, `duplicate`, `attempts`, `screening` and `entry`
+        (`{removed, linked}` for an add that named an entry of the unsettled links, else
+        null: `add_posting`)."""
         return JSONResponse({"posting_id": posting_id, "posting": posting.model_dump(mode="json"),
                              "duplicate": duplicate is not None,
                              "duplicate_by": duplicate and duplicate.reason,
                              "similarity": duplicate and duplicate.similarity,
                              "reopened": bool(duplicate and duplicate.reopened),
                              "attempts": attempts,
-                             "screening": intake.guard.classifier is not None},
+                             "screening": intake.guard.classifier is not None,
+                             "entry": entry},
                             status_code=201 if duplicate is None else 200)
 
     @app.patch("/postings/{posting_id}")

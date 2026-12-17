@@ -221,10 +221,11 @@ def add_submission(intake: Intake, submission: Submission, *,
     `normalize_url`) in `urls` and `added_urls` and, for a `url` submission unless
     `submission.closed`, the availability available set by a check now, in one write;
     `reopened` is true when that changed a closed or unknown state. A text or PDF submission
-    read no page, so the stored posting keeps its availability and `reopened` stays false. Each such add and the store re-read the repository and
-    run the duplicate check again under `_STORE_LOCK` and `write_gate`, so concurrent
-    submissions store one posting, keep each other's links and never add a link to a posting
-    deleted meanwhile (that link is stored new). With `allow_text_duplicate` (the user's
+    read no page, so the stored posting keeps its availability and `reopened` stays false.
+    Each such add and the store re-read the repository and run the duplicate check again
+    under `_STORE_LOCK` and `write_gate`, so concurrent submissions store one posting, keep
+    each other's links and never add a link to a posting deleted meanwhile (that link is
+    stored new). With `allow_text_duplicate` (the user's
     explicit request), only a URL a posting was stored with (`stored_with`) is a duplicate;
     the new posting's URLs then leave every posting they were added to, whose availability
     stays; when that fails, the failure is logged and the new posting is still returned, its
