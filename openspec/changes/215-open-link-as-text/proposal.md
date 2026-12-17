@@ -18,9 +18,10 @@ This change implements [#215 (Offene Links: a link stays open after its posting 
 - **The form knows the entry.** The text form names the entry that the user came from. The user can paste the text or switch to „PDF“, and can detach the entry with „Zuordnung lösen“.
 - **The entry leaves the list.** The app removes the entry from „Offene Links“ when it has stored the posting. This holds for an open link and for an entry under „Ohne Link“.
 - **The posting gets the link.** The stored posting holds the open link, so the user can open it from the posting page. An entry under „Ohne Link“ has no link to give.
-- **A posting that is already stored.** When the text matches a stored posting, the app stores no second posting. The stored posting gets the link, and the entry leaves the list. The result shows which posting that is.
+- **A posting that is already stored.** The app stores no second posting when the text matches a stored one. The stored posting gets the link, and the entry leaves the list. The result shows which posting that is.
 - **The same from a run's failed entry.** „Text einfügen“ and „PDF hochladen“ of a failed entry in a run view carry that entry's link too.
-- **Side effect: the availability check covers the posting.** A posting added as text has no link today, so no check reads it. With the open link, the next check reads the posting, unless the link's host is on the login-wall list. Adding the text itself sets no availability.
+- **Side effect: the availability check covers the posting.** A posting added as text has no link today, so no check reads it. The next check reads a posting that holds the open link, unless the link's host is on the login-wall list. The app sets no availability when it stores the text.
+- **Exception: a link on a tracking host.** The app does not store a link on a listed tracking host, because the check would request it. The entry still leaves the list, and the result shows the link and says that the posting did not get it.
 
 ## Non-goals
 
@@ -39,7 +40,7 @@ None.
 
 ### Modified Capabilities
 
-- `posting-intake`: adds „Text or PDF added for an open link“, „Text or PDF for a stored posting adds the open link“, „Text or PDF added for a locked entry“, „Open link on a tracking host is not stored“, „Refused add for an entry of the list“ and „Entry kept when its add fails“.
+- `posting-intake`: adds „Text or PDF added for an open link“, „Entry removed with the add“, „Text or PDF for a stored posting adds the open link“, „Text or PDF added for a locked entry“, „Open link on a tracking host is not stored“, „Refused add for an entry of the list“, „Run that starts during an add“ and „Entry kept when its add fails“.
 - `web-ui`: adds „Entry named in the text and PDF form“, „How long the form names the entry“, „Result of an add for an entry of „Offene Links““, „Duplicate by text for an open link“, „Refused add for an entry in the form“ and „Failed run entry hands over its link“. Changes „Buttons of an open unsettled link's row“, „Actions on a locked entry“, „Count of unsettled links“, „Text similarity meter“ and „Posting no check can read, on its page“.
 
 ## Impact

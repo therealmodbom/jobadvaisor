@@ -1,11 +1,11 @@
 ## ADDED Requirements
 
 ### Requirement: Entry named in the text and PDF form
-„Text einfügen“ of an entry in „Offene Links“ SHALL open the text form with an empty text field, no chosen file and the focus in the text field. A grey note above the field SHALL name the entry's title, show an open link as a link that opens in a new tab, and say that the entry leaves „Offene Links“ when the posting is stored. For an open link, the note SHALL also say that the posting gets the link.
+„Text einfügen“ of an entry in „Offene Links“ SHALL open the text form with an empty text field, no chosen file and the focus in the text field. A grey note above the field SHALL name the entry's title, show an open link as a link that opens in a new tab, and say that the entry leaves „Offene Links“ when the posting is stored. The note of an open link SHALL also say that the posting gets the link unless the link is on a tracking host.
 
 #### Scenario: Open link named
 - **WHEN** the user chooses „Text einfügen“ on an open link
-- **THEN** the text form names that link's title and shows the link, its field is empty and has the focus
+- **THEN** the text form names that link's title, shows the link and says that the posting gets it unless it is on a tracking host, and its field is empty and has the focus
 
 #### Scenario: Locked entry named
 - **WHEN** the user chooses „Text einfügen“ on an entry under „Ohne Link“
@@ -31,7 +31,7 @@ The entry SHALL stay named when the user switches between „Text einfügen“ a
 - **THEN** the form names no entry
 
 ### Requirement: Result of an add for an entry of „Offene Links“
-The result of an add for an entry SHALL say that the entry left „Offene Links“, with a link there. For an open link, it SHALL also say whether the posting got the link. When the entry is still in the list, the result SHALL say so and ask the user to remove it there.
+The result of an add for an entry SHALL say whether the entry left „Offene Links“, with a link there. It SHALL ask the user to remove an entry that is still in the list. The result for an open link SHALL also say whether the posting got the link. It SHALL give the reason and show the open link when the posting did not get it.
 
 #### Scenario: New posting
 - **WHEN** an add of text for an open link stores a new posting
@@ -41,16 +41,24 @@ The result of an add for an entry SHALL say that the entry left „Offene Links�
 - **WHEN** an add of text for an entry under „Ohne Link“ stores a new posting
 - **THEN** the result says that the entry left „Offene Links“ and mentions no link of the posting
 
+#### Scenario: Link on a tracking host
+- **WHEN** an add of text for an open link on a listed tracking host stores a new posting
+- **THEN** the result says that the entry left „Offene Links“ and that the posting did not get the link because it is on a tracking host, and shows the link
+
 #### Scenario: Entry still listed
 - **WHEN** the posting is stored and the answer says that the entry is still in the list
-- **THEN** the result shows the posting as added and asks the user to remove the entry under „Offene Links“
+- **THEN** the result shows the posting as added, says whether it got the link, and asks the user to remove the entry under „Offene Links“
 
 ### Requirement: Duplicate by text for an open link
-When an add for an open link ends as a duplicate by text and the stored posting got the link, the result SHALL say that the text equals or resembles the shown stored posting and that the link was added to it. It SHALL offer no „Als eigene Anzeige speichern“.
+The result SHALL say that the text equals or resembles the shown stored posting, and that the link was added to it, when an add for an open link ends as a duplicate by text and the stored posting got the link. It SHALL offer no „Als eigene Anzeige speichern“.
 
 #### Scenario: Stored posting
 - **WHEN** an add of text for an open link ends as a duplicate by similar text
 - **THEN** the result shows the stored posting's title and company, says that the link was added to it, shows the similarity meter and offers no „Als eigene Anzeige speichern“
+
+#### Scenario: Stored posting without the tracking link
+- **WHEN** an add of text for an open link on a listed tracking host ends as a duplicate by text
+- **THEN** the result shows the stored posting's title and company, says that the posting did not get the link because it is on a tracking host, and shows no similarity meter
 
 ### Requirement: Refused add for an entry in the form
 A refused or failed add for an entry SHALL keep the text, the file and the named entry in the form, and the view SHALL say why the add did not work.
@@ -58,6 +66,10 @@ A refused or failed add for an entry SHALL keep the text, the file and the named
 #### Scenario: Refused add
 - **WHEN** the add is refused because a run still has to fetch the link
 - **THEN** the view says so, and the form still holds the text and names the entry
+
+#### Scenario: Unreadable policy pack
+- **WHEN** the add is refused because the policy pack cannot be read
+- **THEN** the view says that the rules file cannot be read and that nothing was added, and the form still holds the text and names the entry
 
 ### Requirement: Failed run entry hands over its link
 „Text einfügen“ and „PDF hochladen“ of a failed entry in a run view SHALL open the text or PDF form with that entry named, as „Text einfügen“ in „Offene Links“ does. This SHALL hold for the run of a pasted mail, of a mailbox check and of a retry. An entry shown without a link SHALL open the form without a named entry.
@@ -96,7 +108,7 @@ A posting no check can read is never checked: one that holds no link, such as a 
 - **THEN** the note says it was set by hand and that the next check replaces it
 
 #### Scenario: Text added for an open link
-- **WHEN** the user opens a posting added as text for an open link on a public host that is not login-walled, and sets it to closed
+- **WHEN** the user opens a posting that was stored from text for an open link on a public host that is not login-walled, and sets it to closed
 - **THEN** the note says it was set by hand and that the next check replaces it
 
 ### Requirement: Count of unsettled links
