@@ -110,7 +110,8 @@ class Submission:
     submission is stored with an availability set by a check at intake: closed when `closed`
     (the page showed a closed rule's text marker beside the posting text), else available.
     Text and PDF submissions are stored never checked; their `urls` hold at most the open link
-    the user added the text for (`openspec/changes/215-open-link-as-text/design.md` D3)."""
+    the user added the text for
+    (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D3)."""
 
     text: str
     source_type: Literal["url", "text", "pdf"]

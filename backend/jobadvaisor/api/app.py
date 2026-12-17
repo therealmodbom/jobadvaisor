@@ -728,15 +728,15 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         only; nothing fetched).
 
         A text or file may name the entry of „Offene Links“ it is for
-        (`openspec/changes/215-open-link-as-text/design.md` D1 to D5): `open_link`, a row's
-        http(s) link on a public host, or `locked_title`, a locked entry's title; not both and
-        not with `url` (422 `invalid request`). The posting is stored with the cleaned link
-        (`clean_link`), or the stored posting it duplicates by text gets it as an added link; a
-        stored posting that holds the link is a duplicate by `url` and stays as it is. A link
-        on a tracking host of the policy pack (`tracking_entry`) is never stored: a posting that
-        holds it answers as a duplicate by `url`, else the text is added without a link. Before
-        anything is stored: 503 `policy pack unreadable` (an `open_link` only), 503
-        `unsettled links unreadable`, 409 `link in run` while the computing run still has to
+        (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D1 to D5):
+        `open_link`, a row's http(s) link on a public host, or `locked_title`, a locked entry's
+        title; not both and not with `url` (422 `invalid request`). The posting is stored with
+        the cleaned link (`clean_link`), or the stored posting it duplicates by text gets it as
+        an added link; a stored posting that holds the link is a duplicate by `url` and stays as
+        it is. A link on a tracking host of the policy pack (`tracking_entry`) is never stored:
+        a posting that holds it answers as a duplicate by `url`, else the text is added without
+        a link. Before anything is stored: 503 `policy pack unreadable` (an `open_link` only),
+        503 `unsettled links unreadable`, 409 `link in run` while the computing run still has to
         fetch the link. After the store, the entry leaves the list (`entry_removed`). The
         answer's `entry` is `{removed, linked}` for a named entry, else null."""
         given = [value for value in (text and text.strip(), url and url.strip(), file) if value]

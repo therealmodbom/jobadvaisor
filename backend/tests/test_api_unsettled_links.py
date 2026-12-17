@@ -432,7 +432,8 @@ def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypa
     assert "\n" not in answer.json()["detail"] and seen == []
 
 
-# --- text or PDF added for an entry (`openspec/changes/215-open-link-as-text` D1 to D5) -------
+# --- text or PDF added for an entry -----------------------------------------------------------
+# (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D1 to D5)
 
 TRACKER = "https://trk.example.com/ls/click?upn=secret"
 SUPPLIED = {"title": "Backend Engineer", "company": "Harbor Freight Analytics GmbH",

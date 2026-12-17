@@ -1217,7 +1217,8 @@ def test_a_settled_row_sorts_by_its_hand_time_not_its_last_try(runs, tmp_path):
     assert list(shown(runs)) == [LINKS[1], LINKS[2], LINKS[0]]
 
 
-# --- read-only check for an add of text (`openspec/changes/215-open-link-as-text` D2) -------
+# --- read-only check for an add of text -------------------------------------------------------
+# (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D2)
 
 
 def test_waiting_names_only_a_link_the_computing_run_has_not_ended(runs, tmp_path, monkeypatch):

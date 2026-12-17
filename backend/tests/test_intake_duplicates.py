@@ -604,8 +604,9 @@ def test_a_duplicate_in_several_links_names_its_reason(api, closed_site):
 
 
 def test_a_text_for_an_open_link_adds_the_link_and_leaves_a_closed_posting_closed(intake):
-    """posting-intake → Scenario: Similar text stored (`openspec/changes/215-open-link-as-text`
-    D3): a text or PDF read no page, so the availability stays and nothing is reopened."""
+    """posting-intake → Scenario: Similar text stored
+    (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D3): a text or
+    PDF read no page, so the availability stays and nothing is reopened."""
     first = stored_from(intake, A)
     update_posting(intake.root, first, {"availability": Availability(
         state="closed", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")})

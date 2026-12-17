@@ -671,7 +671,7 @@ test('the closed intake outcomes have no axe violations', async () => {
   expect(await axe(container)).toHaveNoViolations()
 })
 
-// ---- text or PDF for an entry of „Offene Links“ (openspec/changes/215-open-link-as-text) ----
+// ---- text or PDF for an entry of „Offene Links“ (openspec/changes/archive/2026-12-17-215-open-link-as-text) ----
 
 const OPEN_A = { url: 'https://jobs.example.com/a', title: 'Stelle A' }
 const OPEN_B = { url: 'https://jobs.example.com/b', title: 'Stelle B' }
