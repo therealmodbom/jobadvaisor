@@ -541,9 +541,21 @@ test('a failed row lists the attempts and offers text and PDF, and the others ar
   expect(attempts).toHaveTextContent('Websuche nach einer anderen Quelle: keine Anzeige gefunden')
   await userEvent.click(within(rows[1]).getByRole('button', { name: 'Text einfügen' }))
   await userEvent.click(within(rows[1]).getByRole('button', { name: 'PDF hochladen' }))
-  expect(onText).toHaveBeenCalled()
-  expect(onPdf).toHaveBeenCalled()
+  expect(onText).toHaveBeenCalledWith({ url: entry(2).url, title: entry(2).title })
+  expect(onPdf).toHaveBeenCalledWith({ url: entry(2).url, title: entry(2).title })
   expect(filterNames()).toEqual(['Alle (3)', '2 hinzugefügt', '1 nicht gelesen'])
+})
+
+test('„Text einfügen“ of a refused tracking submission without a link names no entry', async () => {
+  const onText = vi.fn()
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /alert-mails/runs/r1': { body: run([
+    { url: '', title: 'Tracking-Link', state: 'failed', reason: 'tracking host' },
+  ], { status: 'done' }) } })
+  view({ onText })
+  const [refused] = rowsOf(await screen.findByRole('list', { name: 'Stand je Anzeige' }))
+  await userEvent.click(within(refused).getByRole('button', { name: 'Text einfügen' }))
+  expect(onText).toHaveBeenCalledWith(undefined)
 })
 
 test('a refused tracking submission is a failed row with the fixed reason and no link or address', async () => {

@@ -15,7 +15,7 @@ import { dayLabel, daysBefore, whenLabel } from '@/lib/german'
 import { mailboxReason, oversizedFailure } from '@/lib/mailbox'
 import { useMailbox } from '@/lib/mailbox-check'
 import { SETTINGS_HASH } from '@/lib/sections'
-import { isUnreadable, notifyUnsettledLinks } from '@/lib/unsettled-links'
+import { isUnreadable, type NamedEntry, notifyUnsettledLinks } from '@/lib/unsettled-links'
 import { cn, without } from '@/lib/utils'
 
 const MAILBOX_SECTION = `${SETTINGS_HASH}/postfach`
@@ -39,9 +39,13 @@ const folderSummary = (folders: MailboxAccount['folders']) => folders.names ? fo
  * grouped by mail, whose chosen entries are added as one alert run (`AlertRunView`). The account
  * is read when the source is first shown (`active`); a check that runs elsewhere, or whose pick
  * list is not finished, is found through `GET /mailbox`, and its ID stays in browser storage
- * (`useMailbox`). Without a mailbox it points to the settings. `onText` and `onPdf` switch the
- * intake view to the other sources, for an entry the run could not read. */
-export function MailboxView({ active, onText, onPdf }: { active: boolean; onText: () => void; onPdf: () => void }) {
+ * (`useMailbox`). Without a mailbox it points to the settings. `onText` and `onPdf` open the text
+ * or PDF form of the intake view for an entry the run could not read, named when it shows a link. */
+export function MailboxView({ active, onText, onPdf }: {
+  active: boolean
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
+}) {
   const box = useMailbox(active)
   const run = useAlertRun(runs, 'mailbox')
   const { account, check } = box
@@ -220,7 +224,7 @@ export function MailboxView({ active, onText, onPdf }: { active: boolean; onText
           {picking ? (
             <MailboxPickList key={ended.check_id} check={ended} reading={reading} failures={failures} finishing={finishing}
                              finishFailed={finishFailed} busyRun={busyRun} onBusyEnded={endBusy} onRead={readMail}
-                             onAdd={finish} onNothing={() => finish([])} onText={onText} />
+                             onAdd={finish} onNothing={() => finish([])} onText={() => onText()} />
           ) : (
             <Nothing check={ended} since={account.since} onDismiss={box.dismiss} />
           )}

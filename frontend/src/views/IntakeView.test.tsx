@@ -4,7 +4,8 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { UNREADABLE_LIST } from '@/components/alert-pick'
 import { axe } from '@/test-axe'
 import { pending, stubApi } from '@/test-api'
-import { MAILBOX } from '@/test-fixtures'
+import { MAILBOX, POOL } from '@/test-fixtures'
+import App from '@/App'
 import { IntakeView } from './IntakeView'
 import { POLL_MS } from './PoolView'
 
@@ -31,6 +32,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  window.location.hash = ''
   vi.unstubAllGlobals()
   vi.useRealTimers()
 })
@@ -667,4 +669,251 @@ test('the closed intake outcomes have no axe violations', async () => {
   await submitLines(URL, URL_B, URL_C)
   await screen.findByRole('list', { name: 'Ergebnis je Link' })
   expect(await axe(container)).toHaveNoViolations()
+})
+
+// ---- text or PDF for an entry of „Offene Links“ (openspec/changes/215-open-link-as-text) ----
+
+const OPEN_A = { url: 'https://jobs.example.com/a', title: 'Stelle A' }
+const OPEN_B = { url: 'https://jobs.example.com/b', title: 'Stelle B' }
+const LOCKED_X = { title: 'Senior AI Engineer (m/w/d)', reason: 'timeout', added_at: '2026-12-02T08:00:00Z' }
+
+const openRow = (entry: { url: string; title: string }) => ({
+  ...entry, source: 'mailbox', state: 'unread', tries: 1, added_at: '2026-12-01T08:00:00Z',
+  last_tried_at: '2026-12-01T09:00:00Z', attempts: [], reason: null, settled: null, in_run: false,
+})
+
+/** Serves the app on „Offene Links“ with `links` open and `locked` without a link; `POST
+ * /postings` answers `answer` and, when it succeeds and names an entry, drops that entry. */
+function serveOpenLinks(answer: object | ((call: { body: unknown }) => object),
+                        links = [openRow(OPEN_A), openRow(OPEN_B)], locked = [{ ...LOCKED_X }]) {
+  return stubApi({
+    ...HOSTS,
+    'GET /pool': { body: POOL },
+    'GET /unsettled-links': () => ({ body: { links, run_id: null, locked } }),
+    'POST /postings': (call) => {
+      const reply = (typeof answer === 'function' ? answer(call) : answer) as { status?: number }
+      const form = call.body as { open_link?: string; locked_title?: string }
+      if ((reply.status ?? 200) < 300) {
+        links.splice(0, links.length, ...links.filter((row) => row.url !== form.open_link))
+        locked.splice(0, locked.length, ...locked.filter((entry) => entry.title !== form.locked_title))
+      }
+      return reply
+    },
+  })
+}
+
+const openRows = () => Array.from(screen.getByRole('list', { name: 'Offene Links' }).children) as HTMLElement[]
+const sources = () => within(screen.getByRole('group', { name: 'Quelle der Anzeige' }))
+const entryResult = (entry: { removed: boolean; linked: boolean }, over: object = {}) => {
+  const reply = stored({ urls: entry.linked ? [OPEN_A.url] : [], source_type: 'text' })
+  return { ...reply, body: { ...reply.body, entry, ...over } }
+}
+
+async function openTextFor(row: number) {
+  window.location.hash = '#/offene-links'
+  await screen.findByRole('list', { name: 'Offene Links' })
+  await userEvent.click(within(openRows()[row]).getByRole('button', { name: 'Text einfügen' }))
+}
+
+async function pasteAndAdd(text = 'Wir suchen eine Backend-Entwicklerin.') {
+  await userEvent.type(screen.getByLabelText('Anzeigentext'), text)
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+}
+
+test('„Text einfügen“ of an open link names it in the text form, with an empty field that has the focus', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  expect(sources().getByRole('button', { name: 'Text einfügen' })).toHaveAttribute('aria-pressed', 'true')
+  const note = screen.getByText('Für den offenen Link „Stelle A“').parentElement!
+  expect(note).toHaveClass('bg-muted')
+  expect(within(note).getByRole('link', { name: /Stelle A/ })).toHaveAttribute('href', OPEN_A.url)
+  expect(within(note).getByRole('link', { name: /Stelle A/ })).toHaveAttribute('target', '_blank')
+  expect(note).toHaveTextContent('Nach dem Speichern verschwindet er aus „Offene Links“. Die Anzeige bekommt diesen Link, außer er liegt auf einem Tracking-Host.')
+  const field = screen.getByLabelText('Anzeigentext')
+  expect(field).toHaveValue('')
+  expect(field).toHaveFocus()
+  expect(await axe(document.body)).toHaveNoViolations()
+})
+
+test('a row without a title is named by its link', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true }), [openRow({ url: OPEN_A.url, title: '' })])
+  render(<App />)
+  await openTextFor(0)
+  expect(screen.getByText(`Für den offenen Link „${OPEN_A.url}“`)).toBeVisible()
+})
+
+test('the add of a named open link sends the link, and the result says the posting got it and the entry left the list', async () => {
+  const calls = serveOpenLinks(entryResult({ removed: true, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  expect(await screen.findByRole('link', { name: 'Anzeige hinzufügen, 3 offene Links' })).toBeVisible()
+  await pasteAndAdd()
+  expect(calls.find((call) => call.method === 'POST')!.body).toEqual(
+    { text: 'Wir suchen eine Backend-Entwicklerin.', open_link: OPEN_A.url })
+  expect(await screen.findByText('Die Anzeige hat den Link bekommen.')).toBeVisible()
+  expect(screen.getByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'In „Offene Links“ ansehen' })).toHaveAttribute('href', '#/offene-links')
+  expect(screen.getByRole('link', { name: 'Anzeige öffnen' })).toHaveAttribute('href', OPEN_A.url)
+  expect(await screen.findByRole('link', { name: 'Anzeige hinzufügen, 2 offene Links' })).toBeVisible()
+  expect(sources().getByRole('button', { name: 'Offene Links, 2 offene Links' })).toBeVisible()
+  expect(screen.queryByText(/Für den offenen Link/)).toBeNull()
+})
+
+test('the second link after the first opens with an empty field, so the first text cannot go to it', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  await screen.findByText('Die Anzeige hat den Link bekommen.')
+  await openTextFor(0)
+  expect(screen.getByText('Für den offenen Link „Stelle B“')).toBeVisible()
+  expect(screen.getByLabelText('Anzeigentext')).toHaveValue('')
+  expect(screen.getByLabelText('Anzeigentext')).toHaveFocus()
+})
+
+test('„Text einfügen“ of an entry under „Ohne Link“ names it without a link or a promise of one, and sends its title', async () => {
+  const calls = serveOpenLinks(entryResult({ removed: true, linked: false }))
+  render(<App />)
+  window.location.hash = '#/offene-links'
+  const locked = await screen.findByRole('list', { name: 'Ohne Link' })
+  await userEvent.click(within(locked).getByRole('button', { name: 'Text einfügen' }))
+  const note = screen.getByText('Für den Eintrag „Senior AI Engineer (m/w/d)“ ohne Link').parentElement!
+  expect(note).toHaveTextContent('Nach dem Speichern verschwindet er aus „Offene Links“.')
+  expect(note).not.toHaveTextContent('Tracking-Host')
+  expect(within(note).queryByRole('link')).toBeNull()
+  expect(screen.getByLabelText('Anzeigentext')).toHaveFocus()
+  await pasteAndAdd()
+  expect(calls.find((call) => call.method === 'POST')!.body).toEqual(
+    { text: 'Wir suchen eine Backend-Entwicklerin.', locked_title: LOCKED_X.title })
+  expect(await screen.findByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+  expect(screen.queryByText(/Die Anzeige hat (den|diesen) Link/)).toBeNull()
+})
+
+test('switching to „PDF“ keeps the named link, and the PDF goes for it', async () => {
+  const calls = serveOpenLinks(entryResult({ removed: true, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  await userEvent.click(sources().getByRole('button', { name: 'PDF' }))
+  expect(screen.getByText('Für den offenen Link „Stelle A“')).toBeVisible()
+  const file = new File(['%PDF'], 'stelle.pdf', { type: 'application/pdf' })
+  await userEvent.upload(screen.getByLabelText('Anzeige als PDF'), file)
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+  const body = calls.find((call) => call.method === 'POST')!.body as Record<string, unknown>
+  expect(body.open_link).toBe(OPEN_A.url)
+  expect(body.file).toBeInstanceOf(File)
+})
+
+test('„PDF hochladen“ of a named entry clears a file chosen before and focuses the file field', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  await userEvent.click(sources().getByRole('button', { name: 'PDF' }))
+  await userEvent.upload(screen.getByLabelText('Anzeige als PDF'), new File(['%PDF'], 'a.pdf', { type: 'application/pdf' }))
+  await openTextFor(1)
+  await userEvent.click(sources().getByRole('button', { name: 'PDF' }))
+  expect((screen.getByLabelText('Anzeige als PDF') as HTMLInputElement).files).toHaveLength(0)
+})
+
+test('„Zuordnung lösen“ removes the note, keeps the text and adds it without the link', async () => {
+  const calls = serveOpenLinks(stored())
+  render(<App />)
+  await openTextFor(0)
+  await userEvent.type(screen.getByLabelText('Anzeigentext'), 'Text')
+  await userEvent.click(screen.getByRole('button', { name: 'Zuordnung lösen' }))
+  expect(screen.queryByText(/Für den offenen Link/)).toBeNull()
+  expect(screen.getByLabelText('Anzeigentext')).toHaveValue('Text')
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+  expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ text: 'Text' })
+  expect(await screen.findByRole('heading', { name: 'Anzeige hinzugefügt' })).toBeVisible()
+  expect(screen.queryByText(/Offene Links“ verschwunden/)).toBeNull()
+})
+
+test('leaving the named form for „Link(s)“ and choosing „Text einfügen“ among the sources names no entry', async () => {
+  serveOpenLinks(stored())
+  render(<App />)
+  await openTextFor(0)
+  await userEvent.click(sources().getByRole('button', { name: 'Link(s)' }))
+  await userEvent.click(sources().getByRole('button', { name: 'Text einfügen' }))
+  expect(screen.queryByText(/Für den offenen Link/)).toBeNull()
+})
+
+test('a link on a tracking host: the result says the posting did not get it and shows it', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: false }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByText('Die Anzeige hat den Link nicht bekommen, weil er auf einem Tracking-Host liegt.')).toBeVisible()
+  const result = screen.getByRole('heading', { name: 'Anzeige hinzugefügt' }).closest('section')!
+  expect(within(result).getByRole('link', { name: /Stelle A/ })).toHaveAttribute('href', OPEN_A.url)
+  expect(within(result).getByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+})
+
+test('a posting that had the link already: the result says so, shows the stored posting and no meter', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true }, { duplicate: true, duplicate_by: 'url' }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByRole('heading', { name: 'Schon gespeichert' })).toBeVisible()
+  expect(screen.getByText('Die Anzeige hat diesen Link schon.')).toBeVisible()
+  expect(screen.getByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+  expect(screen.queryByRole('meter')).toBeNull()
+})
+
+test('an entry still in the list: the result shows the posting as added and asks to remove the entry there', async () => {
+  serveOpenLinks(entryResult({ removed: false, linked: true }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByRole('heading', { name: 'Anzeige hinzugefügt' })).toBeVisible()
+  expect(screen.getByText('Die Anzeige hat den Link bekommen.')).toBeVisible()
+  expect(screen.getByText('Der Eintrag steht noch unter „Offene Links“. Entferne ihn dort.')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'In „Offene Links“ ansehen' })).toBeVisible()
+})
+
+test('a duplicate by similar text that got the open link says so, with the meter and without „Als eigene Anzeige speichern“', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: true },
+                             { posting_id: 'p-7', duplicate: true, duplicate_by: 'similar_text', similarity: 87 }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByText('Der Link ist neu, aber der Anzeigentext ähnelt dieser gespeicherten Anzeige. '
+    + 'Der Link wurde ihr hinzugefügt. Das sind die gespeicherten Felder.')).toBeVisible()
+  expect(screen.getByRole('meter', { name: 'Textähnlichkeit' })).toHaveAttribute('aria-valuetext', '87 %')
+  expect(screen.getByText('87 %', { selector: 'span.font-bold' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Als eigene Anzeige speichern' })).toBeNull()
+  expect(screen.queryByText('Die Anzeige hat den Link bekommen.')).toBeNull()
+  expect(screen.getByLabelText('Titel')).toHaveValue(POSTING.title)
+  expect(screen.getByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+})
+
+test('a duplicate by text that did not get a tracking link says so, without the meter', async () => {
+  serveOpenLinks(entryResult({ removed: true, linked: false },
+                             { duplicate: true, duplicate_by: 'text', similarity: 100 }))
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByText(/es wurde nichts Neues gespeichert/)).toBeVisible()
+  expect(screen.getByText('Die Anzeige hat den Link nicht bekommen, weil er auf einem Tracking-Host liegt.')).toBeVisible()
+  expect(screen.queryByRole('meter')).toBeNull()
+})
+
+test.each([
+  [{ status: 409, body: { error: 'link in run', detail: 'x' } },
+   'Ein Lauf ruft diesen Link gerade ab. Danach kannst du den Text hinzufügen.'],
+  [{ status: 503, body: { error: 'policy pack unreadable', detail: 'ValueError' } },
+   'Die Regeln (policy-pack.json) sind nicht lesbar. Es wurde nichts hinzugefügt.'],
+  [{ status: 503, body: { error: 'unsettled links unreadable', detail: 'unsettled-links.json: x' } }, UNREADABLE_LIST],
+])('a refused add says why and keeps the text and the named entry (%#)', async (answer, message) => {
+  const calls = serveOpenLinks(answer)
+  render(<App />)
+  await openTextFor(0)
+  await pasteAndAdd()
+  expect(await screen.findByText(message)).toBeVisible()
+  expect(screen.getByLabelText('Anzeigentext')).toHaveValue('Wir suchen eine Backend-Entwicklerin.')
+  expect(screen.getByText('Für den offenen Link „Stelle A“')).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
+  expect(calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
+    { text: 'Wir suchen eine Backend-Entwicklerin.', open_link: OPEN_A.url },
+    { text: 'Wir suchen eine Backend-Entwicklerin.', open_link: OPEN_A.url }])
 })

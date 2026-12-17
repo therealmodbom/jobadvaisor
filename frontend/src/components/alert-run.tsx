@@ -10,19 +10,20 @@ import { StoreAsOwn } from '@/components/store-as-own'
 import { Button } from '@/components/ui/button'
 import { PANEL, PASTE_WORDS, ROW, ROW_BUTTON, type RunWords } from '@/lib/alert'
 import { ENDED_STATES, OUTCOMES, outcomeOf, type AlertRun, type Outcome, type RunEntry, type RunRowRef } from '@/lib/alert-run'
-import { handMark } from '@/lib/unsettled-links'
+import { handMark, type NamedEntry } from '@/lib/unsettled-links'
 import { cn, isWebUrl } from '@/lib/utils'
 
 /** The run of an alert mail, pasted or read from the mailbox: the state `run` (`useAlertRun`) as
  * its report. A run the server forgot shows a notice, a run whose polling failed offers a retry,
  * a run not read yet says so, and else the rows come with `RunPanel`. `words` name what leaving
- * the run means (`onOver`) for where the entries came from; `onText` and `onPdf` switch the
- * intake view to the other sources, for an entry that could not be read. */
+ * the run means (`onOver`) for where the entries came from; `onText` and `onPdf` open the text or
+ * PDF form of the intake view for an entry that could not be read, with that entry named when it
+ * shows a link (`RunRow`). */
 export function AlertRunView({ run, words = PASTE_WORDS, onText, onPdf, onOver }: {
   run: AlertRun
   words?: RunWords
-  onText: () => void
-  onPdf: () => void
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
   onOver: () => void
 }) {
   if (run.gone) {
@@ -76,8 +77,8 @@ function RunPanel({ entries, status, words, start, runId, cancelRequested, onTex
   runId: string | null
   cancelRequested: boolean
   start: (entries: RunEntry[], row: RunRowRef) => Promise<boolean>
-  onText: () => void
-  onPdf: () => void
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
   onOver: () => void
 }) {
   const crashId = useId()
@@ -299,13 +300,14 @@ export function AttemptDetails({ attempts }: { attempts: ShownAttempt[] }) {
  * was added to the matching posting and shows how alike the texts are (`similarity`); once the
  * run is over (`ended`) it offers to store the link as its own posting (`StoreAsOwn`), after a
  * confirmation that names that posting. A row stored that way (`forced`) whose page then failed
- * says the link stays with the stored posting, without the text and PDF options. */
+ * says the link stays with the stored posting, without the text and PDF options. A failed row's
+ * „Text einfügen“ and „PDF hochladen“ name the entry when it shows a link. */
 function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
   entry: AlertRunEntry
   ended: boolean
   forced: boolean
-  onText: () => void
-  onPdf: () => void
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
   onForce: () => Promise<boolean>
 }) {
   const byText = entry.state === 'duplicate' && entry.duplicate_by !== 'url'
@@ -313,6 +315,8 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
   const postingHref = `#/anzeigen/${encodeURIComponent(entry.posting_id ?? '')}`
   const matchName = match ? `„${match.title}“ bei ${match.company}` : 'einer gespeicherten Anzeige'
   const line = useRef<HTMLSpanElement>(null)
+  // A failed entry hands its link to the text and PDF form; a refused tracking entry shows none.
+  const named = entry.url ? { url: entry.url, title: entry.title } : undefined
   return (
     <li className={cn(ROW, entry.state === 'failed' && 'border-danger bg-danger-soft',
                       entry.state === 'waiting' && 'bg-background')}>
@@ -375,8 +379,8 @@ function RunRow({ entry, ended, forced, onText, onPdf, onForce }: {
               <>
                 <p className="text-[15px]">Füge stattdessen den Text ein oder lade ein PDF hoch.</p>
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" onClick={onText} className={ROW_BUTTON}>Text einfügen</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={onPdf} className={ROW_BUTTON}>PDF hochladen</Button>
+                  <Button type="button" size="sm" onClick={() => onText(named)} className={ROW_BUTTON}>Text einfügen</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => onPdf(named)} className={ROW_BUTTON}>PDF hochladen</Button>
                 </div>
               </>
             )}

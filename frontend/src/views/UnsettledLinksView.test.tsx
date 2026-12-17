@@ -108,12 +108,36 @@ test('a locked entry is listed under „Ohne Link“ with its title, reason and 
   expect(await axe(document.body)).toHaveNoViolations()
 })
 
-test('„Text einfügen“ of a locked entry opens the text source', async () => {
+test('„Text einfügen“ of a locked entry opens the text source with that entry named', async () => {
   serveLocked([])
   render(<App />)
   await screen.findByRole('heading', { level: 3, name: 'Ohne Link (2)' })
   await userEvent.click(within(lockedRows()[0]).getByRole('button', { name: 'Text einfügen' }))
   expect(tabs().getByRole('button', { name: 'Text einfügen' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('Für den Eintrag „Senior AI Engineer (m/w/d)“ ohne Link')).toBeVisible()
+})
+
+test('a text added for a locked entry drops it from „Ohne Link“, and both badges count one less', async () => {
+  const locked = LOCKED.map((entry) => ({ ...entry }))
+  const calls = serve([link(1)], null, {
+    'GET /unsettled-links': () => ({ body: { links: [link(1)], run_id: null, locked } }),
+    'POST /postings': (call) => {
+      const title = (call.body as { locked_title: string }).locked_title
+      locked.splice(0, locked.length, ...locked.filter((entry) => entry.title !== title))
+      return { status: 201, body: { posting_id: 'p-1', posting: { title: 'T', company: 'C', location_raw: 'K', source_type: 'text', urls: [], text: 'x' },
+                                    duplicate: false, duplicate_by: null, similarity: null, reopened: false, attempts: null,
+                                    screening: true, entry: { removed: true, linked: false } } }
+    },
+  })
+  render(<App />)
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 3 offene Links' })).toBeVisible()
+  await userEvent.click(within(lockedRows()[0]).getByRole('button', { name: 'Text einfügen' }))
+  await userEvent.type(screen.getByLabelText('Anzeigentext'), 'Text')
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+  expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ text: 'Text', locked_title: LOCKED[0].title })
+  expect(await nav().findByRole('link', { name: 'Anzeige hinzufügen, 2 offene Links' })).toBeVisible()
+  window.location.hash = '#/offene-links'
+  expect(await screen.findByRole('heading', { level: 3, name: 'Ohne Link (1)' })).toBeVisible()
 })
 
 test('„Entfernen“ drops a locked entry at once, announces it and moves the focus to the next one', async () => {
@@ -425,6 +449,26 @@ test('a retry run kept across a reload shows in the tab again', async () => {
   expect(await screen.findByRole('button', { name: 'Lauf abbrechen' })).toBeVisible()
 })
 
+test('„Text einfügen“ of an entry the retry failed names its link, and the add sends it', async () => {
+  sessionStorage.setItem(RETRY_KEY, 'r1')
+  const calls = serve([link(1)], null, {
+    'GET /alert-mails/runs/r1': { body: runOf([link(1)], { 0: 'failed' }, { status: 'done', done: 1 }) },
+    'POST /postings': { status: 201, body: {
+      posting_id: 'p-1', posting: { title: 'T', company: 'C', location_raw: 'K', source_type: 'text', urls: [link(1).url], text: 'x' },
+      duplicate: false, duplicate_by: null, similarity: null, reopened: false, attempts: null, screening: true,
+      entry: { removed: true, linked: true } } },
+  })
+  render(<App />)
+  const run = await screen.findByRole('list', { name: 'Stand je Anzeige' })
+  await userEvent.click(within(run).getByRole('button', { name: 'Text einfügen' }))
+  expect(screen.getByText('Für den offenen Link „Stelle 1“')).toBeVisible()
+  await userEvent.type(screen.getByLabelText('Anzeigentext'), 'Text')
+  await userEvent.click(screen.getByRole('button', { name: 'Hinzufügen' }))
+  expect(calls.find((call) => call.method === 'POST' && call.path === '/postings')!.body).toEqual(
+    { text: 'Text', open_link: link(1).url })
+  expect(await screen.findByText('Der Eintrag ist aus „Offene Links“ verschwunden.')).toBeVisible()
+})
+
 // ---- set an outcome by hand, and the section „Von dir erledigt“ ----
 
 const handAt = (outcome: 'closed' | 'unreachable', at: string) => ({ outcome, at })
@@ -502,14 +546,17 @@ test('settling five links two by two leaves both badges at 3', async () => {
   expect(tabs().getByRole('button', { name: 'Offene Links, 3 offene Links' })).toBeVisible()
 })
 
-test('while a run holds a link, all three buttons of its row are disabled and one info icon names them', async () => {
+test('while a run holds a link, all four buttons of its row are disabled and one info icon names them', async () => {
   serve([link(1), link(2, { state: 'waiting', in_run: true, tries: 0, last_tried_at: null, attempts: [] })], 'r1')
   render(<App />)
   await screen.findByRole('list', { name: 'Offene Links' })
   const [other, waiting] = rows()
-  for (const name of ['Erneut versuchen', 'Entfernen', 'Von Hand erledigen']) {
+  for (const name of ['Erneut versuchen', 'Text einfügen', 'Entfernen', 'Von Hand erledigen']) {
     expect(within(waiting).getByRole('button', { name })).toBeDisabled()
   }
+  expect(within(other).getByRole('button', { name: 'Text einfügen' })).toBeEnabled()
+  expect(within(waiting).getByRole('button', { name: 'Text einfügen' })).toHaveAccessibleDescription(
+    'Der laufende Lauf hat diesen Link noch vor sich. Danach kannst du ihn erneut versuchen, seinen Text einfügen, ihn entfernen oder von Hand erledigen.')
   expect(within(waiting).getAllByRole('button', { name: 'Warum sind die Knöpfe gesperrt?' })).toHaveLength(1)
   expect(within(other).getByRole('button', { name: 'Von Hand erledigen' })).toBeEnabled()
   expect(within(waiting).getByRole('button', { name: 'Von Hand erledigen' })).toHaveAccessibleDescription(/noch vor sich/)
@@ -517,14 +564,36 @@ test('while a run holds a link, all three buttons of its row are disabled and on
   expect(within(waiting).getByRole('tooltip')).toHaveTextContent('von Hand erledigen')
 })
 
-test('the three buttons of an open row stack in one 220 px column, their icons and texts left-aligned', async () => {
+test('the four buttons of an open row stack in one 220 px column in their order, icons and texts left-aligned', async () => {
   serve([link(1)])
   render(<App />)
   await screen.findByRole('list', { name: 'Offene Links' })
-  const buttons = ['Erneut versuchen', 'Entfernen', 'Von Hand erledigen'].map((name) => within(rows()[0]).getByRole('button', { name }))
+  const names = ['Erneut versuchen', 'Text einfügen', 'Entfernen', 'Von Hand erledigen']
+  const buttons = names.map((name) => within(rows()[0]).getByRole('button', { name }))
   for (const button of buttons) expect(button).toHaveClass('justify-start', 'text-left', 'sm:w-full')
   expect(buttons[0].parentElement).toHaveClass('sm:w-[220px]')
-  expect(buttons[2].parentElement).toBe(buttons[0].parentElement)
+  expect(Array.from(buttons[0].parentElement!.querySelectorAll('button')).map((button) => button.textContent)).toEqual(names)
+})
+
+test('„Text einfügen“ of an open row looks like the one under „Ohne Link“ and opens the text form with that link named', async () => {
+  serveLocked([link(1), link(2)])
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  const open = within(rows()[1]).getByRole('button', { name: 'Text einfügen' })
+  const locked = within(lockedRows()[0]).getByRole('button', { name: 'Text einfügen' })
+  expect(open.className).toBe(locked.className)
+  expect(open.querySelector('svg')!.getAttribute('class')).toBe(locked.querySelector('svg')!.getAttribute('class'))
+  await userEvent.click(open)
+  expect(tabs().getByRole('button', { name: 'Text einfügen' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByText('Für den offenen Link „Stelle 2“')).toBeVisible()
+  expect(screen.getByLabelText('Anzeigentext')).toHaveFocus()
+})
+
+test('a link the computing run does not hold keeps „Text einfügen“ enabled', async () => {
+  serve([link(1)], 'r1')
+  render(<App />)
+  await screen.findByRole('list', { name: 'Offene Links' })
+  expect(within(rows()[0]).getByRole('button', { name: 'Text einfügen' })).toBeEnabled()
 })
 
 test('the column of a settled row spans the row on a phone, so „Rückgängig“ does too', async () => {
