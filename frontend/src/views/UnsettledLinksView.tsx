@@ -11,7 +11,7 @@ import { WhyDisabled } from '@/components/why'
 import { PANEL, resolutionReason, RETRY_WORDS, ROW, ROW_BUTTON } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
 import { whenLabel } from '@/lib/german'
-import { daysInList, HAND_WORDS, isLongFailing, isUnreadable, type LockedEntry, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
+import { daysInList, HAND_WORDS, isLongFailing, isUnreadable, type LockedEntry, type NamedEntry, notifyUnsettledLinks, type UnsettledLink, type UnsettledState } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 /** The outcome word of a row, its tone and icon. Capitalised like every outcome word of the list;
@@ -75,13 +75,18 @@ const BUSY_REASON = 'Gerade rechnet ein Lauf. Danach kannst du die Links erneut 
  * in the served order; the rows, the focus moves and the head's count come from that one sorted
  * array. The head adds „, n davon zum Entscheiden“ (a single open link: „, zum Entscheiden“). A
  * long-failing link is a hint only: nothing about its retry or removal changes. `onText` and
- * `onPdf` switch the intake view to the other sources, for an entry of the retry run that could
+ * `onPdf` open the text or PDF form of the intake view with the entry named (`NamedEntry`): from
+ * „Text einfügen“ of an open row or a locked entry, and for an entry of the retry run that could
  * not be read.
  *
  * The section „Ohne Link (n)“ below the open links lists the locked entries (`state.locked`), one
  * `LockedRow` each with „Text einfügen“ (`onText`) and „Entfernen“; they take no retry, no hand
  * outcome and no long-failing hint, and the head's link count leaves them out. */
-export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledState; onText: () => void; onPdf: () => void }) {
+export function UnsettledLinksView({ state, onText, onPdf }: {
+  state: UnsettledState
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
+}) {
   const run = useAlertRun(retryRuns)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const detailsRef = useRef<HTMLDetailsElement>(null)
@@ -286,6 +291,7 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
           {open.map((link, index) => (
             <LinkRow key={link.url} link={link} busy={busy} removeRef={buttonRef(`remove:${link.url}`)}
                      settleRef={buttonRef(`settle:${link.url}`)} onRetry={() => retry([link])}
+                     onText={() => onText({ url: link.url, title: link.title })}
                      onRemove={() => void remove(link, index)} onSettle={(outcome) => void settle(link, index, outcome)} />
           ))}
         </ul>
@@ -299,7 +305,8 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
           </p>
           <ul aria-label="Ohne Link" className="flex flex-col gap-2.5">
             {state.locked.map((entry, index) => (
-              <LockedRow key={entry.title} entry={entry} removeRef={buttonRef(`locked:${entry.title}`)} onText={onText}
+              <LockedRow key={entry.title} entry={entry} removeRef={buttonRef(`locked:${entry.title}`)}
+                         onText={() => onText({ url: null, title: entry.title })}
                          onRemove={() => void removeLocked(entry, index)} />
             ))}
           </ul>
@@ -327,17 +334,19 @@ export function UnsettledLinksView({ state, onText, onPdf }: { state: UnsettledS
 /** One unsettled link: its outcome, title, link, the meta line (source, runs, since when, last try),
  * what the outcome means where it needs a word, and the attempts of the last try. A long-failing
  * row (`isLongFailing`) adds the pill „Über n Tage erfolglos“ beside the outcome word and, before
- * the attempts, the advice to settle the link by hand, also while the row is `in_run`. `busy` (an
- * alert run computes) disables „Erneut versuchen“, and „Entfernen“ and „Von Hand erledigen“ too
- * for a row the run still has to fetch, with one info icon that says why (its label names one
- * button or all three); `removeRef` and `settleRef` hand those buttons to the list, for the focus
- * move; `onSettle` gets the outcome the user chose in the menu. */
-function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle }: {
+ * the attempts, the advice to settle the link by hand, also while the row is `in_run`. The column
+ * stacks „Erneut versuchen“, „Text einfügen“ (`onText`, the text form with this link named),
+ * „Entfernen“ and „Von Hand erledigen“. `busy` (an alert run computes) disables „Erneut
+ * versuchen“, and the other three too for a row the run still has to fetch, with one info icon
+ * that says why (its label names one button or all); `removeRef` and `settleRef` hand those
+ * buttons to the list, for the focus move; `onSettle` gets the outcome the user chose in the menu. */
+function LinkRow({ link, busy, removeRef, settleRef, onRetry, onText, onRemove, onSettle }: {
   link: UnsettledLink
   busy: boolean
   removeRef: (button: HTMLButtonElement | null) => void
   settleRef: (button: HTMLButtonElement | null) => void
   onRetry: () => void
+  onText: () => void
   onRemove: () => void
   onSettle: (outcome: HandOutcome) => void
 }) {
@@ -394,6 +403,10 @@ function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle
                   onClick={onRetry} className={STACKED}>
             <RotateCw className="size-4" aria-hidden="true" />Erneut versuchen
           </Button>
+          <Button type="button" size="sm" variant="outline" disabled={link.in_run}
+                  aria-describedby={link.in_run ? whyId : undefined} onClick={onText} className={STACKED}>
+            <ClipboardPaste className="size-4" aria-hidden="true" />Text einfügen
+          </Button>
           <Button type="button" size="sm" variant="outline" ref={removeRef} disabled={link.in_run}
                   aria-describedby={link.in_run ? whyId : undefined} onClick={onRemove} className={STACKED}>
             <Trash2 className="size-4" aria-hidden="true" />Entfernen
@@ -403,7 +416,7 @@ function LinkRow({ link, busy, removeRef, settleRef, onRetry, onRemove, onSettle
         </div>
         {busy && (
           <WhyDisabled id={whyId} label={link.in_run ? 'Warum sind die Knöpfe gesperrt?' : 'Warum ist „Erneut versuchen“ gesperrt?'}
-                       reason={link.in_run ? 'Der laufende Lauf hat diesen Link noch vor sich. Danach kannst du ihn erneut versuchen, entfernen oder von Hand erledigen.' : BUSY_REASON} />
+                       reason={link.in_run ? 'Der laufende Lauf hat diesen Link noch vor sich. Danach kannst du ihn erneut versuchen, seinen Text einfügen, ihn entfernen oder von Hand erledigen.' : BUSY_REASON} />
         )}
       </div>
     </li>
@@ -453,7 +466,7 @@ function SettleMenu({ buttonRef, disabled, describedBy, onChoose }: {
 }
 
 /** One locked entry: the badge „Kein Stellenlink“, its title, the German reason, the meta line
- * („Postfach · offen seit …“), „Text einfügen“ (`onText`, the text source) and „Entfernen“
+ * („Postfach · offen seit …“), „Text einfügen“ (`onText`, the text form with this entry named) and „Entfernen“
  * (`onRemove`); `removeRef` hands that button to the list, for the focus move. No link, no retry:
  * the app kept no address to fetch. */
 function LockedRow({ entry, removeRef, onText, onRemove }: {

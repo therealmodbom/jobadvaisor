@@ -25,6 +25,11 @@ export type UnsettledLink = {
  * it was kept. It has no link: the user pastes its text or removes it. */
 export type LockedEntry = { title: string; reason: string; added_at: string }
 
+/** The entry of „Offene Links“ a text or PDF is added for (`POST /postings` with `open_link` or
+ * `locked_title`): an open row, `url` its link, or a locked entry, `url` null. `title` may be
+ * empty for a row without a title; the form then names the link. */
+export type NamedEntry = { url: string | null; title: string }
+
 /** The failed tries from which an open link counts as long-failing. */
 export const LONG_FAILING_TRIES = 2
 

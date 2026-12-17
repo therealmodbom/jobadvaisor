@@ -626,6 +626,17 @@ test('a mailbox run with failed entries says their links are kept under "Offene 
   expect(screen.queryByText(/wieder an/)).toBeNull()
 })
 
+test('„PDF hochladen“ of a failed mailbox entry opens the PDF form with that entry named', async () => {
+  const onPdf = vi.fn()
+  sessionStorage.setItem(RUN_KEY, 'r1')
+  stubApi({ 'GET /mailbox': { body: CHECKED },
+            'GET /alert-mails/runs/r1': { body: { run_id: 'r1', status: 'done', error: null, cancel_requested: false, total: 1, done: 1,
+              entries: [{ url: mailEntry(2).url, title: 'Stelle 2', state: 'failed' }] } } })
+  view({ onPdf })
+  await userEvent.click(await screen.findByRole('button', { name: 'PDF hochladen' }))
+  expect(onPdf).toHaveBeenCalledWith({ url: mailEntry(2).url, title: 'Stelle 2' })
+})
+
 test('a cancelled mailbox run says after how many entries and where the links of the rest are kept', async () => {
   sessionStorage.setItem(RUN_KEY, 'r1')
   stubApi({ 'GET /mailbox': { body: CHECKED },

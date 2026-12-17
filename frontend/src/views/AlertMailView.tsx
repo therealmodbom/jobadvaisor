@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/input'
 import { PANEL, plural, preselected, runEntries } from '@/lib/alert'
 import { runStore, useAlertRun } from '@/lib/alert-run'
+import type { NamedEntry } from '@/lib/unsettled-links'
 
 const store = runStore('jobadvaisor.alert-run', 'jobadvaisor.alert-run-base')
 
@@ -42,8 +43,13 @@ function readFailure(error: unknown): string {
  * (`POST /alert-mails/runs`, polled) and see each entry's outcome. The run's ID stays in
  * `sessionStorage`, so a reload, or leaving the source and coming back, shows the run again; a
  * 409 attaches to the computing run; a 404 means the server forgot it. `onUrl`, `onText` and
- * `onPdf` switch the intake view to the other sources, for what the mail could not deliver. */
-export function AlertMailView({ onUrl, onText, onPdf }: { onUrl: () => void; onText: () => void; onPdf: () => void }) {
+ * `onPdf` switch the intake view to the other sources, for what the mail could not deliver; a
+ * failed run entry with a link hands it to `onText` and `onPdf` (`NamedEntry`). */
+export function AlertMailView({ onUrl, onText, onPdf }: {
+  onUrl: () => void
+  onText: (entry?: NamedEntry) => void
+  onPdf: (entry?: NamedEntry) => void
+}) {
   const run = useAlertRun(store)
   const [text, setText] = useState('')
   /** The clipboard's HTML part of the last paste; null after typing into an empty field, a plain paste or a clear. */
@@ -126,7 +132,7 @@ export function AlertMailView({ onUrl, onText, onPdf }: { onUrl: () => void; onT
               text="In dieser Mail wurde kein Link zu einer Stellenanzeige gefunden. Prüfe, ob du die ganze Mail kopiert hast, oder füge die Anzeigen einzeln als Link oder Text ein.">
         <div className="flex flex-wrap gap-2">
           <Button type="button" onClick={onUrl}>Link einfügen</Button>
-          <Button type="button" variant="outline" onClick={onText}>Text einfügen</Button>
+          <Button type="button" variant="outline" onClick={() => onText()}>Text einfügen</Button>
           <Button type="button" variant="outline" onClick={startOver}>Andere Mail einfügen</Button>
         </div>
       </Notice>
@@ -158,7 +164,7 @@ export function AlertMailView({ onUrl, onText, onPdf }: { onUrl: () => void; onT
           {answer.truncated && <Note>Die Mail enthält mehr als 100 Stellen. Nur die ersten 100 sind aufgeführt.</Note>}
           <ul aria-label="Gefundene Stellen" className="flex flex-col gap-2.5">
             {entries.map((entry, index) => (
-              <PickRow key={index} entry={entry} id={`alert-entry-${index}`} checked={selected.has(index)} onText={onText}
+              <PickRow key={index} entry={entry} id={`alert-entry-${index}`} checked={selected.has(index)} onText={() => onText()}
                        onToggle={() => setSelected((now) => {
                          const next = new Set(now)
                          if (!next.delete(index)) next.add(index)

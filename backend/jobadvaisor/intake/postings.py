@@ -109,7 +109,9 @@ class Submission:
     `urls` holds the submitted URL first, then any alternative source used. A `url`
     submission is stored with an availability set by a check at intake: closed when `closed`
     (the page showed a closed rule's text marker beside the posting text), else available.
-    Text and PDF submissions are stored never checked."""
+    Text and PDF submissions are stored never checked; their `urls` hold at most the open link
+    the user added the text for
+    (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D3)."""
 
     text: str
     source_type: Literal["url", "text", "pdf"]
@@ -217,12 +219,14 @@ def add_submission(intake: Intake, submission: Submission, *,
     newly stored one (`store_posting`) with `None`; a returned posting is as the file holds it.
 
     A duplicate by text of a submission with `urls` gets each of them it does not have (by
-    `normalize_url`) in `urls` and `added_urls` and, unless `submission.closed`, the
-    availability available set by a check now, in one write; `reopened` is true when that
-    changed a closed or unknown state. Each such add and the store re-read the repository and
-    run the duplicate check again under `_STORE_LOCK` and `write_gate`, so concurrent
-    submissions store one posting, keep each other's links and never add a link to a posting
-    deleted meanwhile (that link is stored new). With `allow_text_duplicate` (the user's
+    `normalize_url`) in `urls` and `added_urls` and, for a `url` submission unless
+    `submission.closed`, the availability available set by a check now, in one write;
+    `reopened` is true when that changed a closed or unknown state. A text or PDF submission
+    read no page, so the stored posting keeps its availability and `reopened` stays false.
+    Each such add and the store re-read the repository and run the duplicate check again
+    under `_STORE_LOCK` and `write_gate`, so concurrent submissions store one posting, keep
+    each other's links and never add a link to a posting deleted meanwhile (that link is
+    stored new). With `allow_text_duplicate` (the user's
     explicit request), only a URL a posting was stored with (`stored_with`) is a duplicate;
     the new posting's URLs then leave every posting they were added to, whose availability
     stays; when that fails, the failure is logged and the new posting is still returned, its
@@ -275,7 +279,7 @@ def _recheck(intake: Intake, submission: Submission,
     updates: dict[str, object] = {"urls": posting.urls + new,
                                   "added_urls": (posting.added_urls or []) + new}
     reopened = False
-    if not submission.closed:
+    if submission.source_type == "url" and not submission.closed:  # a text or PDF read no page
         reopened = posting.availability is not None and posting.availability.state != "available"
         updates["availability"] = Availability(
             state="available", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")

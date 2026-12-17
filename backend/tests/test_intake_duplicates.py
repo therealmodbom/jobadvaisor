@@ -601,3 +601,29 @@ def test_a_duplicate_in_several_links_names_its_reason(api, closed_site):
         f"{closed_site.url}/alt", f"{closed_site.url}/open"]}).json()["results"]
     assert [(r["outcome"], r.get("duplicate_by")) for r in results] == [
         ("duplicate", "text"), ("duplicate", "url")]
+
+
+def test_a_text_for_an_open_link_adds_the_link_and_leaves_a_closed_posting_closed(intake):
+    """posting-intake → Scenario: Similar text stored
+    (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D3): a text or
+    PDF read no page, so the availability stays and nothing is reopened."""
+    first = stored_from(intake, A)
+    update_posting(intake.root, first, {"availability": Availability(
+        state="closed", set_at=datetime.now(UTC), set_by="check").model_dump(mode="json")})
+    before = on_disk(intake, first).availability
+    posting_id, posting, duplicate = add_submission(intake, Submission(SIMILAR, "text", [B]))
+    assert (posting_id, duplicate) == (first, Duplicate(first, "similar_text", 93, False))
+    assert (posting.urls, posting.added_urls) == ([A, B], [B])
+    assert on_disk(intake, first).availability == before
+    assert on_disk(intake, first).source_type == "url" and len(stored(intake.root)) == 1
+
+
+@pytest.mark.parametrize("source_type", ["text", "pdf"])
+def test_a_new_text_with_an_open_link_is_stored_never_checked_with_it(intake, source_type):
+    """posting-intake → Scenario: Text for an open link: the link is one the posting was
+    stored with, not an added one."""
+    posting_id, posting, duplicate = add_submission(
+        intake, Submission(TEXT, source_type, [B]))
+    assert duplicate is None and posting.availability is None
+    assert (posting.urls, posting.added_urls, posting.source_type) == ([B], None, source_type)
+    assert on_disk(intake, posting_id).urls == [B]

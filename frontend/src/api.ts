@@ -407,6 +407,9 @@ export type IntakeAnswer = {
   reopened: boolean
   attempts: Attempt[] | null
   screening: boolean
+  /** For an add that named an entry of „Offene Links“: whether the list no longer holds it and
+   * whether the answered posting holds the open link (always false for a locked entry). */
+  entry: { removed: boolean; linked: boolean } | null
 }
 
 /** The folder choice of the mailbox: every folder but the system folders, or exactly `names`. */

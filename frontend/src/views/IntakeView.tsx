@@ -4,7 +4,7 @@ import { api, ApiError, type Attempt, type BatchResult, type HandOutcome, type I
 import { OpenLinksAnchor, UNREADABLE_LIST } from '@/components/alert-pick'
 import { AttemptList } from '@/components/attempts'
 import { CountBadge } from '@/components/count-badge'
-import { PostingFields } from '@/components/posting'
+import { OriginalLink, PostingFields } from '@/components/posting'
 import { Similarity } from '@/components/similarity'
 import { StoreAsOwn } from '@/components/store-as-own'
 import { AlertMailView } from '@/views/AlertMailView'
@@ -15,7 +15,7 @@ import { ErrorWithRetry, Loading } from '@/components/states'
 import { Button } from '@/components/ui/button'
 import { Input, Textarea } from '@/components/ui/input'
 import { categoryNames } from '@/lib/german'
-import { countOf, handMark, isUnreadable, UNREADABLE_ERROR, useUnsettledLinks } from '@/lib/unsettled-links'
+import { countOf, handMark, isUnreadable, type NamedEntry, notifyUnsettledLinks, UNREADABLE_ERROR, useUnsettledLinks } from '@/lib/unsettled-links'
 import { cn } from '@/lib/utils'
 
 type Source = 'url' | 'text' | 'pdf' | 'mail' | 'mailbox'
@@ -26,16 +26,19 @@ type Status =
   | { kind: 'closed'; attempts: Attempt[] }
   | { kind: 'settled'; outcome: HandOutcome }
   | { kind: 'error'; message: string }
-  | { kind: 'done'; answer: IntakeAnswer; link: string | null; forced: boolean }
+  | { kind: 'done'; answer: IntakeAnswer; link: string | null; forced: boolean; entry: NamedEntry | null }
   | { kind: 'batch'; results: BatchResult[] }
 
 const SOURCES: [Source, string][] = [['url', 'Link(s)'], ['text', 'Text einfügen'], ['pdf', 'PDF'], ['mail', 'Alert-Mail'], ['mailbox', 'Postfach']]
 
 /** German text for a failed intake request; the API's own detail is English and stays out. An
- * invalid list of open links (503) says so (`UNREADABLE_LIST`). */
+ * invalid list of open links (503) says so (`UNREADABLE_LIST`), and so do an add for an open link
+ * that a run still has to fetch (409 `link in run`) and an unreadable policy pack (503). */
 function intakeError(error: unknown): string {
   if (!(error instanceof ApiError) || error.status === 0) return 'Der Server ist nicht erreichbar.'
   if (isUnreadable(error)) return UNREADABLE_LIST
+  if (error.error === 'link in run') return 'Ein Lauf ruft diesen Link gerade ab. Danach kannst du den Text hinzufügen.'
+  if (error.error === 'policy pack unreadable') return 'Die Regeln (policy-pack.json) sind nicht lesbar. Es wurde nichts hinzugefügt.'
   if (error.error === 'no posting text') return 'Darin wurde kein Anzeigentext gefunden.'
   if (error.error === 'invalid request') {
     return 'Die Eingabe wurde nicht angenommen. Ein Link muss mit http:// oder https:// beginnen.'
@@ -51,7 +54,14 @@ function intakeError(error: unknown): string {
  * (`ImportView`); with `open` (route `#/offene-links`) the source "Offene Links", whose count
  * (`useUnsettledLinks`) is a badge on its button. The views stay mounted while another source
  * shows, so an import or an alert run keeps polling; choosing "Liste" or "Offene Links" or
- * leaving them changes the route. */
+ * leaving them changes the route.
+ *
+ * „Text einfügen“ or „PDF hochladen“ of an entry of „Offene Links“ or of a failed run entry opens
+ * the text or PDF form with that entry named (`openFor`, `EntryNote`): the text and the file are
+ * cleared and the field takes the focus, and the add sends `open_link` or `locked_title`, so the
+ * entry leaves the list. Switching between „Text einfügen“ and „PDF“ keeps the entry; another
+ * source, „Zuordnung lösen“ and a successful add end it. A failed add keeps it with the text and
+ * the file, for „Erneut versuchen“. */
 export function IntakeView({ list = false, open = false }: { list?: boolean; open?: boolean }) {
   const [source, setSource] = useState<Source>('url')
   const chosen: Source | 'list' | 'open' = list ? 'list' : open ? 'open' : source
@@ -59,17 +69,27 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
   const [url, setUrl] = useState('')
   const [text, setText] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  /** Remounts the file input, so a cleared `file` also clears the chosen file it shows. */
+  const [fileKey, setFileKey] = useState(0)
+  const [named, setNamed] = useState<NamedEntry | null>(null)
+  /** The field that takes the focus once the form shows, after it was opened for an entry. */
+  const focusField = useRef<'text' | 'pdf' | null>(null)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const running = status.kind === 'running'
   const forced = useRef<FormData | null>(null) // the add of a link as its own posting, kept for its retry
 
   /** Posts one posting (`POST /postings`) and shows its answer or why it failed. `form` holds a
-   * `url`, `text` or `file`; a link stored as its own posting adds `force`. */
-  async function send(form: FormData) {
+   * `url`, `text` or `file`; a link stored as its own posting adds `force`. `entry` is the entry
+   * of „Offene Links“ the add names: a successful add ends the naming and reads the list again. */
+  async function send(form: FormData, entry: NamedEntry | null = null) {
     setStatus({ kind: 'running' })
     try {
       const answer = await api<IntakeAnswer>('/postings', { method: 'POST', form })
-      setStatus({ kind: 'done', answer, link: form.get('url') as string | null, forced: form.has('force') })
+      setStatus({ kind: 'done', answer, link: form.get('url') as string | null, forced: form.has('force'), entry })
+      if (entry) {
+        setNamed(null)
+        notifyUnsettledLinks()
+      }
     } catch (error) {
       const settled = error instanceof ApiError && error.error === 'settled by hand' ? error.body.settled as { outcome: HandOutcome } | undefined : undefined
       if (settled) {
@@ -117,17 +137,45 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
     else if (source === 'text' && text.trim()) form.set('text', text)
     else if (source === 'pdf' && file) form.set('file', file)
     else return
-    await send(form)
+    const entry = source === 'url' ? null : named
+    if (entry?.url) form.set('open_link', entry.url)
+    else if (entry) form.set('locked_title', entry.title)
+    await send(form, entry)
   }
 
   /** The retry of a failed add: a link stored as its own posting goes out forced again, anything else is submitted anew. */
   const retry = () => forced.current ? void send(forced.current) : void submit()
 
-  function switchTo(next: Source) {
+  /** Shows the source `next`. A source button keeps the named entry only between „Text einfügen“
+   * and „PDF“; `keep` false ends it whatever the source. */
+  function switchTo(next: Source, keep = true) {
     if (list || open) window.location.assign('#/hinzufuegen')
+    const textual = (choice: Source | 'list' | 'open') => choice === 'text' || choice === 'pdf'
+    if (!keep || !textual(chosen) || !textual(next)) setNamed(null)
     setSource(next)
     setStatus({ kind: 'idle' })
   }
+
+  /** Opens the text or PDF form from another view: with `entry` (an entry of „Offene Links“ or a
+   * failed run entry with a link) it is named, the text and the file are cleared and the field
+   * takes the focus; without one the form names no entry. */
+  function openFor(next: 'text' | 'pdf', entry?: NamedEntry) {
+    switchTo(next, false)
+    if (!entry) return
+    setNamed(entry)
+    setText('')
+    setFile(null)
+    setFileKey((key) => key + 1)
+    focusField.current = next
+  }
+  const onText = (entry?: NamedEntry) => openFor('text', entry)
+  const onPdf = (entry?: NamedEntry) => openFor('pdf', entry)
+
+  useEffect(() => {
+    if (focusField.current === null || chosen !== focusField.current) return
+    document.getElementById(focusField.current === 'text' ? 'posting-text' : 'posting-pdf')?.focus()
+    focusField.current = null
+  })
 
   const submitLabel = running ? 'Wird hinzugefügt…' : 'Hinzufügen'
   return (
@@ -157,15 +205,15 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
       <div hidden={chosen !== 'list'}><ImportView /></div>
 
       <div hidden={chosen !== 'mail'}>
-        <AlertMailView onUrl={() => switchTo('url')} onText={() => switchTo('text')} onPdf={() => switchTo('pdf')} />
+        <AlertMailView onUrl={() => switchTo('url', false)} onText={onText} onPdf={onPdf} />
       </div>
 
       <div hidden={chosen !== 'mailbox'}>
-        <MailboxView active={chosen === 'mailbox'} onText={() => switchTo('text')} onPdf={() => switchTo('pdf')} />
+        <MailboxView active={chosen === 'mailbox'} onText={onText} onPdf={onPdf} />
       </div>
 
       <div hidden={chosen !== 'open'}>
-        <UnsettledLinksView state={unsettled} onText={() => switchTo('text')} onPdf={() => switchTo('pdf')} />
+        <UnsettledLinksView state={unsettled} onText={onText} onPdf={onPdf} />
       </div>
 
       <div hidden={chosen !== 'url' && chosen !== 'text' && chosen !== 'pdf'} className="flex flex-col gap-6">
@@ -181,6 +229,9 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
               <Button type="submit" disabled={running} className="self-start">{submitLabel}</Button>
             </div>
           )}
+          {named && (source === 'text' || source === 'pdf') && (
+            <EntryNote entry={named} onDetach={() => setNamed(null)} />
+          )}
           {source === 'text' && (
             <div className="flex flex-col gap-1.5">
               <label htmlFor="posting-text" className="font-bold">Anzeigentext</label>
@@ -195,7 +246,7 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
               <label htmlFor="posting-pdf" className="inline-flex items-center gap-2 font-bold">
                 <Upload className="size-5" aria-hidden="true" />Anzeige als PDF
               </label>
-              <input id="posting-pdf" type="file" accept="application/pdf" disabled={running}
+              <input key={fileKey} id="posting-pdf" type="file" accept="application/pdf" disabled={running}
                      onChange={(event) => setFile(event.target.files?.[0] ?? null)} className="text-[15px]" />
               <p className="text-sm text-muted-foreground">
                 Praktisch, wenn die Jobseite einen Login verlangt. Drucke die Anzeige im Browser als PDF.
@@ -218,7 +269,7 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
 
         {status.kind === 'failed' && (
           <FailedLink attempts={status.attempts} onRetry={retry}
-                      {...(!status.forced && { onText: () => switchTo('text'), onPdf: () => switchTo('pdf') })} />
+                      {...(!status.forced && { onText: () => onText(), onPdf: () => onPdf() })} />
         )}
         {status.kind === 'closed' && <ClosedLink attempts={status.attempts} />}
         {status.kind === 'settled' && <SettledLinkResult outcome={status.outcome} />}
@@ -227,17 +278,45 @@ export function IntakeView({ list = false, open = false }: { list?: boolean; ope
                           onRetry={retry} />
         )}
         {status.kind === 'done' && (
-          <IntakeResult key={status.answer.posting_id} answer={status.answer} focus={status.forced}
+          <IntakeResult key={status.answer.posting_id} answer={status.answer} focus={status.forced} entry={status.entry}
                         onOwn={status.link ? () => storeAsOwn(status.link!) : undefined} />
         )}
         {status.kind === 'batch' && (
-          <BatchResults results={status.results} onText={() => switchTo('text')}
-                        onPdf={() => switchTo('pdf')} />
+          <BatchResults results={status.results} onText={() => onText()}
+                        onPdf={() => onPdf()} />
         )}
       </div>
 
       <HostList path="/policy-pack/login-wall-hosts" words={LOGIN_WALL_WORDS} />
       <HostList path="/policy-pack/tracking-hosts" words={TRACKING_WORDS} />
+    </div>
+  )
+}
+
+/** The grey note above the text or PDF field that names the entry of „Offene Links“ the add is
+ * for: an open link with its title (or its link, without a title) and the link, which opens in a
+ * new tab, or a locked entry with its title. It says that the entry leaves the list once the
+ * posting is stored, and for an open link that the posting gets the link unless it is on a
+ * tracking host. „Zuordnung lösen“ (`onDetach`) ends the naming and keeps the text. */
+function EntryNote({ entry, onDetach }: { entry: NamedEntry; onDetach: () => void }) {
+  return (
+    <div className="flex flex-col items-start gap-2 rounded-[10px] bg-muted px-3.5 py-3">
+      {entry.url ? (
+        <>
+          <p className="font-bold">{`Für den offenen Link „${entry.title || entry.url}“`}</p>
+          <OriginalLink url={entry.url} label={entry.url} name={entry.title} className="font-mono text-sm" />
+          <p className="text-[15px]">
+            Nach dem Speichern verschwindet er aus „Offene Links“. Die Anzeige bekommt diesen Link, außer er liegt auf einem
+            Tracking-Host.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="font-bold">{`Für den Eintrag „${entry.title}“ ohne Link`}</p>
+          <p className="text-[15px]">Nach dem Speichern verschwindet er aus „Offene Links“.</p>
+        </>
+      )}
+      <Button type="button" size="sm" variant="outline" onClick={onDetach}>Zuordnung lösen</Button>
     </div>
   )
 }
@@ -416,13 +495,23 @@ function BatchResults({ results, onText, onPdf }: {
  * company and location for correction (`PostingFields`). A duplicate by text of a submitted link
  * (`onOwn` set, since only a link add runs it) says the link was added to the stored posting, with
  * the similarity meter and „Als eigene Anzeige speichern“, which calls `onOwn` once confirmed.
- * `focus` moves the focus to the heading, for a result that replaces the one the user acted on. */
-function IntakeResult({ answer, focus, onOwn }: { answer: IntakeAnswer; focus: boolean; onOwn?: () => void }) {
+ * `focus` moves the focus to the heading, for a result that replaces the one the user acted on.
+ *
+ * `entry` is the entry of „Offene Links“ the add named (`EntryOutcome`). A duplicate by text that
+ * got the open link says so with the similarity meter, but without „Als eigene Anzeige speichern“. */
+function IntakeResult({ answer, focus, entry = null, onOwn }: {
+  answer: IntakeAnswer
+  focus: boolean
+  entry?: NamedEntry | null
+  onOwn?: () => void
+}) {
   const [posting, setPosting] = useState<Posting>(answer.posting)
   const [releaseError, setReleaseError] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (focus) heading.current?.focus() }, [focus])
-  const added = onOwn !== undefined && answer.duplicate && answer.duplicate_by !== null && answer.duplicate_by !== 'url'
+  const byText = answer.duplicate && answer.duplicate_by !== null && answer.duplicate_by !== 'url'
+  const linkedByText = byText && Boolean(entry?.url) && answer.entry?.linked === true
+  const added = byText && (onOwn !== undefined || linkedByText)
 
   async function patch(body: object): Promise<Posting> {
     const updated = await api<{ posting: Posting }>(`/postings/${answer.posting_id}`,
@@ -465,8 +554,12 @@ function IntakeResult({ answer, focus, onOwn }: { answer: IntakeAnswer; focus: b
       {added && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-muted px-3.5 py-3">
           {typeof answer.similarity === 'number' && <Similarity percent={answer.similarity} />}
-          <StoreAsOwn name={`„${posting.title}“ bei ${posting.company}`} onConfirm={onOwn} />
+          {onOwn && <StoreAsOwn name={`„${posting.title}“ bei ${posting.company}`} onConfirm={onOwn} />}
         </div>
+      )}
+
+      {entry && answer.entry && (
+        <EntryOutcome entry={entry} outcome={answer.entry} byUrl={answer.duplicate_by === 'url'} linkedByText={linkedByText} />
       )}
 
       {!answer.screening && !guard ? (
@@ -519,6 +612,35 @@ function IntakeResult({ answer, focus, onOwn }: { answer: IntakeAnswer; focus: b
         {posting.urls[0] && <a href={posting.urls[0]} target="_blank" rel="noreferrer" className="text-primary underline">Anzeige öffnen</a>}
       </PostingFields>
     </section>
+  )
+}
+
+/** What an add for an entry of „Offene Links“ did with it: for an open link whether the posting
+ * got the link, had it already (`byUrl`) or did not get it because it is on a tracking host (then
+ * with the link), left out where the duplicate sentence above says it (`linkedByText`); then
+ * whether the entry left the list, with the link to „Offene Links“. */
+function EntryOutcome({ entry, outcome, byUrl, linkedByText }: {
+  entry: NamedEntry
+  outcome: { removed: boolean; linked: boolean }
+  byUrl: boolean
+  linkedByText: boolean
+}) {
+  return (
+    <div className="flex flex-col items-start gap-1.5 text-[15px]">
+      {entry.url && !linkedByText && (
+        outcome.linked ? <p>{byUrl ? 'Die Anzeige hat diesen Link schon.' : 'Die Anzeige hat den Link bekommen.'}</p> : (
+          <>
+            <p>Die Anzeige hat den Link nicht bekommen, weil er auf einem Tracking-Host liegt.</p>
+            <OriginalLink url={entry.url} label={entry.url} name={entry.title} className="font-mono text-sm" />
+          </>
+        )
+      )}
+      <p>
+        {outcome.removed ? 'Der Eintrag ist aus „Offene Links“ verschwunden.'
+          : 'Der Eintrag steht noch unter „Offene Links“. Entferne ihn dort.'}
+      </p>
+      <OpenLinksAnchor />
+    </div>
   )
 }
 

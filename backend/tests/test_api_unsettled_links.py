@@ -2,24 +2,38 @@
 (`openspec/changes/archive/2026-11-27-182-unsettled-links-list/design.md` D7). Regression tests,
 no model call."""
 
+import logging
 import threading
 from datetime import UTC, datetime
 
 import pytest
-from conftest import write_json
+from conftest import FakeStructuredModel, write_json
+from fastapi.testclient import TestClient
 from test_alert_mail import fixture
 from test_api_alert_mails import client, settled
-from test_triage_graph import POLICY_PACK, add_posting
+from test_intake_duplicates import SIMILAR, TEXT
+from test_triage_graph import POLICY_PACK, Harness, add_posting
 
+import jobadvaisor.api.app as app_module
 import jobadvaisor.data.writer as writer_module
 import jobadvaisor.intake.alert_runs as runs_module
-from jobadvaisor.data.models import LockedEntry, UnsettledLink, UnsettledLinks
+import jobadvaisor.intake.postings as postings_module
+from jobadvaisor.api.app import create_app
+from jobadvaisor.data.models import Availability, LockedEntry, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import (
+    read_posting,
     read_unsettled_links,
     update_mailbox_account,
+    update_posting,
     update_unsettled_links,
 )
-from jobadvaisor.intake.postings import PostingNotFoundError
+from jobadvaisor.evals.fixture_pdf import minimal_pdf
+from jobadvaisor.intake.alert_runs import AlertRuns
+from jobadvaisor.intake.fetch import Page
+from jobadvaisor.intake.ladder import LadderResult
+from jobadvaisor.intake.postings import Intake, PostingNotFoundError
+from jobadvaisor.tools.guard import ContentGuard
+from jobadvaisor.triage.runs import Runs
 
 A, B = "https://jobs.example.org/stelle/1", "https://jobs.example.org/stelle/2"
 LINKEDIN = "https://www.linkedin.com/jobs/view/4100000101"
@@ -416,3 +430,538 @@ def test_an_invalid_list_file_is_503_and_starts_nothing(tmp_path, root, monkeypa
     assert answer.json()["error"] == "unsettled links unreadable"
     assert answer.json()["detail"].startswith("unsettled-links.json")
     assert "\n" not in answer.json()["detail"] and seen == []
+
+
+# --- text or PDF added for an entry -----------------------------------------------------------
+# (`openspec/changes/archive/2026-12-17-215-open-link-as-text/design.md` D1 to D5)
+
+TRACKER = "https://trk.example.com/ls/click?upn=secret"
+SUPPLIED = {"title": "Backend Engineer", "company": "Harbor Freight Analytics GmbH",
+            "location_raw": "Bremen"}
+
+
+def app_with_runs(tmp_path, root) -> tuple[TestClient, AlertRuns]:
+    """A client whose app uses the returned `AlertRuns`, so a test can start a run itself."""
+    harness = Harness(tmp_path, root)
+    intake = Intake(root, FakeStructuredModel(), ContentGuard(None, {}))
+    runs = AlertRuns(intake)
+    return TestClient(create_app(Runs(harness.graph, harness.context), intake,
+                                 frontend=root / "no-frontend-build", alert_runs=runs),
+                      raise_server_exceptions=False), runs
+
+
+def add_text(http, text: str = TEXT, pdf: bytes | None = None, **form):
+    files = {"file": ("posting.pdf", pdf, "application/pdf")} if pdf is not None else None
+    data = SUPPLIED | form | ({} if pdf is not None else {"text": text})
+    return http.post("/postings", data=data, files=files)
+
+
+def postings_of(root) -> dict:
+    return {path.stem: read_posting(root, path.stem) for path in (root / "postings").glob("*.json")}
+
+
+def rows_at(root) -> list[str]:
+    return [link.url for link in read_unsettled_links(root).links]
+
+
+def tracking(root, *hosts: str) -> None:
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": list(hosts)})
+
+
+def test_a_text_for_an_open_link_is_stored_with_it_and_the_row_leaves(tmp_path, root):
+    """posting-intake → Scenarios: Text for an open link, Row removed."""
+    listed(root, row(A), row(B))
+    http = client(tmp_path, root)
+    answer = add_text(http, open_link=A)
+    assert answer.status_code == 201, answer.text
+    body = answer.json()
+    assert body["entry"] == {"removed": True, "linked": True} and body["duplicate"] is False
+    posting = read_posting(root, body["posting_id"])
+    assert (posting.urls, posting.added_urls, posting.source_type, posting.availability) == (
+        [A], None, "text", None)
+    assert rows_at(root) == [B]
+
+
+def test_a_pdf_for_an_unclear_open_link_is_stored_with_it(tmp_path, root):
+    """posting-intake → Scenario: PDF for an open link."""
+    listed(root, row(A, state="unclear"))
+    answer = add_text(client(tmp_path, root), pdf=minimal_pdf(TEXT), open_link=A)
+    assert answer.status_code == 201, answer.text
+    posting = read_posting(root, answer.json()["posting_id"])
+    assert (posting.urls, posting.source_type) == ([A], "pdf")
+    assert rows_at(root) == [] and answer.json()["entry"] == {"removed": True, "linked": True}
+
+
+def test_the_open_link_is_stored_cleaned(tmp_path, root):
+    listed(root, row(LINKEDIN))
+    answer = add_text(client(tmp_path, root),
+                      open_link=f"{LINKEDIN}?trackingId=abc&refId=xyz")
+    assert answer.status_code == 201, answer.text
+    assert read_posting(root, answer.json()["posting_id"]).urls == [LINKEDIN]
+    assert rows_at(root) == []
+
+
+def test_a_link_removed_on_another_device_is_still_stored(tmp_path, root):
+    """posting-intake → Scenario: Link removed on another device."""
+    answer = add_text(client(tmp_path, root), open_link=A)
+    assert answer.status_code == 201, answer.text
+    assert read_posting(root, answer.json()["posting_id"]).urls == [A]
+    assert answer.json()["entry"] == {"removed": True, "linked": True}
+
+
+def test_a_text_without_an_entry_changes_no_row(tmp_path, root):
+    """posting-intake → Scenario: Text without an open link."""
+    listed(root, row(A, title=SUPPLIED["title"]))
+    answer = add_text(client(tmp_path, root))
+    assert answer.status_code == 201 and answer.json()["entry"] is None
+    assert read_posting(root, answer.json()["posting_id"]).urls == []
+    assert rows_at(root) == [A]
+
+
+def stored_closed(root, http) -> str:
+    """A posting stored from TEXT through link B, closed by a check."""
+    posting_id = add_text(http, open_link=B).json()["posting_id"]
+    update_posting(root, posting_id, {"availability": Availability(
+        state="closed", set_at=EARLIER, set_by="check").model_dump(mode="json")})
+    return posting_id
+
+
+def test_a_similar_text_adds_the_link_to_the_stored_posting_which_stays_closed(tmp_path, root):
+    """posting-intake → Scenario: Similar text stored."""
+    http = client(tmp_path, root)
+    first = stored_closed(root, http)
+    listed(root, row(A))
+    answer = add_text(http, SIMILAR, open_link=A)
+    assert answer.status_code == 200, answer.text
+    body = answer.json()
+    assert (body["posting_id"], body["duplicate_by"], body["reopened"]) == (
+        first, "similar_text", False)
+    assert body["entry"] == {"removed": True, "linked": True}
+    posting = read_posting(root, first)
+    assert (posting.urls, posting.added_urls, posting.availability.state) == (
+        [B, A], [A], "closed")
+    assert len(postings_of(root)) == 2 and rows_at(root) == []
+
+
+def test_a_link_stored_meanwhile_answers_that_posting_unchanged(tmp_path, root):
+    """posting-intake → Scenario: Link stored meanwhile."""
+    http = client(tmp_path, root)
+    first = add_text(http, open_link=A).json()["posting_id"]
+    before = (root / "postings" / f"{first}.json").read_bytes()
+    listed(root, row(A))
+    answer = add_text(http, "Another text entirely, about a role at another company.",
+                      open_link=A)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first, "url")
+    assert answer.json()["entry"] == {"removed": True, "linked": True}
+    assert (root / "postings" / f"{first}.json").read_bytes() == before and rows_at(root) == []
+
+
+def test_a_text_for_a_locked_entry_is_stored_without_a_link(tmp_path, root):
+    """posting-intake → Scenario: Text for a locked entry; the title is compared as for a
+    removal."""
+    with_locked(root, "Data Engineer (m/w/d)", "Other")
+    answer = add_text(client(tmp_path, root), locked_title="  data engineer  (M/W/D) ")
+    assert answer.status_code == 201, answer.text
+    assert read_posting(root, answer.json()["posting_id"]).urls == []
+    links = read_unsettled_links(root)
+    assert [entry.title for entry in links.locked] == ["Other"] and rows_at(root) == [A]
+    assert answer.json()["entry"] == {"removed": True, "linked": False}
+
+
+def test_a_stored_text_for_a_locked_entry_leaves_the_posting_as_it_is(tmp_path, root):
+    """posting-intake → Scenario: Stored posting for a locked entry."""
+    http = client(tmp_path, root)
+    first = add_text(http).json()["posting_id"]
+    before = (root / "postings" / f"{first}.json").read_bytes()
+    with_locked(root, "Stelle")
+    answer = add_text(http, locked_title="Stelle")
+    assert answer.status_code == 200 and answer.json()["duplicate_by"] == "text"
+    assert answer.json()["entry"] == {"removed": True, "linked": False}
+    assert (root / "postings" / f"{first}.json").read_bytes() == before
+    assert read_unsettled_links(root).locked is None
+
+
+@pytest.mark.parametrize("named", [A, TRACKER], ids=["unlisted host", "tracking host"])
+def test_a_tracking_link_is_never_stored_with_a_new_text(tmp_path, root, named):
+    """posting-intake → Scenario: Host listed after the link entered the list; a link on an
+    unlisted host is stored."""
+    tracking(root, "trk.example.com")
+    listed(root, row(named))
+    answer = add_text(client(tmp_path, root), open_link=named)
+    assert answer.status_code == 201, answer.text
+    linked = named == A
+    assert answer.json()["entry"] == {"removed": True, "linked": linked}
+    urls = read_posting(root, answer.json()["posting_id"]).urls
+    assert urls == ([A] if linked else []) and rows_at(root) == []
+    assert "secret" not in json_of(root)
+
+
+def json_of(root) -> str:
+    return "".join(path.read_text() for path in (root / "postings").glob("*.json"))
+
+
+@pytest.mark.parametrize("named", [A, TRACKER], ids=["unlisted host", "tracking host"])
+def test_a_tracking_link_is_never_added_to_a_stored_posting(tmp_path, root, named):
+    """posting-intake → Scenario: Tracking link and a stored posting."""
+    http = client(tmp_path, root)
+    first = stored_closed(root, http)
+    tracking(root, "trk.example.com")
+    listed(root, row(named))
+    answer = add_text(http, SIMILAR, open_link=named)
+    assert answer.status_code == 200, answer.text
+    linked = named == A
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first,
+                                                                            "similar_text")
+    assert answer.json()["entry"] == {"removed": True, "linked": linked}
+    assert read_posting(root, first).urls == ([B, A] if linked else [B])
+    assert rows_at(root) == [] and len(postings_of(root)) == 2
+
+
+def test_a_tracking_link_a_posting_holds_answers_it_as_a_duplicate_by_link(tmp_path, root):
+    """posting-intake → Scenario: Tracking link that a posting already holds; any text."""
+    http = client(tmp_path, root)
+    first = add_text(http, open_link=TRACKER).json()["posting_id"]
+    assert read_posting(root, first).urls == [app_module.alert_mail.clean_link(TRACKER)]
+    before = (root / "postings" / f"{first}.json").read_bytes()
+    tracking(root, "trk.example.com")
+    listed(root, row(TRACKER))
+    answer = add_text(http, "A different text about another role, which matches nothing.",
+                      open_link=TRACKER)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first, "url")
+    assert answer.json()["entry"] == {"removed": True, "linked": True}
+    assert (root / "postings" / f"{first}.json").read_bytes() == before
+    assert rows_at(root) == [] and len(postings_of(root)) == 2
+
+
+@pytest.mark.parametrize("form", [
+    {"url": A, "open_link": A},
+    {"url": A, "locked_title": "Stelle"},
+    {"text": TEXT, "open_link": A, "locked_title": "Stelle"},
+    {"text": TEXT, "open_link": "http://127.0.0.1/job"},
+    {"text": TEXT, "open_link": "http://intranet/job"},
+    {"text": TEXT, "open_link": "ftp://jobs.example.org/1"},
+    {"open_link": A},
+    {"text": "  ", "locked_title": "Stelle"},
+], ids=["url and link", "url and title", "both", "loopback", "single label", "ftp",
+        "no text", "blank text"])
+def test_an_invalid_named_entry_is_422_and_stores_nothing(tmp_path, root, form):
+    listed(root, row(A))
+    answer = client(tmp_path, root).post("/postings", data=SUPPLIED | form)
+    assert answer.status_code == 422 and answer.json()["error"] == "invalid request"
+    assert list(postings_of(root)) == ["p1"] and rows_at(root) == [A]
+
+
+@pytest.mark.parametrize("named", [{"open_link": A}, {"locked_title": "Stelle"}])
+def test_an_unreadable_list_refuses_the_add(tmp_path, root, named):
+    """posting-intake → Scenario: Unreadable list."""
+    (root / "unsettled-links.json").write_text('{"schema_version": "1", "links": [{}]}')
+    answer = add_text(client(tmp_path, root), **named)
+    assert answer.status_code == 503 and answer.json()["error"] == "unsettled links unreadable"
+    assert list(postings_of(root)) == ["p1"]
+
+
+def test_an_unreadable_policy_pack_refuses_the_add(tmp_path, root):
+    """posting-intake → Scenario: Unreadable policy pack."""
+    listed(root, row(A))
+    (root / "policy-pack.json").write_text("{")
+    answer = add_text(client(tmp_path, root), open_link=A)
+    assert answer.status_code == 503 and answer.json()["error"] == "policy pack unreadable"
+    assert list(postings_of(root)) == ["p1"] and rows_at(root) == [A]
+
+
+def test_a_link_still_in_the_run_refuses_the_add(tmp_path, root, monkeypatch):
+    """posting-intake → Scenario: Link still in the run."""
+    entered, release = holding(monkeypatch)
+    http = client(tmp_path, root)
+    run_id = http.post("/alert-mails/runs", json={"entries": [{"url": A, "title": "A"}]}
+                       ).json()["run_id"]
+    assert entered.wait(10)
+    answer = add_text(http, open_link=f"{A}?utm_source=mail")
+    assert answer.status_code == 409 and answer.json()["error"] == "link in run"
+    assert list(postings_of(root)) == ["p1"]
+    release.set()
+    settled(http, run_id)
+
+
+def test_a_scanned_pdf_keeps_the_row(tmp_path, root):
+    """posting-intake → Scenario: PDF without text."""
+    listed(root, row(A))
+    answer = add_text(client(tmp_path, root), pdf=minimal_pdf(""), open_link=A)
+    assert answer.status_code == 422 and answer.json()["error"] == "no posting text"
+    assert list(postings_of(root)) == ["p1"] and rows_at(root) == [A]
+
+
+def test_a_list_not_writable_after_the_store_keeps_the_row_and_says_so(tmp_path, root,
+                                                                       monkeypatch, caplog):
+    """posting-intake → Scenarios: List not writable after the store, Added again after a
+    failed write."""
+    listed(root, row(A))
+    http = client(tmp_path, root)
+    with monkeypatch.context() as patched:
+        refuse_list_writes(patched)
+        answer = add_text(http, open_link=A)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["entry"] == {"removed": False, "linked": True}
+    assert rows_at(root) == [A]
+    assert "DataRepositoryError" in caplog.text and A not in caplog.text
+    again = add_text(http, open_link=A)
+    assert (again.json()["posting_id"], again.json()["duplicate_by"]) == (
+        answer.json()["posting_id"], "url")
+    assert again.json()["entry"] == {"removed": True, "linked": True}
+    assert rows_at(root) == [] and len(postings_of(root)) == 2
+
+
+# --- a run that starts during the add (D2's table), each run held by an event -----------------
+
+
+def no_fetch(monkeypatch) -> list[str]:
+    """`find_posting` stand-in that records each fetched link and fails, so a test sees that a
+    run fetched nothing."""
+    fetched = []
+
+    def find(intake, url, hints=None, *, search_if_gone=True):
+        fetched.append(url)
+        return LadderResult(None, [])
+    monkeypatch.setattr(postings_module, "find_posting", find)
+    return fetched
+
+
+def during_store(monkeypatch, before) -> None:
+    """Call `before()` inside the add's step 4, before the posting is stored."""
+    real = app_module.add_submission
+
+    def add(*args, **kwargs):
+        before()
+        return real(*args, **kwargs)
+    monkeypatch.setattr(app_module, "add_submission", add)
+
+
+def wait_until(condition) -> None:
+    for _ in range(500):
+        if condition():
+            return
+        threading.Event().wait(0.01)
+    raise AssertionError("condition never held")
+
+
+def test_a_run_that_failed_the_link_before_the_store_lets_the_add_remove_it(tmp_path, root,
+                                                                           monkeypatch):
+    """posting-intake → Scenario: Run's fetch fails before the store."""
+    listed(root, row(A))
+    fetched = no_fetch(monkeypatch)
+    http, runs = app_with_runs(tmp_path, root)
+    started = []
+
+    def run_ends_first():
+        started.append(runs.start([runs_module.RunEntry(A, "A")], source="paste"))
+        wait_until(lambda: runs.read(started[0])["status"] != "running")
+    during_store(monkeypatch, run_ends_first)
+    answer = add_text(http, open_link=A)
+    assert fetched == [A] and runs.read(started[0])["entries"][0]["state"] == "failed"
+    assert answer.json()["entry"] == {"removed": True, "linked": True} and rows_at(root) == []
+
+
+def test_a_run_that_reaches_the_link_after_the_store_finds_it_without_a_fetch(tmp_path, root,
+                                                                             monkeypatch):
+    """posting-intake → Scenario: Run reaches the link after the store."""
+    listed(root, row(A))
+    fetched = no_fetch(monkeypatch)
+    entered, release = threading.Event(), threading.Event()
+    real = runs_module.add_from_url
+
+    def add(intake, url, **kwargs):
+        if url == B:
+            entered.set()
+            assert release.wait(30)
+            return "p1", None, None, []
+        return real(intake, url, **kwargs)
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    http, runs = app_with_runs(tmp_path, root)
+    started = []
+
+    def run_holds_the_link():
+        started.append(runs.start([runs_module.RunEntry(B, "B"), runs_module.RunEntry(A, "A")],
+                                  source="paste"))
+        assert entered.wait(10)
+    during_store(monkeypatch, run_holds_the_link)
+    answer = add_text(http, open_link=A)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["entry"] == {"removed": False, "linked": True}
+    assert A in rows_at(root)
+    release.set()
+    state = finished_run(runs, started[0])
+    assert (state["entries"][1]["state"], state["entries"][1]["duplicate_by"]) == (
+        "duplicate", "url")
+    assert fetched == [] and A not in rows_at(root)
+
+
+def finished_run(runs, run_id) -> dict:
+    wait_until(lambda: runs.read(run_id)["status"] != "running")
+    return runs.read(run_id)
+
+
+@pytest.mark.parametrize("fetch_yields", [True, False], ids=["posting", "failure"])
+def test_a_run_that_fetches_the_link_during_the_store(tmp_path, root, monkeypatch, fetch_yields):
+    """posting-intake → Scenarios: Run's fetch fails after the store, Retry after the failed
+    fetch; a fetch that yields the posting finds the stored one by its link."""
+    listed(root, row(A))
+    entered, release = threading.Event(), threading.Event()
+    fetched = []
+
+    def find(intake, url, hints=None, *, search_if_gone=True):
+        fetched.append(url)
+        entered.set()
+        assert release.wait(30)
+        if fetch_yields:
+            return LadderResult(Page(url, TEXT), [])
+        return LadderResult(None, [])
+    monkeypatch.setattr(postings_module, "find_posting", find)
+    http, runs = app_with_runs(tmp_path, root)
+    started = []
+
+    def run_fetches():
+        started.append(runs.start([runs_module.RunEntry(A, "A")], source="paste"))
+        assert entered.wait(10)
+    during_store(monkeypatch, run_fetches)
+    answer = add_text(http, open_link=A)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["entry"] == {"removed": False, "linked": True}
+    release.set()
+    state = finished_run(runs, started[0])
+    assert len(postings_of(root)) == 2
+    if fetch_yields:
+        assert (state["entries"][0]["state"], state["entries"][0]["duplicate_by"]) == (
+            "duplicate", "url")
+        assert rows_at(root) == []
+        return
+    assert state["entries"][0]["state"] == "failed"
+    kept, = read_unsettled_links(root).links
+    assert (kept.url, kept.state, kept.tries) == (A, "unread", 2)
+    monkeypatch.setattr(postings_module, "find_posting", lambda *args, **kwargs: pytest.fail(
+        "a retry fetched a stored link"))
+    retry = finished_run(runs, runs.start([runs_module.RunEntry(A, "A")], source="paste"))
+    assert retry["entries"][0]["duplicate_by"] == "url"
+    assert rows_at(root) == [] and len(postings_of(root)) == 2
+
+
+def test_the_next_check_covers_a_text_stored_for_an_open_link(tmp_path, root):
+    """posting-intake → Scenario: Next check."""
+    from jobadvaisor.availability import check_batch
+    from jobadvaisor.data.loader import load
+    answer = add_text(client(tmp_path, root), open_link=A)
+    assert answer.json()["posting_id"] in check_batch(load(root))
+
+
+# --- an open link on a tracking host is never requested and never logged --------------------
+
+QUERY = "upn=MARKERQ7-secret"
+SECRET_TRACKER = f"https://trk.example.com/ls/click?{QUERY}"
+
+
+@pytest.fixture
+def outbound(monkeypatch) -> list[str]:
+    """Every outbound request the process starts: a name lookup, a socket connect or a browser
+    start. Each is recorded and refused, so a request never leaves the machine. The test client
+    talks to the app in memory and opens no socket."""
+    import socket
+
+    import playwright.sync_api
+
+    seen: list[str] = []
+
+    def refuse(kind):
+        def call(*args, **kwargs):
+            seen.append(f"{kind} {args!r}")
+            raise OSError(f"outbound {kind} refused by the test")
+        return call
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+    monkeypatch.setattr(socket, "create_connection", refuse("create_connection"))
+    monkeypatch.setattr(socket.socket, "connect", refuse("connect"))
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse("connect_ex"))
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", refuse("browser"))
+    return seen
+
+
+@pytest.fixture
+def every_record(caplog):
+    caplog.set_level(logging.DEBUG)  # the root and every library logger
+    return caplog
+
+
+def logged(caplog) -> str:
+    """Each record's message, arguments and exception, whatever the handler's format."""
+    return "\n".join(f"{record.getMessage()} {record.args!r} {record.exc_info!r} "
+                     f"{record.exc_text} {record.stack_info}" for record in caplog.records
+                     ) + caplog.text
+
+
+def neither_requested_nor_logged(outbound, caplog) -> None:
+    assert outbound == []
+    text = logged(caplog)
+    for needle in (SECRET_TRACKER, QUERY, "MARKERQ7", app_module.alert_mail.clean_link(
+            SECRET_TRACKER)):
+        assert needle not in text
+
+
+def test_a_new_text_for_a_tracking_link_requests_and_logs_nothing(tmp_path, root, outbound,
+                                                                  every_record):
+    """posting-intake → Scenario: Open link on a tracking host, the text stored new."""
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    http = client(tmp_path, root)
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, open_link=SECRET_TRACKER)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["entry"] == {"removed": True, "linked": False}
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_a_similar_text_for_a_tracking_link_requests_and_logs_nothing(tmp_path, root,
+                                                                      outbound, every_record):
+    """posting-intake → Scenario: Tracking link and a stored posting by similar text."""
+    http = client(tmp_path, root)
+    first = stored_closed(root, http)
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, SIMILAR, open_link=SECRET_TRACKER)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first,
+                                                                            "similar_text")
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_a_tracking_link_a_posting_holds_requests_and_logs_nothing(tmp_path, root, outbound,
+                                                                   every_record):
+    """posting-intake → Scenario: Tracking link that a posting already holds."""
+    http = client(tmp_path, root)
+    first = add_text(http, open_link=SECRET_TRACKER).json()["posting_id"]
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, "A different text about another role, which matches nothing.",
+                      open_link=SECRET_TRACKER)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first, "url")
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_the_observers_see_a_request_and_a_record(outbound, every_record):
+    """The control: a request to the link and a record naming it are both seen.
+
+    The request ignores the proxy settings of the environment (``trust_env``
+    off), so a proxy in ``ALL_PROXY`` or ``HTTPS_PROXY`` never stands between
+    the request and the observer.
+    """
+    import httpx
+    with pytest.raises(httpx.ConnectError), httpx.Client(trust_env=False) as client:
+        client.get(SECRET_TRACKER)
+    logging.getLogger("jobadvaisor").debug("open link %s", SECRET_TRACKER)
+    with pytest.raises(AssertionError):
+        neither_requested_nor_logged(outbound, every_record)
+    assert outbound and SECRET_TRACKER in logged(every_record)
