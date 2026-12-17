@@ -2,6 +2,7 @@
 (`openspec/changes/archive/2026-11-27-182-unsettled-links-list/design.md` D7). Regression tests,
 no model call."""
 
+import logging
 import threading
 from datetime import UTC, datetime
 
@@ -850,3 +851,111 @@ def test_the_next_check_covers_a_text_stored_for_an_open_link(tmp_path, root):
     from jobadvaisor.data.loader import load
     answer = add_text(client(tmp_path, root), open_link=A)
     assert answer.json()["posting_id"] in check_batch(load(root))
+
+
+# --- an open link on a tracking host is never requested and never logged --------------------
+
+QUERY = "upn=MARKERQ7-secret"
+SECRET_TRACKER = f"https://trk.example.com/ls/click?{QUERY}"
+
+
+@pytest.fixture
+def outbound(monkeypatch) -> list[str]:
+    """Every outbound request the process starts: a name lookup, a socket connect or a browser
+    start. Each is recorded and refused, so a request never leaves the machine. The test client
+    talks to the app in memory and opens no socket."""
+    import socket
+
+    import playwright.sync_api
+
+    seen: list[str] = []
+
+    def refuse(kind):
+        def call(*args, **kwargs):
+            seen.append(f"{kind} {args!r}")
+            raise OSError(f"outbound {kind} refused by the test")
+        return call
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+    monkeypatch.setattr(socket, "create_connection", refuse("create_connection"))
+    monkeypatch.setattr(socket.socket, "connect", refuse("connect"))
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse("connect_ex"))
+    monkeypatch.setattr(playwright.sync_api, "sync_playwright", refuse("browser"))
+    return seen
+
+
+@pytest.fixture
+def every_record(caplog):
+    caplog.set_level(logging.DEBUG)  # the root and every library logger
+    return caplog
+
+
+def logged(caplog) -> str:
+    """Each record's message, arguments and exception, whatever the handler's format."""
+    return "\n".join(f"{record.getMessage()} {record.args!r} {record.exc_info!r} "
+                     f"{record.exc_text} {record.stack_info}" for record in caplog.records
+                     ) + caplog.text
+
+
+def neither_requested_nor_logged(outbound, caplog) -> None:
+    assert outbound == []
+    text = logged(caplog)
+    for needle in (SECRET_TRACKER, QUERY, "MARKERQ7", app_module.alert_mail.clean_link(
+            SECRET_TRACKER)):
+        assert needle not in text
+
+
+def test_a_new_text_for_a_tracking_link_requests_and_logs_nothing(tmp_path, root, outbound,
+                                                                  every_record):
+    """posting-intake → Scenario: Open link on a tracking host, the text stored new."""
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    http = client(tmp_path, root)
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, open_link=SECRET_TRACKER)
+    assert answer.status_code == 201, answer.text
+    assert answer.json()["entry"] == {"removed": True, "linked": False}
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_a_similar_text_for_a_tracking_link_requests_and_logs_nothing(tmp_path, root,
+                                                                      outbound, every_record):
+    """posting-intake → Scenario: Tracking link and a stored posting by similar text."""
+    http = client(tmp_path, root)
+    first = stored_closed(root, http)
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, SIMILAR, open_link=SECRET_TRACKER)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first,
+                                                                            "similar_text")
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_a_tracking_link_a_posting_holds_requests_and_logs_nothing(tmp_path, root, outbound,
+                                                                   every_record):
+    """posting-intake → Scenario: Tracking link that a posting already holds."""
+    http = client(tmp_path, root)
+    first = add_text(http, open_link=SECRET_TRACKER).json()["posting_id"]
+    tracking(root, "trk.example.com")
+    listed(root, row(SECRET_TRACKER))
+    outbound.clear()
+    every_record.clear()
+    answer = add_text(http, "A different text about another role, which matches nothing.",
+                      open_link=SECRET_TRACKER)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["posting_id"], answer.json()["duplicate_by"]) == (first, "url")
+    neither_requested_nor_logged(outbound, every_record)
+
+
+def test_the_observers_see_a_request_and_a_record(outbound, every_record):
+    """The control: a request to the link and a record naming it are both seen."""
+    import httpx
+    with pytest.raises(httpx.ConnectError):
+        httpx.get(SECRET_TRACKER)
+    logging.getLogger("jobadvaisor").debug("open link %s", SECRET_TRACKER)
+    with pytest.raises(AssertionError):
+        neither_requested_nor_logged(outbound, every_record)
+    assert outbound and SECRET_TRACKER in logged(every_record)
