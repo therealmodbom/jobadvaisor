@@ -69,7 +69,7 @@ When a fetch fails or yields no posting text, the system SHALL retry, then try f
 - **THEN** the stored posting uses the alternative URL's text and records both URLs
 
 #### Scenario: Login-walled host
-- **WHEN** the URL belongs to a host in the configured login-wall list
+- **WHEN** the URL belongs to a host in the configured login-wall list and the run holds no login address for it
 - **THEN** the system does not fetch that URL and looks for an alternative source directly
 
 #### Scenario: Attempts exhausted
@@ -1092,6 +1092,10 @@ The backend SHALL confine raw tracking addresses and login addresses to transien
 - **WHEN** the browser fails during a read through a login address with a message that names the address
 - **THEN** the run state, „Offene Links“ and the logs report a fixed reason without the message
 
+#### Scenario: Page requests to another host
+- **WHEN** the page read through a login address loads a resource from another host
+- **THEN** that request carries no `Referer` header
+
 #### Scenario: No trace of the chain
 - **WHEN** a run reads a fictional posting through a login address whose chain carries marker parameters
 - **THEN** no stored file, API answer, log record or model input holds the login address or any parameter of the chain
@@ -1279,11 +1283,19 @@ The preview SHALL keep the entry's login address in server memory only: the firs
 - **THEN** the run holds no login address and reads the entry like an entry without one
 
 ### Requirement: Login address lifetime
-A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced, each from the first mail that offers its entry. A pasted preview's login addresses SHALL be held until the next pasted preview replaces them. An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when its entry ends, and the rest when the run ends.
+A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced, each from the mail received last that lists its link. A failed check SHALL hold none. A pasted preview's login addresses SHALL be held until the next pasted preview replaces them. An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when it reads its entry, and the rest when the run ends.
 
 #### Scenario: Retry from „Offene Links“
 - **WHEN** a run read an entry through its login address, the entry ended unread, and the user retries it from „Offene Links“
 - **THEN** no login address is held any more, and the retry reads the cleaned link
+
+#### Scenario: Retry before the first run
+- **WHEN** the user pastes a mail, starts no run from its preview, and retries the same link from „Offene Links“
+- **THEN** the retry takes the held login address and reads through it
+
+#### Scenario: Same posting in two mails
+- **WHEN** a mailbox check reads two mails that list the same posting through different tracking links
+- **THEN** the check holds the login address of the mail received later
 
 #### Scenario: Pick list finished with unpicked entries
 - **WHEN** the user finishes a mailbox pick list and leaves an entry with a login address unpicked
@@ -1313,11 +1325,15 @@ An alert run SHALL read an entry through its login address when the run holds on
 - **THEN** the browser sends no request to the tracking host
 
 ### Requirement: Outcome of the read through the login address
-The read through a login address SHALL count only when its final address, cleaned like a link from a mail, equals the entry's link. A read that ends on another address or fails SHALL give no text from that page. The entry SHALL then take the path of an entry without a login address: the fetch ladder reads the entry's link, then the intake loop runs. The attempt of the read SHALL carry the entry's link and a fixed reason.
+The read through a login address SHALL count only when its final address, cleaned like a link from a mail, equals the entry's link. A read that ends on another address or fails SHALL give no text from that page. The entry SHALL then take the path of an entry without a login address. The attempt of the read SHALL carry the entry's link and a fixed reason. Only a closed page outcome of the read SHALL count when the app judges whether the link is gone.
 
 #### Scenario: Expired login address
 - **WHEN** the read through a login address ends on the platform's sign-in page
 - **THEN** no text of the sign-in page is stored, the attempts list the read with the reason that it ended on another address, and the ladder reads the entry's link
+
+#### Scenario: Expired login address answers 404
+- **WHEN** the read through a login address answers 404 and the entry's link answers 200 without posting text
+- **THEN** the entry does not end as closed
 
 #### Scenario: Stored link already in the pool
 - **WHEN** a run holds a login address for an entry whose link a stored posting already holds
@@ -1339,7 +1355,7 @@ The app SHALL leave out each part of a page's text that a cut rule of the page's
 - **THEN** that rule cuts nothing
 
 #### Scenario: Too little text after the cut
-- **WHEN** the text left after the cut is shorter than a posting text
+- **WHEN** the text left after the cut is shorter than 600 characters
 - **THEN** the read reports that the page holds no posting text
 
 ### Requirement: Cut rule matching

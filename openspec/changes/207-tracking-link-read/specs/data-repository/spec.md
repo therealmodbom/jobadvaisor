@@ -5,7 +5,7 @@ The policy pack MAY hold a list of cut rules. Each rule SHALL name a host in the
 
 #### Scenario: Existing policy pack
 - **WHEN** the app loads a pack without cut rules
-- **THEN** the app stores every page text as it reads it today
+- **THEN** the stored text of every read page equals the page's text without a cut
 
 #### Scenario: Rule with an empty end marker
 - **WHEN** the second cut rule of the policy pack names an empty end marker

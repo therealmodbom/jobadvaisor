@@ -32,4 +32,4 @@ Each ADR has the sections Status, Context, Decision, Alternatives considered, Co
 | 0022 | [Hand outcome kept on the unsettled link's row](0022-hand-outcome-kept-on-the-unsettled-link-row.md) | Accepted |
 | 0023 | [Long-failing link judged by its time in the list and its tries](0023-long-failing-link-judged-by-time-in-the-list-and-tries.md) | Accepted |
 | 0024 | [Tracking requests in mail previews](0024-tracking-requests-in-mail-previews.md) | Accepted, discarding the first redirect address amended by 0025 |
-| 0025 | [A run reads through the first redirect address of a tracking link](0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) | Accepted |
+| 0025 | [A run reads through the first redirect address of a tracking link](0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) | Proposed |

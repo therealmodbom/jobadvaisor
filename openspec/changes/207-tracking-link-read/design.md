@@ -16,14 +16,14 @@ Non-goals: the fallback to the mail's text (#208), a kept user session (#214), p
 
 `_resolve` returns the address it hands to `_destination`, unchanged, as a third value beside the cleaned link and the error. `_resolver`'s per-mail cache keeps it with the result. `Entry` gets `login: str | None`, declared with `field(repr=False)`, so a repr of an entry in a log or an assertion message shows no address. `_model_path` gives each group the login address of its first pick in mail order. A fixed-rule entry and an entry on an unlisted host have none.
 
-The login address is the address `_destination` receives, so it is public and passed the sign-in and navigation checks of #206.
+The login address is the address `_destination` receives, so it is public and passed the sign-in and navigation checks of #206. A target that a fixed rule reads (`rule_for`) gives no login address: the rule can rewrite the host, and D5 lets parameters through on the entry link's own host only.
 
 ### D2 Where the preview keeps the addresses
 
 `preview` takes a keyword `hold: Callable[[dict[str, str]], None] | None`. After the finder, it calls `hold` once with `{normalize_url(entry.url): entry.login}` for the entries that have one, and never puts an address into its answer or its record line. The fake finders in the tests take the keyword too. The `Finder` type of `mailbox_checks` gains the keyword.
 
-- **Pasted preview:** `create_app` keeps one `PastedLogins` object (in `alert_runs.py`, a dict behind a lock). The preview route passes its `replace` as `hold`, so each pasted preview replaces the addresses of the previous one, also with an empty dict. The bound is one mail's `MAX_ENTRIES`.
-- **Mailbox check:** `_Check` gets `logins: dict[str, str]`, never part of `state`. `_read_mail` and `read_oversized` collect the mail's addresses through `hold` and add them under the lock with `setdefault`, so the first mail that offers a link holds its address, as `_marked_offered` makes the first mail the offering one. `_close` clears `logins`, which covers a finished pick list, a replaced one and an account change.
+- **Pasted preview:** `create_app` keeps one `PastedLogins` object (in `alert_runs.py`, a dict behind a lock, with a `__repr__` that shows only the count). The preview route passes its `replace` as `hold`, so each pasted preview replaces the addresses of the previous one, also with an empty dict. The bound is one mail's `MAX_ENTRIES`.
+- **Mailbox check:** `_Check` gets `logins: dict[str, tuple[datetime, str]]`, declared `field(repr=False)` and never part of `state`. `_read_mail` and `read_oversized` collect the mail's addresses through `hold` and add them under the lock, each with the mail's `received` time. A link keeps the address of the mail received last, because the check reads the oldest mail first (`find_candidates`) and an older link expires sooner. `_close` clears `logins`, which covers a finished pick list, a replaced one and an account change. `_run` clears them too when the check does not become the pending one (failed, or done without mails), so a failed check keeps no address until a restart.
 
 Rejected: putting the addresses into the preview answer or `check.state`. `MailboxChecks.read` deep-copies the state into the API answer.
 
@@ -31,23 +31,25 @@ Rejected: putting the addresses into the preview answer or `check.state`. `Mailb
 
 `AlertRuns.start` takes a keyword `logins: Callable[[list[RunEntry]], dict[str, str]] | None`. It calls it after the slot is claimed and the start write succeeded, and keeps the result in `self._logins`, beside `_held` and outside `_state`, because `read` returns `_state` to the API. A refused start (busy, unreadable list) never calls it, so the addresses stay with their preview. A `tracking` entry gets no address.
 
-- The paste route passes `pasted.take`, which removes and returns the addresses of the entries' links. A retry from „Offene Links“ uses the same route. It finds an address only while the pasted preview that produced it was never run, so after the first run of an entry no retry holds one.
-- `MailboxChecks.finish` passes a function that returns the addresses of the chosen entries from `check.logins`; `_close` then drops the rest.
+- The paste route passes `pasted.take`, which removes and returns the addresses of the entries' links. A retry from „Offene Links“ uses the same route, and the route cannot tell it from a first run. A retry therefore finds an address only while the pasted preview that produced it was never run: after the first run of an entry, no retry holds one (issue decision 6). Rejected: refusing addresses to links that have a row in „Offene Links“, because a fresh mail for a posting that failed before is the case this change exists for.
+- `MailboxChecks.finish` builds the dict of the chosen entries' addresses under its own lock and passes a function that returns it and takes no lock, since `finish` holds the non-reentrant mailbox lock while `start` runs. `_close` then drops the rest.
 - The worker pops the address of an entry under the lock when it reaches the entry and passes it to `add_entry`. A settled entry and a `same_as` entry pop nothing. The `finally` of `_run` and the `except` of `start` clear `_logins` where they clear `_held`.
 
 A text duplicate stored anyway (the run view's second run) holds no address and reads the cleaned link. This is a known limit: keeping the address past the run would let any later run of the same link log in.
 
 ### D4 The read through the login address
 
-`add_entry(intake, entry, login=None)` passes a `LoginRead(address, clean)` to `add_from_url(..., login=...)`, which hands it to `find_posting`. `LoginRead` is a frozen dataclass with `address` declared `repr=False`; `clean` is `alert_mail.clean_link`, passed in because `fetch`, `ladder` and `postings` cannot import `alert_mail` (it imports them). `add_from_url` runs its duplicate and hand-settled checks first, as today, so a stored or settled link sends no login request.
+`add_entry(intake, entry, login=None)` passes a `LoginRead(address, clean)` to `add_from_url(..., login=...)`, which hands it to `find_posting`. `LoginRead` is a frozen dataclass with `address` declared `repr=False`; `clean` is `alert_mail.clean_link`, passed in because `ladder` and `postings` cannot import `alert_mail` (it imports them). `add_from_url` runs its duplicate and hand-settled checks first, as today, so a stored or settled link sends no login request.
 
-`find_posting` tries the step `login` before `fetch_posting`, with no login-wall check (issue decision 12). The step calls `fetch.read_through_login(address, link, clean)`:
+`find_posting` tries the step `login` before `fetch_posting`, with no login-wall check (issue decision 12). The step calls `ladder.read_through_login(address, link, clean)`. It lives in `ladder.py`, not in `fetch.py`, because it compares with `duplicates.normalize_url`, and `duplicates` imports `fetch` through `bundesagentur`:
 
-1. `download_rendered(address, own_host=url_host(link))` reads the page in a new browser, as every call does.
+1. `fetch.download_rendered(address, own_host=url_host(link))` reads the page in a new browser, as every call does.
 2. The read counts only when `normalize_url(clean(final_url)) == normalize_url(link)`. Otherwise it raises `FetchError(LOGIN_ELSEWHERE)`, `"login link ended elsewhere"`.
 3. `page_from_html(link, html)` reads the text with the entry's link as the page's address, so `Page.url`, `posting_urls` and the cut rules all see the cleaned link.
 
-The step records one `Attempt("login", link, outcome)`. A success returns the page and ends `find_posting`. A failure adds the attempt and goes on with today's path (issue decision 14): the ladder on `link`, then the intake loop, which receives the attempts and never the address. A login attempt counts in `is_gone` like any attempt on the link.
+The step records one `Attempt("login", link, outcome)`. A success returns the page and ends `find_posting`. A failure adds the attempt and goes on with today's path (issue decision 14): the ladder on `link`, then the intake loop, which receives the attempts and never the address.
+
+A failed login read must not change the verdict on the link itself: an expired token can answer 404, and a browser failure would dispute a real 404 of the cleaned link. So `ladder._on` leaves out the attempts of the step `login`, except the closed outcomes (`CLOSED_OUTCOMES`), which a logged-in page states about the posting itself. `is_gone`, `gone_disputed` and the alert run's `unclear` follow from `_on`. The frontend's `isGone` (`attempts.tsx`) treats the step `login` like a `loop:*` step.
 
 The step's outcome is always a fixed text. `read_through_login` maps `browser failed: <message>` to `browser failed`, since the browser's message can name the address, and any other exception to `fetch failed: <type name>`. The other outcomes (`HTTP <status>`, `too many redirects`, the refusals, `no posting text`, the closed outcomes) are fixed already.
 
@@ -55,9 +57,14 @@ Only the browser requests the login address. No plain HTTP request carries it, s
 
 ### D5 The guard exception
 
-`download_rendered` gets the keyword `own_host`. With it, the guard treats the call as guarded from the start: the start address is exempt as today (`_refusal`'s start rule), and every later main-frame hop goes through `blocked`. `blocked` keeps its order: excluded host, closed redirect, then `_refusal`. `_refusal` lets a public hop on `own_host` itself (`url_host` equality, no subdomain) pass with any parameters. A hop to any other host still needs `navigation_allowed`.
+`download_rendered` gets the keyword `own_host`. With it, the call is guarded with its own `url` (the login address) as the exempt start, in place of `guarded_link`, which `add_entry` sets to the cleaned link. Every later main-frame hop goes through `blocked`. `blocked` keeps its order: excluded host, closed redirect, then `_refusal`. `_refusal` lets a public hop on `own_host` itself (`url_host` equality, no subdomain) pass with any parameters. A hop to any other host still needs `navigation_allowed`.
 
 The chain of a logged-in page redirects within the platform's host with parameters after the start address, and today's guard ends the read at such a hop as `redirect with personal parameters`. ADR 0025 names the rejected wider rule. Subdomains of `own_host` stay under `navigation_allowed`, because the read does not need them.
+
+With `own_host` set, two more rules keep the address inside the read:
+
+- `route.fetch(max_redirects=0)` in `check` sends the login address now. A Playwright `Error` there aborts the route and records `browser failed`, so its call log, which names the address, never reaches a log or stderr.
+- A request of the page to another host than `own_host` goes out without a `Referer` header (in `route.continue_` and in `_follow_outside`), because the page's own address can still carry the token. Requests to `own_host` keep it.
 
 Frames, popups, subresources, service workers and WebSockets keep the refusal of tracking hosts (`excluded_hosts` stays set by `add_entry`). The browser starts per call and closes at its end, so no cookie or session outlives the read (issue decision 3).
 
@@ -69,7 +76,7 @@ Frames, popups, subresources, service workers and WebSockets keep the refusal of
 
 `PolicyPack.cut_rules: list[CutRule] | None`, with `CutRule(host, start, end=None)`: `host` under `HOST_PATTERN`, `start` and `end` non-empty strings. The schema keeps version 1. The implementer regenerates the schema (`uv run --directory backend python -m jobadvaisor.data.schemas`) and checks `test_schemas.py::test_committed_schemas_match_the_models`. The README „Update“ section names the field beside `tracking_hosts`: an older app rejects a pack that holds it. No API and no editor writes the field (#146); the user edits `policy-pack.json`.
 
-`fetch.cut_rules` is a context variable like `closed_rules`, and `ladder.closed_rules_of(pack)` sets both, so every thread that reads pages with the pack's closed rules cuts too. `fetch.cut(url, text)` applies the rules of `url`'s host (`host_matches`, subdomains included, as for closed rules) in pack order. Each rule finds its start marker ignoring case (`casefold`), then its end marker after it, and removes the text from the start of the start marker through the end of the end marker, or to the end of the text without an end marker. A rule whose start marker or end marker is missing cuts nothing (issue decision 11; the same reasoning holds for a missing end marker, since cutting to the end could remove the employer's text).
+`fetch.cut_rules` is a context variable like `closed_rules`, and `ladder.closed_rules_of(pack)` sets both, so every thread that reads pages with the pack's closed rules cuts too. `fetch.cut(url, text)` applies the rules of `url`'s host (`host_matches`, subdomains included, as for closed rules) in pack order. Each rule finds its start marker ignoring case (`re.search(re.escape(marker), text, re.IGNORECASE)` on the original text; `casefold` would change the length of a text with „ß“ and shift the cut), then its end marker after it, and removes the text from the start of the start marker through the end of the end marker, or to the end of the text without an end marker. A rule whose start marker or end marker is missing cuts nothing (issue decision 11; the same reasoning holds for a missing end marker, since cutting to the end could remove the employer's text).
 
 `page_from_html` checks the closed text marker on the uncut text, as today, then cuts each candidate text (the JSON-LD description, the LinkedIn body, the visible text) before the `MIN_PAGE_TEXT` test. The intake loop's page view cuts its `html_text` fallback by the final address too. The content guard and the intake model receive only the cut text, because both read `Submission.text` or the loop's view.
 
@@ -79,7 +86,11 @@ Frames, popups, subresources, service workers and WebSockets keep the refusal of
 
 ### D9 Module texts
 
-The `alert_mail.py` module docstring and the `_resolver` docstring say that the first redirect address is handed to the caller and kept in memory. The `fetch.py` docstrings of `download_rendered` and `_refusal` name `own_host`.
+The `alert_mail.py` module docstring and the `_resolver` docstring say that the first redirect address is handed to the caller and kept in memory. The `fetch.py` docstrings of `download_rendered` and `_refusal` name `own_host`. The `ladder.py` module docstring says that a login-walled host is read through a held login address.
+
+## Rollout
+
+After the deploy, the agent enters the real cut rules into the data repository's `policy-pack.json`, taken from the pages of the checks in #115, and never into this repository. The owner then checks a mailbox with a fresh digest mail (issue's last criterion).
 
 ## Risks / Trade-offs
 
@@ -92,5 +103,5 @@ The `alert_mail.py` module docstring and the `_resolver` docstring say that the 
 
 The cut and the guard are deterministic code. Their tests run in the default `pytest`, and the change changes no prompt, so it needs no eval.
 
-- `test_tracking_secrecy.py` gains a read through a login address on fictional `example.com` hosts, in the real browser with the launch patch of `test_tracking_runs.py`: a tracking host redirects to a login address with marker parameters, which redirects on its own host with further marker parameters to the posting page. The test asserts that no marker reaches the data repository, `unsettled-links.json`, the run state, the preview answers, the mailbox check state, a log record at DEBUG or the intake model's and the content guard's input, and that the browser sent no request to the tracking host. A mutation check removes the `repr=False`, the fixed browser reason and the `Page.url` replacement one at a time, and the test fails each time.
-- Further tests: a read that ends on the sign-in page stores nothing from it and reaches the ladder; two reads use two browsers; a held address on a login-walled host is read and preselected; a hop with parameters to another host is refused; a page with both personal parts under two cut rules gives a stored text, a guard input and a model input without either part; a page without a start marker is stored uncut; a pasted preview replaces the previous one's addresses; a refused run start keeps them; a finished pick list drops them; a retry after the run holds none.
+- `test_tracking_secrecy.py` gains a read through a login address on fictional `example.com` hosts, in the real browser with the launch patch of `test_tracking_runs.py`: a tracking host redirects to a login address with marker parameters, which redirects on its own host with further marker parameters to the posting page. The test asserts that no marker reaches the data repository, `unsettled-links.json`, the run state, the preview answers, the mailbox check state, a log record at DEBUG (the `asyncio` logger included), stderr or the intake model's and the content guard's input, and that the browser sent no request to the tracking host and no `Referer` with a marker to another host. A second run of the test lets a hop's `route.fetch` fail. A mutation check removes the `repr=False`, the fixed browser reason and the `Page.url` replacement one at a time, and the test fails each time.
+- Further tests: a read that ends on the sign-in page stores nothing from it and reaches the ladder; an expired login read answering 404 leaves the entry's verdict to the attempts on the cleaned link; two reads use two browsers; a held address on a login-walled host is read and preselected; a hop with parameters to another host is refused; a page with both personal parts under two cut rules gives a stored text, a guard input and a model input without either part; a page without a start marker is stored uncut; a pasted preview replaces the previous one's addresses; a refused run start keeps them; a finished pick list drops them; a retry after the run holds none.
