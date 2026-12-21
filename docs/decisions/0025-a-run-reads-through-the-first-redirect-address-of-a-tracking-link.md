@@ -29,5 +29,5 @@ The address never leaves memory. No response, run state, attempt, file, log, err
 
 - ADR 0012 gains a second exception: the read through a login address. ADR 0024's statement that the app discards the raw addresses no longer holds for the first redirect address.
 - The platform registers each read as a click and a login on the user's account.
-- A login address lives from the preview until the run that reads its entry. After that run, a retry from „Offene Links“ and a text duplicate stored anyway read the cleaned link and reach the sign-in page. The run route cannot tell a retry from a first run, so a retry of a link whose pasted preview was never run reads through the held address.
+- A login address lives from the preview until the run that reads its entry. After that run, a retry from „Offene Links“ and a text duplicate stored anyway read the cleaned link and reach the sign-in page. The run route cannot tell a retry from a first run, so a retry of a link whose pasted preview was never run reads through the held address. The review of the spec pull request (#223) accepted this deviation from issue decision 6.
 - The logged-in page holds personal parts. Cut rules in the policy pack remove them before the text is screened, read by a model or stored.
