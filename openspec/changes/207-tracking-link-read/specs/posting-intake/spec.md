@@ -30,6 +30,10 @@ A mailbox check SHALL hold the login addresses of its pick list until the pick l
 - **WHEN** a pasted preview held a login address and the next pasted preview fails
 - **THEN** no login address of the first preview is held any more
 
+#### Scenario: Overlapping pasted previews
+- **WHEN** a pasted preview starts, a second pasted preview starts and ends, and the first one ends after it
+- **THEN** only the login addresses of the second preview are held
+
 #### Scenario: Pick list finished with unpicked entries
 - **WHEN** the user finishes a mailbox pick list and leaves an entry with a login address unpicked
 - **THEN** that login address is dropped with the pick list
