@@ -4,7 +4,7 @@
 
 Accepted, 2026-11-13.
 
-[ADR 0024](0024-tracking-requests-in-mail-previews.md) records an exception for preview requests.
+[ADR 0024](0024-tracking-requests-in-mail-previews.md) records an exception for preview requests. [ADR 0025](0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) records an exception for the read through a login address.
 
 ## Context
 
