@@ -57,7 +57,7 @@ Only the browser requests the login address. No plain HTTP request carries it, s
 
 `download_rendered` gets the keyword `own_host`. With it, the guard treats the call as guarded from the start: the start address is exempt as today (`_refusal`'s start rule), and every later main-frame hop goes through `blocked`. `blocked` keeps its order: excluded host, closed redirect, then `_refusal`. `_refusal` lets a public hop on `own_host` itself (`url_host` equality, no subdomain) pass with any parameters. A hop to any other host still needs `navigation_allowed`.
 
-Reason: the chain of a logged-in page redirects within the platform's host with parameters after the start address. A read with today's guard ends at such a hop as `redirect with personal parameters`. Rejected: no parameter rule for the whole read, which would send the token-bearing chain to any host the platform redirects to. Rejected: the host's subdomains, which the read does not need.
+The chain of a logged-in page redirects within the platform's host with parameters after the start address, and today's guard ends the read at such a hop as `redirect with personal parameters`. ADR 0025 names the rejected wider rule. Subdomains of `own_host` stay under `navigation_allowed`, because the read does not need them.
 
 Frames, popups, subresources, service workers and WebSockets keep the refusal of tracking hosts (`excluded_hosts` stays set by `add_entry`). The browser starts per call and closes at its end, so no cookie or session outlives the read (issue decision 3).
 
