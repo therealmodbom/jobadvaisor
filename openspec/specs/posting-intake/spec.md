@@ -1093,8 +1093,8 @@ The backend SHALL confine raw tracking addresses and login addresses to transien
 - **THEN** the run state, „Offene Links“ and the logs report a fixed reason without the message
 
 #### Scenario: Page requests to another host
-- **WHEN** the page read through a login address loads a resource from another host
-- **THEN** that request carries no `Referer` header
+- **WHEN** the page read through a login address loads a resource from another host, directly or through a redirect from its own host
+- **THEN** no request to the other host carries a `Referer` header
 
 #### Scenario: No trace of the chain
 - **WHEN** a run reads a fictional posting through a login address whose chain carries marker parameters
@@ -1283,7 +1283,7 @@ The preview SHALL keep the entry's login address in server memory only: the firs
 - **THEN** the run holds no login address and reads the entry like an entry without one
 
 ### Requirement: Login address lifetime
-A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced, each from the mail received last that lists its link. A failed check SHALL hold none. A pasted preview's login addresses SHALL be held until the next pasted preview replaces them. An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when it reads its entry, and the rest when the run ends.
+A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced, each from the mail received last that lists its link. A failed check SHALL hold none. A pasted preview's login addresses SHALL be held until the next pasted preview starts, also one that fails. An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when it reads its entry, and the rest when the run ends.
 
 #### Scenario: Retry from „Offene Links“
 - **WHEN** a run read an entry through its login address, the entry ended unread, and the user retries it from „Offene Links“
@@ -1296,6 +1296,10 @@ A mailbox check SHALL hold the login addresses of its pick list until the pick l
 #### Scenario: Same posting in two mails
 - **WHEN** a mailbox check reads two mails that list the same posting through different tracking links
 - **THEN** the check holds the login address of the mail received later
+
+#### Scenario: Failed pasted preview
+- **WHEN** a pasted preview held a login address and the next pasted preview fails
+- **THEN** no login address of the first preview is held any more
 
 #### Scenario: Pick list finished with unpicked entries
 - **WHEN** the user finishes a mailbox pick list and leaves an entry with a login address unpicked

@@ -22,7 +22,7 @@ The login address is the address `_destination` receives, so it is public and pa
 
 `preview` takes a keyword `hold: Callable[[dict[str, str]], None] | None`. After the finder, it calls `hold` once with `{normalize_url(entry.url): entry.login}` for the entries that have one, and never puts an address into its answer or its record line. The fake finders in the tests take the keyword too. The `Finder` type of `mailbox_checks` gains the keyword.
 
-- **Pasted preview:** `create_app` keeps one `PastedLogins` object (in `alert_runs.py`, a dict behind a lock, with a `__repr__` that shows only the count). The preview route passes its `replace` as `hold`, so each pasted preview replaces the addresses of the previous one, also with an empty dict. The bound is one mail's `MAX_ENTRIES`.
+- **Pasted preview:** `create_app` keeps one `PastedLogins` object (in `alert_runs.py`, a dict behind a lock, with a `__repr__` that shows only the count). The preview route calls `replace({})` before the finder runs and passes `replace` as `hold`, so each pasted preview drops the addresses of the previous one, also when it fails or finds no tracking link. The bound is one mail's `MAX_ENTRIES`.
 - **Mailbox check:** `_Check` gets `logins: dict[str, tuple[datetime, str]]`, declared `field(repr=False)` and never part of `state`. `_read_mail` and `read_oversized` collect the mail's addresses through `hold` and add them under the lock, each with the mail's `received` time. A link keeps the address of the mail received last, because the check reads the oldest mail first (`find_candidates`) and an older link expires sooner. `_close` clears `logins`, which covers a finished pick list, a replaced one and an account change. `_run` clears them too when the check does not become the pending one (failed, or done without mails), so a failed check keeps no address until a restart.
 
 Rejected: putting the addresses into the preview answer or `check.state`. `MailboxChecks.read` deep-copies the state into the API answer.
@@ -64,7 +64,7 @@ The chain of a logged-in page redirects within the platform's host with paramete
 With `own_host` set, two more rules keep the address inside the read:
 
 - `route.fetch(max_redirects=0)` in `check` sends the login address now. A Playwright `Error` there aborts the route and records `browser failed`, so its call log, which names the address, never reaches a log or stderr.
-- A request of the page to another host than `own_host` goes out without a `Referer` header (in `route.continue_` and in `_follow_outside`), because the page's own address can still carry the token. Requests to `own_host` keep it.
+- A request of the page to another host than `own_host` goes out without a `Referer` header, because the page's own address can still carry the token. Requests to `own_host` keep it. The rule holds per hop: `_follow_outside` drops the header before each redirect hop to another host, also when the request started on `own_host`. With `own_host` set, `check` sends every request that is not the page's own navigation through `_follow_outside`, also while no tracking host is listed, since `route.continue_` lets Chromium follow a redirect unseen.
 
 Frames, popups, subresources, service workers and WebSockets keep the refusal of tracking hosts (`excluded_hosts` stays set by `add_entry`). The browser starts per call and closes at its end, so no cookie or session outlives the read (issue decision 3).
 
