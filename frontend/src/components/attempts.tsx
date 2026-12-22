@@ -10,6 +10,7 @@ const STEPS: Record<string, string> = {
   plain: 'Einfacher Abruf',
   rendered: 'Abruf im Browser',
   login_wall: 'Seite mit Login-Pflicht',
+  login: 'Abruf über den Login-Link der Mail',
   'loop:fetch_plain': 'Weitere Seite, einfacher Abruf',
   'loop:fetch_rendered': 'Weitere Seite, Abruf im Browser',
   'loop:search_alternative_source': 'Websuche nach einer anderen Quelle',
@@ -31,6 +32,7 @@ const REASONS: Record<string, string> = {
   'withheld by the content guard': 'vom Inhaltsfilter zurückgehalten',
   'search failed': 'Websuche gescheitert',
   'tracking host': 'Tracking-Host, nicht abgerufen',
+  'login link ended elsewhere': 'Login-Link führte nicht zur Anzeige',
 }
 
 /** Reasons with a variable tail after the prefix (an exception name, a browser message); the tail is dropped. */
@@ -52,9 +54,13 @@ function Reason({ outcome }: { outcome: string }) {
 const GONE = /^(HTTP 404|HTTP 410|closed page \((redirect|page text)\))$/
 
 /** Whether the attempt found the submitted link gone: a `loop:*` step fetches another page of
- * the search for the posting, so a gone answer there is just a failed step. */
+ * the search for the posting, so a gone answer there is just a failed step. The step `login`
+ * counts only with a closed page, as in the backend (`ladder.py`): an expired login address can
+ * answer 404 for a posting that is still open. */
 function isGone(attempt: ShownAttempt) {
-  return !attempt.step.startsWith('loop:') && GONE.test(attempt.outcome)
+  if (attempt.step.startsWith('loop:')) return false
+  if (attempt.step === 'login' && !attempt.outcome.startsWith('closed page')) return false
+  return GONE.test(attempt.outcome)
 }
 
 /** The steps tried for a link, one line each, with their outcome in German. `attempts` are the

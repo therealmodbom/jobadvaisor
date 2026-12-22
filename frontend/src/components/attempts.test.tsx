@@ -40,7 +40,21 @@ const REASONS: [string, string][] = [
   ['withheld by the content guard', 'vom Inhaltsfilter zurückgehalten'],
   ['search failed', 'Websuche gescheitert'],
   ['tracking host', 'Tracking-Host, nicht abgerufen'],
+  ['login link ended elsewhere', 'Login-Link führte nicht zur Anzeige'],
 ]
+
+test('a read through a login address is named and only a closed page there reads „Stelle geschlossen“', () => {
+  const url = 'https://walled.example.com/jobs/1'
+  render(<AttemptList attempts={[
+    { step: 'login', url, outcome: 'login link ended elsewhere' },
+    { step: 'login', url, outcome: 'HTTP 404' },
+    { step: 'login', url, outcome: 'closed page (page text)' },
+  ]} />)
+  const items = screen.getAllByRole('listitem')
+  expect(items[0]).toHaveTextContent('Abruf über den Login-Link der Mail: fehlgeschlagen (Login-Link führte nicht zur Anzeige)')
+  expect(items[1]).toHaveTextContent('Abruf über den Login-Link der Mail: fehlgeschlagen (HTTP 404)')
+  expect(items[2]).toHaveTextContent('Abruf über den Login-Link der Mail: Stelle geschlossen (Seite meldet die Stelle als geschlossen)')
+})
 
 test.each(REASONS)('the reason „%s“ shows German and never its English text', (reason, german) => {
   const item = line(reason)

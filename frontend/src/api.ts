@@ -317,7 +317,8 @@ export type HandOutcome = 'closed' | 'unreachable'
 
 /** One posting the finder found in a mail, links already cleaned. `duplicate` names the stored
  * posting the link matches, `settled` the outcome the user set on the link by hand (null with a
- * `duplicate`), `login_walled` marks a host the app never fetches, and `ambiguous`
+ * `duplicate`), `login_walled` marks a host the app does not fetch (false while the app holds a
+ * login address for the entry, because a run can read it through that), and `ambiguous`
  * a link several different postings share. `offered_in` (mailbox pick list only) names the mail
  * of the check that offers the same link first; this copy cannot be picked. A non-null
  * `resolution_error` (a code, never shown) marks a locked entry whose tracking link did not lead
