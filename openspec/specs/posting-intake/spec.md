@@ -1096,6 +1096,10 @@ The backend SHALL confine raw tracking addresses and login addresses to transien
 - **WHEN** the page read through a login address loads a resource from another host, directly or through a redirect from its own host
 - **THEN** no request to the other host carries a `Referer` header
 
+#### Scenario: Report or ping of the browser
+- **WHEN** the page read through a login address makes the browser send a CSP violation report or a ping, which name the page's address
+- **THEN** the run sends neither, to no host
+
 #### Scenario: No trace of the chain
 - **WHEN** a run reads a fictional posting through a login address whose chain carries marker parameters
 - **THEN** no stored file, API answer, log record or model input holds the login address or any parameter of the chain
