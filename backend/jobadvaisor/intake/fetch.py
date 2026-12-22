@@ -13,7 +13,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
 
-from jobadvaisor.data.models import ClosedRule
+from jobadvaisor.data.models import ClosedRule, CutRule
 from jobadvaisor.intake.links import navigation_allowed, public_link
 
 if TYPE_CHECKING:  # company_facts imports this module, so the class is named for typing only
@@ -41,6 +41,8 @@ DEFAULT_CLOSED_RULES = [
 # The rules in force for the fetches of the current thread, set like `guarded_link`.
 closed_rules: ContextVar[list[ClosedRule]] = ContextVar(
     "closed_rules", default=DEFAULT_CLOSED_RULES)
+# The policy pack's cut rules for the fetches of the current thread, set with `closed_rules`.
+cut_rules: ContextVar[list[CutRule] | tuple[CutRule, ...]] = ContextVar("cut_rules", default=())
 CLOSED_REDIRECT = "closed page (redirect)"
 CLOSED_TEXT = "closed page (page text)"
 
@@ -158,6 +160,27 @@ def _closed_text(url: str, text: str) -> bool:
     text = text.casefold()
     return any(rule.text_marker and host_matches(url, rule.host)
                and rule.text_marker.casefold() in text for rule in closed_rules.get())
+
+
+def cut(url: str, text: str) -> str:
+    """`text` without the parts that the `cut_rules` in force for `url`'s host name. Each rule, in
+    order, removes the first part from its start marker through its end marker (without one: to
+    the end of the text), matching without case. A rule with a marker missing removes nothing."""
+    for rule in cut_rules.get():
+        if not host_matches(url, rule.host):
+            continue
+        # not `casefold`: it changes a text's length ("ß"), which would shift the cut
+        start = re.compile(re.escape(rule.start), re.IGNORECASE).search(text)
+        if start is None:
+            continue
+        stop = len(text)
+        if rule.end is not None:
+            end = re.compile(re.escape(rule.end), re.IGNORECASE).search(text, start.end())
+            if end is None:
+                continue
+            stop = end.end()
+        text = text[:start.start()] + text[stop:]
+    return text
 
 
 def download_plain(url: str, http: httpx.Client | None = None, *,
@@ -481,7 +504,9 @@ def page_from_html(url: str, html: str) -> Page:
     description and the criteria block, of any length, with the header's title, company and
     location as supplied values; the rest of the page is chrome. A closed rule's text marker
     (`closed_by_text`) is checked first: with posting text the `Page` has `closed` set, without
-    it `FetchError(CLOSED_TEXT)` is raised. Raises `FetchError` ("no posting text") when no
+    it `FetchError(CLOSED_TEXT)` is raised. The check reads the uncut text. Every text is then
+    `cut` by the host's cut rules before its length counts, and a LinkedIn description that a
+    cut shortened must reach `MIN_PAGE_TEXT`. Raises `FetchError` ("no posting text") when no
     text qualifies."""
     parser = _PageParser()
     parser.feed(html)
@@ -489,13 +514,17 @@ def page_from_html(url: str, html: str) -> Page:
     postings = parser.job_postings()
     supplied = _json_ld_fields(postings[0]) if postings else {}
     description = html_text(str(postings[0].get("description") or "")) if postings else ""
+    description = cut(url, description)
     company_url = linkedin_company_url(parser.company_href) if is_linkedin(url) else None
     if len(description) < MIN_PAGE_TEXT and is_linkedin(url) and parser.captured("description"):
         header = {name: " ".join(parser.captured(name).split())
                   for name in ("title", "company", "location_raw") if parser.captured(name)}
         body = "\n".join(filter(None, map(parser.captured, LINKEDIN_TEXT_PARTS)))
-        return Page(url, body, header | supplied, company_url, closed)
-    for text in (description, parser.text()):
+        kept = cut(url, body)
+        if kept != body and len(kept) < MIN_PAGE_TEXT:
+            raise FetchError(CLOSED_TEXT if closed else "no posting text")
+        return Page(url, kept, header | supplied, company_url, closed)
+    for text in (description, cut(url, parser.text())):
         if len(text) >= MIN_PAGE_TEXT:
             return Page(url, text, supplied, company_url, closed)
     raise FetchError(CLOSED_TEXT if closed else "no posting text")

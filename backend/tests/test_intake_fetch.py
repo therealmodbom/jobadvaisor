@@ -1,16 +1,18 @@
+import json
 import time
 
 import httpx
 import pytest
 from conftest import FakeStructuredModel, SpacingClock
 
-from jobadvaisor.data.models import ClosedRule, PolicyPack
+from jobadvaisor.data.models import ClosedRule, CutRule, PolicyPack
 from jobadvaisor.intake.fetch import (
     CLOSED_REDIRECT,
     CLOSED_TEXT,
     DEFAULT_CLOSED_RULES,
     FetchError,
     closed_by_text,
+    cut,
     download_plain,
     download_rendered,
     fetch_plain,
@@ -20,9 +22,11 @@ from jobadvaisor.intake.fetch import (
     page_links,
 )
 from jobadvaisor.intake.fetch import closed_rules as closed_rules_in_force
+from jobadvaisor.intake.fetch import cut_rules as cut_rules_in_force
 from jobadvaisor.intake.ladder import (
     DEFAULT_LOGIN_WALL_HOSTS,
     closed_rules,
+    closed_rules_of,
     fetch_posting,
     gone_disputed,
     is_gone,
@@ -621,3 +625,125 @@ def test_a_rendered_download_waits_once_for_its_host_before_the_navigation(clock
         with pytest.raises(FetchError, match="browser failed"):
             download_rendered("https://jobs.example.org/a")
     assert clock.sleeps == [3]  # the first call is due at once, the second waits
+
+
+FIT = CutRule(host="jobs.example.com", start="your fit", end="end of fit")
+TRAILER = CutRule(host="jobs.example.com", start="similar openings")
+JOB = "https://jobs.example.com/job/1"
+
+
+@pytest.fixture
+def cut_by():
+    """Set the cut rules of the test's fetches; restore the previous ones afterwards."""
+    tokens = []
+    yield lambda *rules: tokens.append(cut_rules_in_force.set(rules))
+    for token in reversed(tokens):
+        cut_rules_in_force.reset(token)
+
+
+def test_both_personal_parts_are_cut_and_the_text_around_them_stays(cut_by):
+    cut_by(FIT, TRAILER)
+    text = "Role. Your fit: high. End of fit Tasks. Similar openings: other"
+    assert cut(JOB, text) == "Role.  Tasks. "
+
+
+@pytest.mark.parametrize("text", ["Role. Tasks. end of fit", "Role. Your fit: high. Tasks.",
+                                  "end of fit Role. Your fit: high."],
+                         ids=["no start", "no end", "end only before start"])
+def test_a_rule_without_both_of_its_markers_cuts_nothing(cut_by, text):
+    cut_by(FIT)
+    assert cut(JOB, text) == text
+
+
+def test_a_marker_matches_without_case_and_only_the_first_part_is_cut(cut_by):
+    cut_by(FIT)
+    text = "A YOUR FIT x END OF FIT B your fit y end of fit"
+    assert cut(JOB, text) == "A  B your fit y end of fit"
+
+
+def test_a_later_rule_works_on_the_text_the_earlier_rules_left(cut_by):
+    cut_by(FIT, CutRule(host="jobs.example.com", start="inner"))
+    assert cut(JOB, "A your fit inner end of fit B") == "A  B"
+
+
+def test_the_end_marker_is_searched_after_the_start_marker(cut_by):
+    cut_by(CutRule(host="jobs.example.com", start="[part]", end="part"))
+    assert cut(JOB, "A [part] x part B") == "A  B"
+
+
+def test_a_cut_rule_applies_to_its_host_and_subdomains_only(cut_by):
+    cut_by(TRAILER)
+    text = "Role. Similar openings"
+    assert cut("https://de.jobs.example.com/1", text) == "Role. "
+    assert cut("https://otherjobs.example.com/1", text) == text
+
+
+def test_a_character_that_casefolds_to_two_does_not_shift_the_cut(cut_by):
+    cut_by(FIT)
+    assert cut(JOB, "Straße Maß Your fit x end of fit Ende") == "Straße Maß  Ende"
+
+
+ROLE_TEXT = "You build data pipelines for a sensor fleet. " * 14  # more than MIN_PAGE_TEXT
+PERSONAL = "<p>Your fit: high</p><p>End of fit</p>"
+
+
+def json_ld(description: str) -> str:
+    posting = {"@type": "JobPosting", "title": "Analyst", "description": description}
+    return f'<script type="application/ld+json">{json.dumps(posting)}</script>'
+
+
+def test_the_visible_text_of_a_page_is_cut(cut_by):
+    cut_by(FIT, TRAILER)
+    text = page_from_html(JOB, f"<p>{ROLE_TEXT}</p>{PERSONAL}<p>Apply now</p>"
+                               "<p>Similar openings</p><p>Another role</p>").text
+    assert text == f"{ROLE_TEXT.strip()}\n\nApply now\n"
+
+
+def test_a_page_without_the_start_marker_is_stored_uncut(cut_by):
+    html = f"<p>{ROLE_TEXT}</p><p>Apply now</p>"
+    uncut = page_from_html(JOB, html)
+    cut_by(FIT)
+    assert page_from_html(JOB, html) == uncut
+
+
+def test_the_json_ld_description_is_cut(cut_by):
+    cut_by(FIT)
+    text = page_from_html(JOB, json_ld(PERSONAL + f"<p>{ROLE_TEXT}</p>")).text
+    assert "Your fit" not in text and ROLE_TEXT.strip() in text
+
+
+@pytest.mark.parametrize("wrap", ["<p>{}</p>".format, json_ld], ids=["visible", "json-ld"])
+def test_too_little_text_after_the_cut_is_no_posting_text(cut_by, wrap):
+    html = wrap(f"Short role. Your fit {ROLE_TEXT} End of fit")
+    assert page_from_html(JOB, html).text  # long enough uncut
+    cut_by(FIT)
+    with pytest.raises(FetchError, match="no posting text"):
+        page_from_html(JOB, html)
+
+
+def test_the_linkedin_description_element_is_cut(cut_by, monkeypatch):
+    monkeypatch.setattr("jobadvaisor.intake.fetch.is_linkedin", lambda url: True)
+    cut_by(FIT)
+    element = '<div class="description__text">{}</div>'.format
+    text = page_from_html(JOB, element(f"<p>{ROLE_TEXT}</p>{PERSONAL}")).text
+    assert text == f"{ROLE_TEXT.strip()}\n"
+    assert page_from_html(JOB, element("<p>A short role</p>")).text == "A short role"
+    with pytest.raises(FetchError, match="no posting text"):
+        page_from_html(JOB, element(f"<p>Short role</p><p>Your fit {ROLE_TEXT} End of fit</p>"))
+
+
+def test_a_closed_marker_inside_a_cut_part_still_closes_the_page(jobs_rule, cut_by):
+    cut_by(CutRule(host="jobs.example.com", start="the position"))
+    page = page_from_html(JOB, f"<p>{ROLE_TEXT}</p><p>The position has been filled.</p>")
+    assert page.closed and "filled" not in page.text
+
+
+def test_the_policy_packs_cut_rules_are_in_force_with_its_closed_rules():
+    pack = PolicyPack(schema_version="1", closed_rules=[JOBS_RULE], cut_rules=[FIT])
+    with closed_rules_of(pack):
+        assert cut_rules_in_force.get() == [FIT]
+        assert closed_rules_in_force.get() == [*DEFAULT_CLOSED_RULES, JOBS_RULE]
+    assert cut_rules_in_force.get() == ()
+    assert closed_rules_in_force.get() == DEFAULT_CLOSED_RULES
+    with closed_rules_of(PolicyPack(schema_version="1")):
+        assert not cut_rules_in_force.get()

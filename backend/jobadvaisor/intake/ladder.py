@@ -91,14 +91,17 @@ def closed_rules(policy_pack: PolicyPack) -> list[ClosedRule]:
 @contextmanager
 def closed_rules_of(policy_pack: PolicyPack) -> Iterator[None]:
     """Run the `with` body with the `fetch.closed_rules` context variable set to
-    `closed_rules(policy_pack)` for the current thread, and restore it afterwards. Wrap the
-    fetches of a thread (intake, the agent's tools, the availability check) in it: a context
-    variable set in one thread is not seen by another."""
-    token = fetch.closed_rules.set(closed_rules(policy_pack))
+    `closed_rules(policy_pack)` and `fetch.cut_rules` set to the pack's `cut_rules` for the
+    current thread, and restore both afterwards. Wrap the fetches of a thread (intake, the agent's
+    tools, the availability check) in it: a context variable set in one thread is not seen by
+    another."""
+    closed = fetch.closed_rules.set(closed_rules(policy_pack))
+    cuts = fetch.cut_rules.set(policy_pack.cut_rules or ())
     try:
         yield
     finally:
-        fetch.closed_rules.reset(token)
+        fetch.cut_rules.reset(cuts)
+        fetch.closed_rules.reset(closed)
 
 
 def is_login_walled(url: str, hosts: list[str]) -> bool:
