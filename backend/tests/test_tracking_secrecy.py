@@ -344,6 +344,8 @@ def test_a_read_through_a_login_address_leaves_no_trace_of_the_chain(
     sent = {url: referer for url, referer, _ in internet.requests}
     assert not any(MARKER in referer for url, referer in sent.items()
                    if urlsplit(url).hostname != "jobs.example.com")
-    if not failure:  # the control: the page does send its address, and does load from elsewhere
+    if failure:  # the control: the plain fetch of the fallback does come through the proxy
+        assert (LINK, False) in asked
+    else:  # the control: the page does send its address, and does load from elsewhere
         assert sent["http://jobs.example.com/logo"] == SESSION
         assert {"http://cdn.example.org/direct", "http://cdn.example.org/redirected"} <= set(sent)
