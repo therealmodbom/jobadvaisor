@@ -92,7 +92,7 @@ A mailbox check holds addresses from several mails, and each mail's preview sees
 
 ### D8 Frontend
 
-`components/attempts.tsx` gets the step `login`, „Abruf über den Login-Link der Mail“, and the reason `login link ended elsewhere`, „Login-Link führte nicht zur Anzeige“. The `api.ts` comment on `login_walled` says that a held login address clears it. The intro of the login-wall host editor in `views/IntakeView.tsx` no longer says „nie abgerufen“ and names the read of an alert-mail entry with a tracking link. No other view changes, and no API body changes.
+`components/attempts.tsx` gets the step `login`, „Abruf über den Login-Link der Mail“, and the reason `login link ended elsewhere`, „Login-Link führte nicht zur Anzeige“. The `api.ts` comment on `login_walled` says that a held login address clears it. The intro of the login-wall host editor in `views/IntakeView.tsx` no longer says „nie abgerufen“ and names the read of an alert-mail entry with a tracking link. The intro of the tracking host editor says that a run reads the posting through the redirect address and that the posting's site registers a click and a login on the user's account: the user turns the read on by listing a tracking host. No other view changes, and no API body changes.
 
 ### D9 Module texts
 

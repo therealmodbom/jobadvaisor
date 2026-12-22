@@ -33,3 +33,14 @@ The view SHALL show each attempt's step and reason in German wherever it lists a
 #### Scenario: Read through a login address ended elsewhere
 - **WHEN** an attempt reports that the read through a login address ended on another address than the entry's link
 - **THEN** its line names the step „Abruf über den Login-Link der Mail“ and reads „fehlgeschlagen (Login-Link führte nicht zur Anzeige)“
+
+### Requirement: Tracking host editor
+The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain what a tracking host is and how a user recognises one in a mail. The editor SHALL explain before saving that a preview can register clicks, and that a run then reads the posting through the address that the link redirects to, which the posting's site registers as a click and a login on the user's account. The editor SHALL display validation errors.
+
+#### Scenario: Last host removed
+- **WHEN** the user removes the last tracking host and saves
+- **THEN** the next preview makes no tracking request and the editor stays empty after reload
+
+#### Scenario: Login read named before saving
+- **WHEN** the user opens the tracking host editor
+- **THEN** the editor says that a run reads the posting through the redirect address, and that the site registers a click and a login on the user's account
