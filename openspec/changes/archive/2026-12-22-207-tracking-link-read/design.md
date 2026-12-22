@@ -108,6 +108,7 @@ The agent enters the real cut rules into the data repository's `policy-pack.json
 - The platform can redirect a logged-in read through an address on another host with personal parameters. The read then fails and the entry takes today's path.
 - A script that the logged-in page loads from another host runs in the main document and can read the page's address. The rules of D5 do not prevent this. Blocking the scripts of other hosts would, and it could keep a posting page from rendering.
 - The rules of D5 close the paths that two reviews found. A browser has more ways to send a page's address to another host, and no test proves the list complete. One known open path: a report through the Reporting API (`Reporting-Endpoints`, `report-to`). A probe saw no such report during a read or within 5 seconds after the browser closed, but it saw none in an ordinary read either, so it proves nothing.
+- The user accepts the two open paths above, the script of another host and the Reporting API. A click on the mail's link in the user's own browser exposes the address in the same way. Rejected: a login read that sends no request to another host. The posting page may then not render, and only a read on the real platform shows whether it does.
 - A renamed marker on the page leaves the personal part in the stored text until the rule is adjusted (issue decision 11). #217 lets the user correct a stored text.
 - One run reads through each login address once. A text duplicate stored anyway and a retry read the cleaned link (D3).
 
