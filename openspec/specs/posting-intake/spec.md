@@ -1384,7 +1384,7 @@ The app SHALL match a cut rule's markers regardless of case. Each rule SHALL cut
 - **THEN** the second rule cuts nothing from that part
 
 ### Requirement: Redirects of the read through the login address
-The run SHALL follow a redirect with parameters during a read through a login address only when the redirect's address is on the host of the entry's link. The run SHALL follow a redirect to another host only when its address has no query parameter beyond those that identify a posting. The run SHALL refuse a listed tracking host, a closed rule's redirect marker and a non-public address before it applies this rule.
+The run SHALL follow a redirect to an address on the host of the entry's link during a read through a login address, also when the address carries personal parameters. The run SHALL follow a redirect to another host only when its address has no query parameter beyond those that identify a posting. The run SHALL refuse a listed tracking host, a closed rule's redirect marker and a non-public address before it applies this rule.
 
 #### Scenario: Login read redirect on the entry's host
 - **WHEN** the read through a login address redirects to an address with parameters on the host of the entry's link
@@ -1393,6 +1393,10 @@ The run SHALL follow a redirect with parameters during a read through a login ad
 #### Scenario: Login read redirect to another host
 - **WHEN** the read through a login address redirects to an address with a token on another host
 - **THEN** the run never requests that address, and reads the entry like an entry without a login address
+
+#### Scenario: Login read redirect to another host without personal parameters
+- **WHEN** the read through a login address redirects to an address on another host, and the address's only query parameter identifies a posting
+- **THEN** the run follows the redirect
 
 #### Scenario: Login read redirect to a subdomain
 - **WHEN** the read through a login address redirects to an address with a token on a subdomain of the entry's host
