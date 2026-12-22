@@ -425,7 +425,9 @@ def test_a_page_read_through_a_login_address_sends_no_referer_to_another_host(lo
     finally:
         excluded_hosts.reset(token)
     assert requests_to(login_site, "127.0.0.1")["/own-img"] == address
-    assert requests_to(login_site, "localhost") == dict.fromkeys(OTHERS, "")
+    # a frame or popup of another host is never loaded
+    assert requests_to(login_site, "localhost") == dict.fromkeys(
+        ["/other-img", "/other-via-img", "/other-fetch"], "")
 
 
 def test_a_page_that_leaves_for_another_host_sends_no_referer_there(login_site):
@@ -488,6 +490,56 @@ def test_a_page_request_of_a_login_read_is_not_redirected_to_a_non_public_addres
     monkeypatch.setattr("jobadvaisor.intake.fetch.public_link", lambda url: "localhost" not in url)
     assert "Stelle" in read_page(login_site, '<img src="/sync-posting?jobId=7">')
     assert requests_to(login_site, "localhost") == {}
+
+
+META = '<meta name="referrer" content="unsafe-url">'
+SLOW = 'fetch("/slow")'  # the network-idle wait covers no popup: hold the page open
+LEAKS = {
+    "header-frame": ("unsafe-url", '<iframe src="OTHER/doc"></iframe>'),
+    "header-popup": ("unsafe-url", f'<script>window.open("OTHER/doc"); {SLOW}</script>'),
+    "meta-frame": (None, f'{META}<iframe src="OTHER/doc"></iframe>'),
+    "meta-popup": (None, f'{META}<script>window.open("OTHER/doc"); {SLOW}</script>'),
+    "attribute-frame": (None, '<iframe referrerpolicy="unsafe-url" src="OTHER/doc"></iframe>'),
+    "attribute-popup": (None, '<a id="a" target="_blank" rel="opener" href="OTHER/doc" '
+                              'referrerpolicy="unsafe-url">x</a>'
+                              f'<script>document.getElementById("a").click(); {SLOW}</script>'),
+    # the redirect is followed by the app, so the page gets the other host's document under the
+    # own host's address, and any policy leaks
+    "redirected-frame": (None, '<iframe src="/to-doc"></iframe>'),
+    "redirected-popup": (None, f'<script>window.open("/to-doc"); {SLOW}</script>'),
+    "leaving": ("unsafe-url", '<script>location.href = "OTHER/doc?jobId=7"</script>'),
+}
+
+
+def reports(server) -> list[str]:
+    """What the documents of the other host read from `document.referrer`."""
+    return [path for path in requests_to(server, "localhost") if path.startswith("/report/")]
+
+
+@pytest.mark.parametrize("case", LEAKS)
+def test_no_document_of_another_host_reads_the_login_address(login_site, case):
+    """Review finding: `document.referrer` names the page although the request has no `Referer`."""
+    login_site.policy, page = LEAKS[case]
+    html = read_page(login_site, page)
+    assert not [report for report in reports(login_site) if "MARKERQ7" in report]
+    assert reports(login_site) == ["/report/"] if case == "leaving" else "Stelle" in html
+
+
+@pytest.mark.parametrize("case", [case for case in LEAKS if "redirected" not in case])
+def test_a_document_of_another_host_reads_the_address_of_an_ordinary_page(login_site, case):
+    """The control: without `own_host`, each case reports the address. Chromium follows the
+    redirected ones itself, so they report the origin only."""
+    login_site.policy, page = LEAKS[case]
+    read_page(login_site, page, own_host=None)
+    assert "MARKERQ7" in "".join(reports(login_site))
+
+
+def test_a_login_read_loads_the_frames_of_its_own_host_only(login_site):
+    """A frame of another host together with a popup used to keep the page from becoming idle."""
+    html = read_page(login_site, '<iframe src="/own-frame"></iframe><iframe src="OTHER/doc">'
+                                 f'</iframe><script>window.open("OTHER/doc"); {SLOW}</script>')
+    assert "Stelle" in html and requests_to(login_site, "localhost") == {}
+    assert "/own-frame" in requests_to(login_site, "127.0.0.1")
 
 
 def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):

@@ -327,8 +327,11 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
     `own_host` marks a read through a login address (ADR 0025): `url` is that address, a login to
     the user's account, and `own_host` the host of the entry's link. The guard is then on
     whatever `guarded_link` names, with `url` as its exempt start, and lets a hop on `own_host`
-    carry any parameters (`_refusal`). No request to another host carries a `Referer`, no service
-    worker starts, and a navigation whose request fails is `FetchError("browser failed")`,
+    carry any parameters (`_refusal`), which also holds for a redirect of a page request
+    (`_follow_outside`). No request to another host carries a `Referer`, and no document of another
+    host can read the page's address from `document.referrer`: a frame or popup of another host is
+    aborted, and a page that leaves for another host is reopened there. No service worker starts,
+    and a navigation whose request fails is `FetchError("browser failed")`,
     because Playwright's own message names the address.
 
     Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
@@ -374,7 +377,8 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
         request = route.request
         navigation = request.is_navigation_request()
         action = route_action(request.url, navigation, navigation and own_page(request), hosts)
-        if action == "abort":
+        elsewhere = own_host and navigation and url_host(request.url) != own_host
+        if action == "abort" or (action == "continue" and elsewhere):
             route.abort()
             return
         if action == "continue":
@@ -386,6 +390,11 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
         if reason := blocked(request.url):
             refused.append(reason)
             route.abort()
+            return
+        if elsewhere and "referer" in request.headers:
+            # the page itself leaves: reopened as a new navigation, whose document has no referrer
+            hops.append(request.url)
+            route.fulfill(status=200, content_type="text/html", body="")
             return
         try:
             response = route.fetch(max_redirects=0,
@@ -485,6 +494,8 @@ def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) 
             previous, url = url, urljoin(url, location)
             if excluded(url, hosts) or (own_host and _refusal(url, None, own_host)):
                 break
+            if own_host and request.is_navigation_request() and url_host(url) != own_host:
+                break  # the frame would show it under the own host, with the full referrer
             if _origin(url) != _origin(previous):  # as a browser: no credentials elsewhere
                 headers = {name: value for name, value in headers.items()
                            if name.lower() != "authorization"}
