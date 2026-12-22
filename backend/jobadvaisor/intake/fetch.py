@@ -13,7 +13,7 @@ from urllib.parse import urldefrag, urljoin, urlsplit
 
 import httpx
 
-from jobadvaisor.data.models import ClosedRule
+from jobadvaisor.data.models import ClosedRule, CutRule
 from jobadvaisor.intake.links import navigation_allowed, public_link
 
 if TYPE_CHECKING:  # company_facts imports this module, so the class is named for typing only
@@ -41,6 +41,8 @@ DEFAULT_CLOSED_RULES = [
 # The rules in force for the fetches of the current thread, set like `guarded_link`.
 closed_rules: ContextVar[list[ClosedRule]] = ContextVar(
     "closed_rules", default=DEFAULT_CLOSED_RULES)
+# The policy pack's cut rules for the fetches of the current thread, set with `closed_rules`.
+cut_rules: ContextVar[list[CutRule] | tuple[CutRule, ...]] = ContextVar("cut_rules", default=())
 CLOSED_REDIRECT = "closed page (redirect)"
 CLOSED_TEXT = "closed page (page text)"
 
@@ -160,6 +162,32 @@ def _closed_text(url: str, text: str) -> bool:
                and rule.text_marker.casefold() in text for rule in closed_rules.get())
 
 
+def cut(url: str, text: str) -> str:
+    """`text` without the parts that the `cut_rules` in force for `url`'s host name. Each rule, in
+    order, removes the first part from its start marker through its end marker (without one: to
+    the end of the text), matching without case. A rule with a marker missing removes nothing."""
+    for rule in cut_rules.get():
+        if not host_matches(url, rule.host):
+            continue
+        # not `casefold`: it changes a text's length ("ß"), which would shift the cut
+        start = re.compile(re.escape(rule.start), re.IGNORECASE).search(text)
+        if start is None:
+            continue
+        stop = len(text)
+        if rule.end is not None:
+            end = re.compile(re.escape(rule.end), re.IGNORECASE).search(text, start.end())
+            if end is None:
+                continue
+            stop = end.end()
+        text = text[:start.start()] + text[stop:]
+    return text
+
+
+def has_cut_rule(url: str) -> bool:
+    """Whether a rule of the `cut_rules` in force names `url`'s host (subdomains included)."""
+    return any(host_matches(url, rule.host) for rule in cut_rules.get())
+
+
 def download_plain(url: str, http: httpx.Client | None = None, *,
                    retry: bool = True) -> "Download":
     """The address after redirects and the HTML of `url` over HTTP, retrying once after a
@@ -195,16 +223,19 @@ def request_hooks(http: httpx.Client, *hooks: Callable[[httpx.Request], None]) -
         http.event_hooks = original
 
 
-def _refusal(url: str, start: str | None) -> str | None:
+def _refusal(url: str, start: str | None, own_host: str | None = None) -> str | None:
     """Why a hop to `url` must not be sent (`REFUSED_HOST`, `REFUSED_REDIRECT`), or `None`. The
     guarded start link `start` itself is exempt from both rules: the caller chose it (the API
     checked it, or a check read it from the posting), whatever parameters it carries. It is
     compared in httpx's normal form, since the request URL has its host lower-cased and a
-    default port dropped while the stored link may not."""
+    default port dropped while the stored link may not. A public hop on `own_host` itself, not on
+    a subdomain, may carry any parameters: a read through a login address needs them (ADR 0025)."""
     if start and _same_link(url, start):
         return None
     if not public_link(url):
         return REFUSED_HOST
+    if own_host and url_host(url) == own_host:
+        return None
     return None if navigation_allowed(url) else REFUSED_REDIRECT
 
 
@@ -286,7 +317,7 @@ def _download_plain(url: str, http: httpx.Client, retry: bool) -> "Download":
     raise AssertionError("unreachable")
 
 
-def download_rendered(url: str) -> tuple[str, str]:
+def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, str]:
     """The address after redirects and the HTML of `url` rendered in headless Chromium until
     the network is idle. A main-frame navigation that matches a closed rule's redirect marker
     is aborted before it is sent (`FetchError(CLOSED_REDIRECT)`), whatever the link. While
@@ -296,9 +327,20 @@ def download_rendered(url: str) -> tuple[str, str]:
     `excluded_hosts` is never sent: the start link is refused before the browser starts, a
     navigation as `FetchError(REFUSED_TRACKING)`, a subframe, popup or subresource is aborted,
     also as a redirect's target (`_follow_outside`), and a WebSocket to one never connects;
-    while hosts are listed, no service worker starts. Raises `FetchError`
-    naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
-    fetch."""
+    while hosts are listed, no service worker starts.
+
+    `own_host` marks a read through a login address (ADR 0025): `url` is that address, a login to
+    the user's account, and `own_host` the host of the entry's link. The guard is then on
+    whatever `guarded_link` names, with `url` as its exempt start, and lets a hop on `own_host`
+    carry any parameters (`_refusal`), which also holds for a redirect of a page request
+    (`_follow_outside`). No request to another host carries a `Referer`, and no document of another
+    host can read the page's address from `document.referrer`: a frame or popup of another host is
+    aborted, and a page that leaves for another host is reopened there. No service worker starts,
+    and a navigation whose request fails is `FetchError("browser failed")`,
+    because Playwright's own message names the address.
+
+    Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
+    as in the plain fetch. A `browser failed: <message>` can name `url`."""
     require_http(url)
     if excluded(url):
         raise FetchError(REFUSED_TRACKING)
@@ -309,6 +351,8 @@ def download_rendered(url: str) -> tuple[str, str]:
     start, rules = guarded_link.get(), closed_rules.get()  # read here: the route callback
     # does not run in this context, so it would see the defaults
     hosts = excluded_hosts.get()
+    if own_host:
+        start = url
     guarded = start == url
 
     def blocked(address: str) -> str | None:
@@ -317,7 +361,7 @@ def download_rendered(url: str) -> tuple[str, str]:
             return REFUSED_TRACKING
         if closed_redirect(address, rules):
             return CLOSED_REDIRECT
-        return _refusal(address, start) if guarded else None
+        return _refusal(address, start, own_host) if guarded else None
 
     def own_page(request) -> bool:
         """Whether a navigation request is the tab's own main frame, not a subframe or a
@@ -334,16 +378,25 @@ def download_rendered(url: str) -> tuple[str, str]:
         navigation is fetched without redirects here: a refused target is never sent, and a
         clean one ends this navigation and is opened as a new one (`hops`), routed in turn. No
         request of the page, a subresource or a redirect's target included, goes to an
-        excluded host."""
+        excluded host.
+
+        While `own_host` is set, the route aborts each request that names the page's address by
+        itself (`_names_the_page`), whatever its host. It aborts a frame or popup of another host.
+        It ends a navigation of the page itself to another host that has a `Referer` or is not a
+        GET, and opens the address again as a GET without a referrer and without a body."""
         request = route.request
+        if own_host and _names_the_page(request):  # for the own host too: it can answer 307
+            route.abort()
+            return
         navigation = request.is_navigation_request()
         action = route_action(request.url, navigation, navigation and own_page(request), hosts)
-        if action == "abort":
+        elsewhere = own_host and navigation and url_host(request.url) != own_host
+        if action == "abort" or (action == "continue" and elsewhere):
             route.abort()
             return
         if action == "continue":
-            if hosts:
-                _follow_outside(route, hosts)
+            if hosts or own_host:
+                _follow_outside(route, hosts, own_host)
             else:
                 route.continue_()
             return
@@ -351,7 +404,21 @@ def download_rendered(url: str) -> tuple[str, str]:
             refused.append(reason)
             route.abort()
             return
-        response = route.fetch(max_redirects=0)
+        if elsewhere and ("referer" in request.headers or request.method != "GET"):
+            # the page itself leaves: reopened as a GET without a referrer or a form's body
+            hops.append(request.url)
+            route.fulfill(status=200, content_type="text/html", body="")
+            return
+        try:
+            response = route.fetch(max_redirects=0,
+                                   headers=_headers_to(request.url, request.headers, own_host))
+        except Error:
+            if not own_host:
+                raise
+            refused.append("browser failed")  # an error that leaves here is printed with its URL
+            with suppress(Error):  # the page can be closed already
+                route.abort()
+            return
         location = response.headers.get("location")
         if not (300 <= response.status < 400 and location):
             route.fulfill(response=response)
@@ -369,11 +436,14 @@ def download_rendered(url: str) -> tuple[str, str]:
             browser = playwright.chromium.launch()
             try:
                 # no route sees a service worker's requests or a WebSocket: with hosts
-                # listed, no service worker starts, and a socket to a listed host gets a
-                # handler that never connects it to the server (a sync `close()` here hangs)
+                # listed or a login read, no service worker starts, and a socket to a listed
+                # host gets a handler that never connects it to the server (a sync `close()`
+                # here hangs)
                 tab = browser.new_page(user_agent=USER_AGENT,
-                                       service_workers="block" if hosts else "allow")
+                                       service_workers="block" if hosts or own_host else "allow")
                 tab.context.route("**/*", check)  # the context's route covers popups too
+                if own_host:  # no route sees a shared worker's requests either
+                    tab.context.add_init_script("delete window.SharedWorker")
                 if hosts:
                     tab.context.route_web_socket(lambda address: excluded(address, hosts),
                                                  lambda socket: None)
@@ -404,20 +474,42 @@ def download_rendered(url: str) -> tuple[str, str]:
     return final_url, html
 
 
-def _follow_outside(route, hosts: tuple[str, ...]) -> None:
+def _names_the_page(request) -> bool:
+    """Whether the browser itself writes the page's full address into `request`: a CSP violation
+    report holds it in the body, a link's ping in a header. Playwright names no resource type for
+    a CSP report, so its content type tells it. A script's beacon counts as a ping."""
+    return (request.resource_type == "ping"
+            or request.headers.get("content-type", "").startswith("application/csp-report"))
+
+
+def _headers_to(url: str, headers: dict[str, str], own_host: str | None) -> dict[str, str]:
+    """`headers` for a request to `url`, without `Referer` when a read through a login address
+    (`own_host`) sends it to another host: the page's address can carry the login token."""
+    if not own_host or url_host(url) == own_host:
+        return headers
+    return {name: value for name, value in headers.items() if name.lower() != "referer"}
+
+
+def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) -> None:
     """Answer a browser request that is not the page's own navigation (a subframe, a
     subresource, a script's fetch) by fetching it one redirect hop at a time, since Chromium
     does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
     and so is a chain longer than `MAX_REDIRECTS`. A 303, and a 301 or 302 after a POST, turn
     the next hop into a GET without body, and a hop to another origin drops the `Authorization`
-    header, as in a browser. A failed fetch aborts the request,
-    as a failed load would. The page gets the last answer under the request's own address."""
+    header, as in a browser. A failed fetch aborts the request, as a failed load would. The page
+    gets the last answer under the request's own address.
+
+    With `own_host`, each hop to another host drops the `Referer` (`_headers_to`). `_refusal`
+    checks each redirect target, not the first address, so a page request carries no personal
+    parameter to another host. The function aborts a redirect of a frame or popup to another host,
+    whatever its parameters."""
     from playwright.sync_api import Error
 
     request = route.request
     url, method, headers, body = request.url, request.method, request.headers, None
     try:
         for _ in range(MAX_REDIRECTS + 1):
+            headers = _headers_to(url, headers, own_host)
             response = route.fetch(url=url, method=method, headers=headers, post_data=body,
                                    max_redirects=0)
             location = response.headers.get("location")
@@ -425,8 +517,10 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
                 route.fulfill(response=response)
                 return
             previous, url = url, urljoin(url, location)
-            if excluded(url, hosts):
+            if excluded(url, hosts) or (own_host and _refusal(url, None, own_host)):
                 break
+            if own_host and request.is_navigation_request() and url_host(url) != own_host:
+                break  # the frame would show it under the own host, with the full referrer
             if _origin(url) != _origin(previous):  # as a browser: no credentials elsewhere
                 headers = {name: value for name, value in headers.items()
                            if name.lower() != "authorization"}
@@ -481,7 +575,9 @@ def page_from_html(url: str, html: str) -> Page:
     description and the criteria block, of any length, with the header's title, company and
     location as supplied values; the rest of the page is chrome. A closed rule's text marker
     (`closed_by_text`) is checked first: with posting text the `Page` has `closed` set, without
-    it `FetchError(CLOSED_TEXT)` is raised. Raises `FetchError` ("no posting text") when no
+    it `FetchError(CLOSED_TEXT)` is raised. The check reads the uncut text. Every text is then
+    `cut` by the host's cut rules before its length counts, and a LinkedIn description that a
+    cut shortened must reach `MIN_PAGE_TEXT`. Raises `FetchError` ("no posting text") when no
     text qualifies."""
     parser = _PageParser()
     parser.feed(html)
@@ -489,13 +585,17 @@ def page_from_html(url: str, html: str) -> Page:
     postings = parser.job_postings()
     supplied = _json_ld_fields(postings[0]) if postings else {}
     description = html_text(str(postings[0].get("description") or "")) if postings else ""
+    description = cut(url, description)
     company_url = linkedin_company_url(parser.company_href) if is_linkedin(url) else None
     if len(description) < MIN_PAGE_TEXT and is_linkedin(url) and parser.captured("description"):
         header = {name: " ".join(parser.captured(name).split())
                   for name in ("title", "company", "location_raw") if parser.captured(name)}
         body = "\n".join(filter(None, map(parser.captured, LINKEDIN_TEXT_PARTS)))
-        return Page(url, body, header | supplied, company_url, closed)
-    for text in (description, parser.text()):
+        kept = cut(url, body)
+        if kept != body and len(kept) < MIN_PAGE_TEXT:
+            raise FetchError(CLOSED_TEXT if closed else "no posting text")
+        return Page(url, kept, header | supplied, company_url, closed)
+    for text in (description, cut(url, parser.text())):
         if len(text) >= MIN_PAGE_TEXT:
             return Page(url, text, supplied, company_url, closed)
     raise FetchError(CLOSED_TEXT if closed else "no posting text")

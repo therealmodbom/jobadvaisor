@@ -1,7 +1,10 @@
 """The redirect check for links from a mail (`design.md` → Cleaning): while `guarded_link`
 names the URL a fetch starts at, no redirect hop with personal parameters is requested."""
 
+import gc
+import logging
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
@@ -14,6 +17,7 @@ from jobadvaisor.intake.fetch import (
     closed_rules,
     download_plain,
     download_rendered,
+    excluded_hosts,
     guarded_link,
 )
 from jobadvaisor.intake.ladder import fetch_posting, gone_disputed, is_gone
@@ -133,9 +137,23 @@ def redirecting_site(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             log.append(self.path)
+            port = self.server.server_port
             targets = {"/start": "/target?sid=TOKEN-1", "/clean": "/page/", "/chain": "/start",
                        "/metadata": "http://169.254.169.254/latest",
-                       "/expired": "/search?trk=gone"}
+                       "/expired": "/search?trk=gone",
+                       "/login?t=TOKEN-0": "/target?sid=TOKEN-1",
+                       "/login-other?t=TOKEN-0": f"http://localhost:{port}/target?sid=TOKEN-1",
+                       "/login-own?t=TOKEN-0": f"http://127.0.0.1:{port}/target?sid=TOKEN-1",
+                       "/login-other-id?t=TOKEN-0": f"http://localhost:{port}/target?jobId=7",
+                       "/login-sub?t=TOKEN-0": f"http://sub.localhost:{port}/target?sid=TOKEN-1",
+                       "/login-private?t=TOKEN-0": "http://169.254.169.254/latest?jobId=7",
+                       "/login-expired?t=TOKEN-0": "/search?trk=gone&sid=TOKEN-1"}
+            if self.path.startswith("/login-broken"):
+                self.close_connection = True  # no answer: the fetch fails with "socket hang up"
+                return
+            if self.path.startswith("/login-slow"):
+                time.sleep(3)  # the browser has given up by then
+                return
             if self.path in targets:
                 self.send_response(302)
                 self.send_header("Location", targets[self.path])
@@ -237,3 +255,89 @@ def test_a_429_then_a_rendered_redirect_to_a_closed_marker_is_closed(
     assert result.page is None
     assert [attempt.outcome for attempt in result.attempts] == ["HTTP 429", CLOSED_REDIRECT]
     assert log == ["/expired"]
+
+
+# --- the read through a login address (`207-tracking-link-read` design → D5) ----------------------
+
+
+def login_read(base: str, path: str, own_host: str = "127.0.0.1") -> str:
+    """Read `path` with a login token as a run does: the guard names the entry's cleaned link, and
+    `own_host` is that link's host. Returns the final address."""
+    with guarded(f"{base}/page/"):
+        return download_rendered(f"{base}{path}?t=TOKEN-0", own_host=own_host)[0]
+
+
+def test_a_login_read_follows_a_redirect_with_parameters_on_the_entrys_host(redirecting_site):
+    """posting-intake → Scenario: Login read redirect on the entry's host. The start carries a
+    token too, although the guard names the cleaned link."""
+    base, log = redirecting_site
+    assert login_read(base, "/login") == f"{base}/target?sid=TOKEN-1"
+    assert log == ["/login?t=TOKEN-0", "/target?sid=TOKEN-1"]
+
+
+def test_a_login_read_never_requests_a_token_address_on_another_host(redirecting_site):
+    """posting-intake → Scenario: Login read redirect to another host."""
+    base, log = redirecting_site
+    with pytest.raises(FetchError, match="^redirect with personal parameters$"):
+        login_read(base, "/login-other")
+    assert log == ["/login-other?t=TOKEN-0"]
+
+
+def test_a_login_read_follows_a_redirect_to_another_host_with_a_posting_parameter(
+        redirecting_site):
+    """posting-intake → Scenario: Login read redirect to another host without personal
+    parameters."""
+    base, log = redirecting_site
+    other = base.replace("127.0.0.1", "localhost")
+    assert login_read(base, "/login-other-id") == f"{other}/target?jobId=7"
+    assert log == ["/login-other-id?t=TOKEN-0", "/target?jobId=7"]
+
+
+def test_a_login_read_never_requests_a_token_address_on_a_subdomain(redirecting_site):
+    """posting-intake → Scenario: Login read redirect to a subdomain."""
+    base, log = redirecting_site
+    with pytest.raises(FetchError, match="^redirect with personal parameters$"):
+        login_read(base.replace("127.0.0.1", "localhost"), "/login-sub", "localhost")
+    assert log == ["/login-sub?t=TOKEN-0"]
+
+
+@pytest.mark.parametrize(("path", "reason"), [
+    ("/login-private", "redirect to a non-public address"), ("/login-expired", CLOSED_REDIRECT)])
+def test_a_login_read_keeps_the_other_refusals(redirecting_site, gone_marker, path, reason):
+    """The closed redirect is on the entry's own host, so the refusal comes before the rule that
+    lets parameters through."""
+    base, log = redirecting_site
+    with pytest.raises(FetchError) as error:
+        login_read(base, path)
+    assert str(error.value) == reason and log == [f"{path}?t=TOKEN-0"]
+
+
+def test_a_login_read_refuses_an_excluded_host_before_the_rule_for_its_own_host(redirecting_site):
+    """The start is on another host here, so the hop reaches the entry's own, listed host."""
+    base, log = redirecting_site
+    token = excluded_hosts.set(("127.0.0.1",))
+    try:
+        with pytest.raises(FetchError, match="^tracking host$"):
+            login_read(base.replace("127.0.0.1", "localhost"), "/login-own")
+    finally:
+        excluded_hosts.reset(token)
+    assert log == ["/login-own?t=TOKEN-0"]
+
+
+@pytest.mark.parametrize(("path", "reason"), [
+    ("/login-broken", "browser failed"),
+    ("/login-slow", "browser failed: Page.goto: Timeout 1000ms exceeded.")])
+def test_a_login_read_whose_request_fails_names_no_address(
+        redirecting_site, caplog, capfd, monkeypatch, path, reason):
+    """Playwright's error for a failed or an abandoned request carries a call log with the
+    address. Without a guard Playwright prints it to stderr, and the navigation waits for its
+    timeout."""
+    base, _ = redirecting_site
+    if path == "/login-slow":
+        monkeypatch.setattr("jobadvaisor.intake.fetch.TIMEOUT_SECONDS", 1)
+    caplog.set_level(logging.DEBUG)
+    with pytest.raises(FetchError) as error:
+        login_read(base, path)
+    assert str(error.value) == reason
+    gc.collect()  # asyncio reports an unread exception when its task is collected
+    assert "TOKEN-0" not in caplog.text + "".join(capfd.readouterr())

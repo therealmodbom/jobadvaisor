@@ -33,12 +33,15 @@ from jobadvaisor.data.writer import (
 )
 from jobadvaisor.intake.company_facts import look_up
 from jobadvaisor.intake.duplicates import Duplicate, duplicate_of, normalize_url
+from jobadvaisor.intake.fetch import FetchError
 from jobadvaisor.intake.ladder import (
+    Attempt,
     LadderResult,
     closed_rules_of,
     fetch_posting,
     is_gone,
     login_wall_hosts,
+    read_through_login,
 )
 from jobadvaisor.intake.loop import run_intake_loop
 from jobadvaisor.tools.extraction import UNKNOWN
@@ -84,17 +87,41 @@ def read_policy_pack(root: Path) -> PolicyPack:
     return PolicyPack.model_validate_json((root / "policy-pack.json").read_text(), strict=True)
 
 
+@dataclass(frozen=True)
+class LoginRead:
+    """The login address of an entry (ADR 0025) and `clean`, which turns the address a read
+    ends at into a cleaned link (`alert_mail.clean_link`, which imports this module). The
+    address is a login to the user's account, so the repr leaves it out."""
+
+    address: str = field(repr=False)
+    clean: Callable[[str], str]
+
+
 def find_posting(intake: Intake, url: str, hints: dict[str, str] | None = None, *,
-                 search_if_gone: bool = True) -> LadderResult:
+                 search_if_gone: bool = True,
+                 login: LoginRead | None = None) -> LadderResult:
     """The posting behind `url`: the fetch ladder first, then the intake loop when no step
     yielded posting text, with the fields the user supplied as `hints`. Without
     `search_if_gone`, a `url` answering gone (`is_gone`: 404, 410 or a closed page) ends there,
     with no loop. Login-walled hosts and closed rules come from the data repository's policy
-    pack; the closed rules hold for the ladder and the loop's own fetches."""
+    pack; the closed rules hold for the ladder and the loop's own fetches.
+
+    With `login`, the step `login` comes before the ladder, also on a login-walled host: the
+    page read through the login address ends the search, and a failed read adds its attempt
+    on `url` with a fixed reason (`read_through_login`). The later steps never get the
+    address."""
     pack = read_policy_pack(intake.root)
     walled = login_wall_hosts(pack)
     with closed_rules_of(pack):
+        attempts = []
+        if login:
+            try:
+                page = read_through_login(login.address, url, login.clean)
+                return LadderResult(page, [Attempt("login", url, "ok")])
+            except FetchError as error:
+                attempts = [Attempt("login", url, str(error))]
         result = fetch_posting(url, walled)
+        result = LadderResult(result.page, attempts + result.attempts)
         if result.page is not None:
             return result
         if not search_if_gone and is_gone([vars(a) for a in result.attempts], url):
@@ -164,6 +191,7 @@ def hand_settled(root: Path) -> dict[str, UnsettledOutcome]:
 def add_from_url(
     intake: Intake, url: str, supplied: dict[str, str] | None = None, *,
     search_if_gone: bool = True, allow_text_duplicate: bool = False,
+    login: LoginRead | None = None,
 ) -> tuple[str, Posting, Duplicate | None, list]:
     """Store the posting behind `url` (an http(s) address) unless a stored one has that URL.
 
@@ -186,13 +214,17 @@ def add_from_url(
     `allow_text_duplicate`, the call raises `HandSettledError` with its outcome. The check covers
     `url` only, not a redirect target or another source the intake loop finds. An unreadable or
     invalid list raises its `DataRepositoryError` and nothing is fetched.
+
+    `login` is the login address held for `url`: after both checks, the page is read through it
+    first (`find_posting`). A posting read that way has `url` as its only link.
     """
     supplied = supplied or {}
     if found := duplicate_of(_compared(intake.postings(), allow_text_duplicate), urls=[url]):
         return found.posting_id, read_posting(intake.root, found.posting_id), found, []
     if settled := hand_settled(intake.root).get(normalize_url(url)):
         raise HandSettledError(settled.outcome)
-    result = find_posting(intake, url, supplied, search_if_gone=search_if_gone)
+    result = find_posting(intake, url, supplied, search_if_gone=search_if_gone,
+                          login=login)
     attempts = [vars(attempt) for attempt in result.attempts]
     if result.page is None:
         raise PostingNotFoundError(attempts, closed=is_gone(attempts, url))

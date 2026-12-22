@@ -180,6 +180,16 @@ test('the pick list preselects new entries, marks stored ones and login-walled o
   expect(screen.getByRole('button', { name: '2 Anzeigen hinzufügen' })).toBeEnabled()
 })
 
+test('an entry on a login-walled host with a held login address is preselected and carries no login hint', async () => {
+  // The backend answers `login_walled: false` for an entry whose login address it holds.
+  stubApi(found([entry(1, { login_walled: false, url: 'https://walled.example.com/jobs/1' })]))
+  view()
+  await findStellen()
+  const list = screen.getByRole('list', { name: 'Gefundene Stellen' })
+  expect(within(list).getByRole('checkbox', { name: 'Stelle 1' })).toBeChecked()
+  expect(within(list).queryByText('Seite mit Login-Pflicht')).toBeNull()
+})
+
 test('an entry whose link the user settled by hand is marked, not selected, not selectable and links to „Offene Links“', async () => {
   stubApi(found([
     entry(1),

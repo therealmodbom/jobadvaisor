@@ -12,6 +12,7 @@ the intake and every list write run outside it."""
 import logging
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -44,6 +45,7 @@ from jobadvaisor.intake.fetch import (
 from jobadvaisor.intake.ladder import gone_disputed
 from jobadvaisor.intake.postings import (
     Intake,
+    LoginRead,
     PostingNotFoundError,
     add_from_url,
     read_policy_pack,
@@ -81,6 +83,42 @@ class RunEntry:
     tracking: bool = False
 
 
+class PastedLogins:
+    """The login addresses of the newest pasted preview (`alert_mail.preview`), by link key
+    (`normalize_url`), in memory only. Each address is a login to the user's account, so the
+    repr shows their number only."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._logins: dict[str, str] = {}
+
+    def __repr__(self) -> str:
+        return f"PastedLogins({len(self._logins)} held)"
+
+    def begin(self) -> int:
+        """Drop the held addresses, because a new pasted preview starts, and return the
+        generation number that preview passes to `replace`."""
+        with self._lock:
+            self._generation += 1
+            self._logins = {}
+            return self._generation
+
+    def replace(self, generation: int, logins: dict[str, str]) -> None:
+        """Hold `logins` (link key → login address) of the preview that `begin` gave
+        `generation`. A preview that a newer one has overtaken stores nothing."""
+        with self._lock:
+            if generation == self._generation:
+                self._logins = logins
+
+    def take(self, entries: list[RunEntry]) -> dict[str, str]:
+        """Remove the addresses of the links of `entries` and return them by link key. An entry
+        without a held address, and a `tracking` entry, which no run reads, adds nothing."""
+        keys = {normalize_url(entry.url) for entry in entries if not entry.tracking}
+        with self._lock:
+            return {key: self._logins.pop(key) for key in keys & self._logins.keys()}
+
+
 TRACKING_TITLE = "Tracking-Link"  # the title of a refused submission, which shows no address
 
 
@@ -92,7 +130,7 @@ def tracking_entry(url: str, title: str, force: bool, hosts: list[str]) -> RunEn
                     tracking=excluded(url, tuple(hosts)) or excluded(cleaned, tuple(hosts)))
 
 
-def add_entry(intake: Intake, entry: RunEntry) -> dict:
+def add_entry(intake: Intake, entry: RunEntry, login: str | None = None) -> dict:
     """Put one entry through `add_from_url` with `guarded_link` set to its link and
     `excluded_hosts` to the policy pack's tracking hosts, and return its outcome. An entry on
     such a host is not fetched: `{state: "failed", reason: "tracking host"}`. Otherwise:
@@ -103,7 +141,9 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
     the ladder's `attempts` (and `unclear: true` when the link answered 404 or 410 but another
     answer disputes it, `gone_disputed`) or a `reason` (a `ValueError`'s text, else the
     exception's type name). With `entry.force`, a text duplicate is stored anyway and its link
-    moved out of the posting it was added to. Never raises."""
+    moved out of the posting it was added to. `login`, the login address held for the entry
+    (ADR 0025), is read before the ladder (`find_posting`); no outcome names it. Never
+    raises."""
     try:
         hosts = tuple(read_policy_pack(intake.root).tracking_hosts or [])
     except Exception as error:  # an unreadable pack: refuse rather than risk a tracking request
@@ -113,8 +153,9 @@ def add_entry(intake: Intake, entry: RunEntry) -> dict:
     token = guarded_link.set(entry.url)
     excluding = excluded_hosts.set(hosts)
     try:
-        posting_id, _, duplicate, _ = add_from_url(intake, entry.url,
-                                                  allow_text_duplicate=entry.force)
+        posting_id, _, duplicate, _ = add_from_url(
+            intake, entry.url, allow_text_duplicate=entry.force,
+            login=LoginRead(login, clean_link) if login else None)
     except PostingNotFoundError as error:
         outcome = {"state": "closed" if error.closed else "failed", "attempts": error.attempts}
         if gone_disputed(error.attempts, entry.url):
@@ -267,8 +308,12 @@ class AlertRuns:
         self._state: dict[str, dict] = {}
         self._computing: str | None = None
         self._held: frozenset[str] = frozenset()  # link keys of the computing run
+        # link key → login address of the computing run's entries not reached yet: never in
+        # `_state`, which `read` answers
+        self._logins: dict[str, str] = {}
 
-    def start(self, entries: list[RunEntry], *, source: Source) -> str:
+    def start(self, entries: list[RunEntry], *, source: Source,
+              logins: Callable[[list[RunEntry]], dict[str, str]] | None = None) -> str:
         """Add `entries` in the background and return the run's ID at once. Raises
         `AlertRunBusyError` while another run computes. Once the slot is claimed, and outside
         this object's lock, the list of unsettled links is written in one change (`_taken`):
@@ -285,7 +330,11 @@ class AlertRuns:
         write is logged and retried at the end), and the end of the run (after the last entry,
         a cancel or a crash, before the slot is freed) applies those retries and turns this
         run's rows still `waiting` `not_reached` (`_ended`); a failure there is logged by its
-        type and never keeps the slot."""
+        type and never keeps the slot.
+
+        `logins` hands over the login addresses held for `entries`, by link key. The run asks for
+        them once, after the start write, so a refused start leaves them with their preview. The
+        run drops each address when it reads its entry (`add_entry`) and the rest when it ends."""
         run_id = uuid.uuid4().hex
         with self._lock:
             if self._computing:
@@ -308,10 +357,12 @@ class AlertRuns:
                 return _taken(current, entries, source, now, skipped, refused)
 
             update_unsettled_links(self._root, change)
+            held_logins = logins(entries) if logins else {}
             with self._lock:  # a settled row is not `waiting`, so the run does not hold its link
                 self._held = frozenset(  # a refused entry's link stays held for another entry
                     normalize_url(entry.url) for index, entry in enumerate(entries)
                     if index not in refused) - frozenset(skipped)
+                self._logins = held_logins
                 for index, shown in enumerate(self._state[run_id]["entries"]):
                     entry = entries[index]
                     if index in refused:  # its address never shows: no link, a fixed title
@@ -323,7 +374,7 @@ class AlertRuns:
             self._executor.submit(self._run, run_id, entries, source)
         except Exception:
             with self._lock:
-                self._computing, self._held = None, frozenset()
+                self._computing, self._held, self._logins = None, frozenset(), {}
                 del self._state[run_id]
             raise
         return run_id
@@ -504,9 +555,10 @@ class AlertRuns:
                     if self._state[run_id]["entries"][index]["state"] == "settled":
                         continue  # settled by hand when the run started: no fetch, wait or write
                     self._state[run_id]["entries"][index]["state"] = "running"
+                    login = self._logins.pop(key, None)
                 token = host_throttle.set(self._throttle)
                 try:
-                    outcome = add_entry(self._intake, entry)
+                    outcome = add_entry(self._intake, entry, login)
                 finally:
                     host_throttle.reset(token)
                 now = datetime.now(UTC)
@@ -532,4 +584,4 @@ class AlertRuns:
                             "unsettled links (%s)", run_id, type(failure).__name__)
             with self._lock:
                 self._state[run_id] |= {"status": status, "error": error}
-                self._computing, self._held = None, frozenset()
+                self._computing, self._held, self._logins = None, frozenset(), {}

@@ -56,7 +56,7 @@ def root(tmp_path, monkeypatch):
 
 def answering(outcomes: dict):
     """An `add_from_url` stand-in: per URL a posting ID, or an exception to raise."""
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         outcome = outcomes[url]
         if isinstance(outcome, Exception):
             raise outcome
@@ -69,7 +69,7 @@ def holding(monkeypatch):
     the first call is inside."""
     entered, release = threading.Event(), threading.Event()
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         entered.set()
         assert release.wait(30)
         return "p", None, None, []
@@ -721,7 +721,7 @@ def no_fetch(monkeypatch) -> list[str]:
     run fetched nothing."""
     fetched = []
 
-    def find(intake, url, hints=None, *, search_if_gone=True):
+    def find(intake, url, hints=None, *, search_if_gone=True, login=None):
         fetched.append(url)
         return LadderResult(None, [])
     monkeypatch.setattr(postings_module, "find_posting", find)
@@ -810,7 +810,7 @@ def test_a_run_that_fetches_the_link_during_the_store(tmp_path, root, monkeypatc
     entered, release = threading.Event(), threading.Event()
     fetched = []
 
-    def find(intake, url, hints=None, *, search_if_gone=True):
+    def find(intake, url, hints=None, *, search_if_gone=True, login=None):
         fetched.append(url)
         entered.set()
         assert release.wait(30)

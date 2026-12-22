@@ -4,7 +4,9 @@ job alert mail lists, as title and cleaned link, read by fixed link rules or, fo
 by the intake model choosing link numbers. No posting page is read here. The one request this
 module sends is the header read of a picked link on a listed tracking host
 (`openspec/changes/archive/2026-12-14-206-tracking-link-preview/design.md` → Request
-boundary, ADR 0024): it reads redirect headers only and never requests the destination."""
+boundary, ADR 0024): it reads redirect headers only and never requests the destination. The first
+address on an unlisted host, the entry's login address, is a login to the user's account: the
+module hands it to the caller of `preview`, which keeps it in memory only (ADR 0025)."""
 
 import json
 import logging
@@ -75,12 +77,14 @@ class Entry:
     """A posting the mail lists: its cleaned link and title. `ambiguous` marks a link that does
     not tell this posting from another one, so it cannot be added by its link. An entry whose
     tracking link led to no posting has `url` `None` and `resolution_error`, one of
-    `RESOLUTION_ERRORS`."""
+    `RESOLUTION_ERRORS`. `login` is the login address of a resolved tracking link (`_resolve`),
+    else `None`; it is a secret, so the repr leaves it out."""
 
     url: str | None
     title: str
     ambiguous: bool = False
     resolution_error: str | None = None
+    login: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -288,7 +292,8 @@ def _model_path(items: list[str | Link], model, guard, hosts: dict[str, int],
     the guard, or the `intake` model's picks grouped by cleaned link. A valid pick on a listed
     tracking host is resolved first (`_resolver`), so its group is its cleaned destination; a
     pick that resolves to no posting becomes a locked entry at its own position, unless an
-    entry of the same title has a link. Raises `FinderError`."""
+    entry of the same title has a link. The first pick of a group that has a login address, in
+    mail order, gives it to the group's entries. Raises `FinderError`."""
     text, numbered = model_view(items)
     if not numbered:
         return Found([], [], [], hosts=hosts)
@@ -311,21 +316,25 @@ def _model_path(items: list[str | Link], model, guard, hosts: dict[str, int],
         if 1 <= pick.link <= len(numbered) and title and not URL_TEXT.fullmatch(title):
             valid.append((pick.link, title, numbered[pick.link - 1].url))
     groups: dict[str, list[tuple[int, str]]] = {}
+    logins: dict[str, str] = {}
     failed: list[tuple[int, Entry]] = []
     with _resolver(tracking_hosts) as resolve:
         for n, title, raw in valid:
-            url, error = resolve(raw)
+            url, error, login = resolve(raw)
             if error:
                 failed.append((n, Entry(None, title, resolution_error=error)))
             else:
                 groups.setdefault(url, []).append((n, title))
+                if login:
+                    logins.setdefault(url, login)
     placed: list[tuple[int, Entry]] = []
     for url, picked in groups.items():
         titles = list(dict.fromkeys(title for _, title in picked))
         distinct = {title_key(title) for title in titles}
         for title in (titles[:1] if len(distinct) == 1 else titles):
             placed.append((next(n for n, t in picked if t == title),
-                           Entry(url, title, ambiguous=len(distinct) > 1)))
+                           Entry(url, title, ambiguous=len(distinct) > 1,
+                                 login=logins.get(url))))
     seen = {title_key(entry.title) for _, entry in placed}
     for n, entry in failed:  # a title that has a link, or failed before, is no second posting
         if title_key(entry.title) not in seen:
@@ -411,17 +420,22 @@ def _destination(target: str) -> tuple[str | None, str | None]:
     return clean_link(target), None
 
 
-def _resolve(url: str, hosts: list[str],
-             transport: httpx.BaseTransport) -> tuple[str | None, str | None]:
-    """`(cleaned destination, None)` or `(None, error)` for the tracking link `url` on a listed
-    host: a GET with its own parameters, no redirect followed and no body read, repeated for a
-    `Location` on a listed host up to `MAX_REDIRECTS` requests. A `Location` on another host is
-    the destination (`_destination`). Every failure is a code of `RESOLUTION_ERRORS`; the
-    exception and the addresses never leave this function."""
+Resolved = tuple[str | None, str | None, str | None]  # cleaned link, error, login address
+
+
+def _resolve(url: str, hosts: list[str], transport: httpx.BaseTransport) -> Resolved:
+    """`(cleaned destination, None, login address)` or `(None, error, None)` for the tracking
+    link `url` on a listed host: a GET with its own parameters, no redirect followed and no body
+    read, repeated for a `Location` on a listed host up to `MAX_REDIRECTS` requests. A `Location`
+    on another host is the destination (`_destination`) and, unchanged, the login address. A
+    destination that a fixed rule reads has no login address, because the rule can rewrite the
+    host. Every failure is a code of `RESOLUTION_ERRORS`. The login address is a secret: the
+    caller keeps it in memory only. The exception and the other addresses never leave this
+    function."""
     current = url
     for _ in range(MAX_REDIRECTS):
         if not _sendable(current, hosts):
-            return None, "invalid_target"
+            return None, "invalid_target", None
         try:
             response = transport.handle_request(httpx.Request(
                 "GET", current, headers={"User-Agent": USER_AGENT},
@@ -441,28 +455,31 @@ def _resolve(url: str, hosts: list[str],
         except ValueError:
             return _failed("invalid_target")
         if not _listed(current, hosts):
-            return _destination(current)
+            link, error = _destination(current)
+            return link, error, None if error or rule_for(current) else current
     return _failed("too_many_redirects")
 
 
-def _failed(code: str, error: Exception | None = None) -> tuple[None, str]:
+def _failed(code: str, error: Exception | None = None) -> Resolved:
     log.info("alert mail preview: a tracking link gave no posting (%s%s)", code,
              f", {type(error).__name__}" if error else "")
-    return None, code
+    return None, code, None
 
 
 @contextmanager
-def _resolver(hosts: list[str]) -> Iterator[Callable[[str], tuple[str | None, str | None]]]:
-    """A function from a picked link to `(cleaned link, None)` or `(None, error)`: a link on
-    none of `hosts` is `clean_link`ed without a request; one on a listed host is resolved once
-    per block (`_resolve`) over one transport, sequentially, with the HTTP loggers quiet."""
+def _resolver(hosts: list[str]) -> Iterator[Callable[[str], Resolved]]:
+    """A function from a picked link to `(cleaned link, None, login address)` or `(None, error,
+    None)`: a link on none of `hosts` is `clean_link`ed without a request and has no login
+    address; one on a listed host is resolved once per block (`_resolve`) over one transport,
+    sequentially, with the HTTP loggers quiet. The caller gets the login address, the first
+    redirect address on an unlisted host, and keeps it in memory only."""
     transport: httpx.BaseTransport | None = None
-    done: dict[str, tuple[str | None, str | None]] = {}
+    done: dict[str, Resolved] = {}
 
-    def resolve(url: str) -> tuple[str | None, str | None]:
+    def resolve(url: str) -> Resolved:
         nonlocal transport
         if not _listed(url, hosts):
-            return clean_link(url), None
+            return clean_link(url), None, None
         if url not in done:
             transport = transport or tracking_transport()
             token = _reading.set(True)
@@ -603,7 +620,8 @@ def _record(record: Path, line: dict) -> None:
         pass
 
 
-def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
+def preview(intake: Intake, html: str | None, text: str, record: Path, *,
+            hold: Callable[[dict[str, str]], None] | None = None) -> dict:
     """The preview answer for a pasted mail (design.md → API, without `screening`): the
     finder's entries, each with the stored posting that has its link (`duplicate`), the hand
     outcome of its link in the list of unsettled links (`settled`: `{outcome}` with `closed` or
@@ -614,7 +632,11 @@ def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
     counts. The stored postings and the list are read once. A list that cannot be read marks
     no entry and is logged by its exception type; the run start then refuses the list. One
     line per preview is appended to `record` (design.md → Record for #109), a `failed` line
-    when the finder fails; a failed write is ignored. Raises `FinderError`."""
+    when the finder fails; a failed write is ignored. `hold` receives the login addresses of the
+    entries by link key (`normalize_url`), once and last, so a preview that raises hands over
+    none; it keeps them in memory only. The answer and the record never hold an address. An
+    entry whose address `hold` receives is not `login_walled`, because a run can read it. Raises
+    `FinderError`."""
     pack = read_policy_pack(intake.root)  # once per mail, so a saved list counts at once
     try:
         found = find_postings(html, text, model=intake.model, guard=intake.guard,
@@ -632,6 +654,10 @@ def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
                     type(error).__name__)
         settled = {}
     walled = login_wall_hosts(pack)
+    logins: dict[str, str] = {}
+    for entry in found.entries if hold else []:  # without `hold` the app keeps none
+        if entry.login:
+            logins.setdefault(normalize_url(entry.url), entry.login)
     entries = []
     for entry in found.entries:
         if entry.resolution_error:  # no link: nothing to look up, nothing to pick
@@ -647,11 +673,14 @@ def preview(intake: Intake, html: str | None, text: str, record: Path) -> dict:
             "duplicate": {"posting_id": posting_id, "title": postings[posting_id].title}
             if posting_id else None,
             "settled": {"outcome": outcome.outcome} if outcome else None,
-            "login_walled": is_login_walled(entry.url, walled), "resolution_error": None})
+            "login_walled": is_login_walled(entry.url, walled) and key not in logins,
+            "resolution_error": None})
     line = {"at": datetime.now(UTC).isoformat(), "read_by": found.read_by, "hosts": found.hosts,
             "entries": len(found.entries), "held": found.held,
             "model_skipped": found.model_skipped}
     _record(record, line)
+    if hold:
+        hold(logins)
     return {"entries": entries, "read_by": found.read_by, "unread_hosts": found.unread_hosts,
             "held": found.held, "model_skipped": found.model_skipped,
             "truncated": found.truncated}

@@ -9,7 +9,7 @@ from collections.abc import Callable
 from urllib.parse import urlsplit
 
 from jobadvaisor.data.loader import DataRepository
-from jobadvaisor.intake.fetch import FetchError, download_plain, html_text
+from jobadvaisor.intake.fetch import FetchError, cut, download_plain, html_text
 from jobadvaisor.intake.ladder import is_login_walled, login_wall_hosts
 from jobadvaisor.tools.guard import WITHHELD, ContentGuard
 from jobadvaisor.tools.prompts import data_block
@@ -33,8 +33,9 @@ def research_company(company: str, repository: DataRepository, guard: ContentGua
     Sources, in order: up to `MAX_POSTINGS` stored postings whose company contains `company`
     (case-insensitive; through `guard.posting`, so a flagged or unscreened one is withheld);
     the employer website, `website` when given, else derived from those postings' URLs (one
-    fetch with `plain`); and `search` when a provider is configured. Third-party text is
-    screened; a failed screening withholds the text (fail closed).
+    fetch with `plain`, `cut` by the cut rules in force for its host); and `search` when a
+    provider is configured. Third-party text is screened; a failed screening withholds the text
+    (fail closed).
     """
     sections = []
     matches = matching_postings(company, repository)
@@ -99,7 +100,7 @@ def _fetched_website(url: str, guard: ContentGuard,
         return f"Company website {url}: fetch failed: {error}"
     except Exception as error:  # a malformed link must not end the research
         return f"Company website {url}: fetch failed: {type(error).__name__}"
-    text = f"URL: {final_url}\n\n{html_text(html)[:MAX_PAGE_CHARACTERS]}"
+    text = f"URL: {final_url}\n\n{cut(final_url, html_text(html))[:MAX_PAGE_CHARACTERS]}"
     if (screened := _screen(guard, text)) == WITHHELD:
         return f"Company website {url}: {WITHHELD}"
     return f"Company website {url}:\n" + data_block("page", screened)

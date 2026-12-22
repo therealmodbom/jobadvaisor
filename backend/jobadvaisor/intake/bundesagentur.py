@@ -9,7 +9,7 @@ import re
 
 import httpx
 
-from jobadvaisor.intake.fetch import TIMEOUT_SECONDS, FetchError, Page
+from jobadvaisor.intake.fetch import TIMEOUT_SECONDS, FetchError, Page, cut
 
 URL_PATTERN = re.compile(
     r"^https?://(?:www\.)?arbeitsagentur\.de/jobsuche/jobdetail/([A-Za-z0-9-]+)")
@@ -26,9 +26,10 @@ def reference_number(url: str) -> str | None:
 
 def fetch_bundesagentur(url: str, http: httpx.Client | None = None) -> Page:
     """The posting behind a job-board detail URL from the job-detail interface: description as
-    text, title, company and locations as supplied fields (those the answer names). Raises
-    `FetchError` for a non-200 answer, a timeout, a connection error, an unparseable body or an
-    empty description, so the ladder continues with the plain fetch."""
+    text, cut by the host's cut rules (`fetch.cut`), title, company and locations as supplied
+    fields (those the answer names). Raises `FetchError`
+    for a non-200 answer, a timeout, a connection error, an unparseable body or a
+    description that is empty after the cut, so the ladder continues with the plain fetch."""
     number = reference_number(url)
     if number is None:
         raise FetchError("no job-board detail URL")
@@ -47,7 +48,8 @@ def fetch_bundesagentur(url: str, http: httpx.Client | None = None) -> Page:
     if not isinstance(detail, dict):
         raise FetchError("unparseable answer")
     text = detail.get("stellenangebotsBeschreibung")
-    if not isinstance(text, str) or not text.strip():
+    text = cut(url, text) if isinstance(text, str) else ""
+    if not text.strip():
         raise FetchError("no posting text")
     places = [location.get("adresse") or {} for location in detail.get("stellenlokationen") or []
               if isinstance(location, dict)]

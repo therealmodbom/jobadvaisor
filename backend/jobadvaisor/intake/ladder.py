@@ -1,5 +1,6 @@
 """The fetch ladder (`design.md` → Intake): the Bundesagentur adapter, the plain fetch and the
-rendered fetch, in that order. Hosts behind a login wall are never fetched."""
+rendered fetch, in that order. Hosts behind a login wall are not fetched, except through a
+login address that an alert run holds for the link (`read_through_login`, ADR 0025)."""
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from dataclasses import dataclass
 from jobadvaisor.data.models import ClosedRule, PolicyPack
 from jobadvaisor.intake import fetch
 from jobadvaisor.intake.bundesagentur import fetch_bundesagentur, reference_number
+from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import (
     CLOSED_REDIRECT,
     CLOSED_TEXT,
@@ -17,6 +19,8 @@ from jobadvaisor.intake.fetch import (
     fetch_plain,
     fetch_rendered,
     host_matches,
+    page_from_html,
+    url_host,
 )
 
 DEFAULT_LOGIN_WALL_HOSTS = ["xing.com"]  # linkedin.com serves a guest view, cut in `fetch`
@@ -35,6 +39,7 @@ class Attempt:
 
 GONE_OUTCOMES = {"HTTP 404", "HTTP 410", CLOSED_REDIRECT, CLOSED_TEXT}
 CLOSED_OUTCOMES = (CLOSED_REDIRECT, CLOSED_TEXT)  # a closed page: no further step is tried
+LOGIN_ELSEWHERE = "login link ended elsewhere"
 
 
 def disputed(outcome: str) -> bool:
@@ -48,7 +53,10 @@ def disputed(outcome: str) -> bool:
 
 
 def _on(attempts: list[dict], url: str) -> list[str]:
-    return [a["outcome"] for a in attempts if a["url"] == url]
+    """The outcomes of the attempts on `url`, without those of the step `login` unless they are
+    a closed page: an expired login address can answer 404 for a posting that is still open."""
+    return [a["outcome"] for a in attempts if a["url"] == url
+            and (a.get("step") != "login" or a["outcome"] in CLOSED_OUTCOMES)]
 
 
 def is_gone(attempts: list[dict], url: str) -> bool:
@@ -91,19 +99,41 @@ def closed_rules(policy_pack: PolicyPack) -> list[ClosedRule]:
 @contextmanager
 def closed_rules_of(policy_pack: PolicyPack) -> Iterator[None]:
     """Run the `with` body with the `fetch.closed_rules` context variable set to
-    `closed_rules(policy_pack)` for the current thread, and restore it afterwards. Wrap the
-    fetches of a thread (intake, the agent's tools, the availability check) in it: a context
-    variable set in one thread is not seen by another."""
-    token = fetch.closed_rules.set(closed_rules(policy_pack))
+    `closed_rules(policy_pack)` and `fetch.cut_rules` set to the pack's `cut_rules` for the
+    current thread, and restore both afterwards. Wrap the fetches of a thread (intake, the agent's
+    tools, the availability check) in it: a context variable set in one thread is not seen by
+    another."""
+    closed = fetch.closed_rules.set(closed_rules(policy_pack))
+    cuts = fetch.cut_rules.set(policy_pack.cut_rules or ())
     try:
         yield
     finally:
-        fetch.closed_rules.reset(token)
+        fetch.cut_rules.reset(cuts)
+        fetch.closed_rules.reset(closed)
 
 
 def is_login_walled(url: str, hosts: list[str]) -> bool:
     """Whether `url`'s host is one of `hosts` or a subdomain of one."""
     return any(host_matches(url, listed) for listed in hosts)
+
+
+def read_through_login(address: str, link: str, clean: Callable[[str], str]) -> Page:
+    """The posting behind `link`, read in a browser of its own through `address`, its login
+    address (ADR 0025). The page counts only when its final address, cleaned with `clean`, is
+    `link` (`normalize_url`), and it is read as the page of `link`, so the `Page` never holds the
+    address. Raises `FetchError` with a fixed text and without the original error, because a
+    browser's message can name the address: `LOGIN_ELSEWHERE`, `browser failed`, `fetch failed:
+    <type name>` for an unexpected error, or the fetch's own reason."""
+    try:
+        final, html = fetch.download_rendered(address, own_host=url_host(link))
+        if normalize_url(clean(final)) != normalize_url(link):
+            raise FetchError(LOGIN_ELSEWHERE)
+        return page_from_html(link, html)
+    except FetchError as error:
+        reason = "browser failed" if str(error).startswith("browser failed") else str(error)
+    except Exception as error:
+        reason = f"fetch failed: {type(error).__name__}"
+    raise FetchError(reason)  # outside the `except`, so it carries no reference to the original
 
 
 def fetch_posting(url: str, walled_hosts: list[str], *,

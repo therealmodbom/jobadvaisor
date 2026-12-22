@@ -661,7 +661,7 @@ type HostWords = {
 
 const LOGIN_WALL_WORDS: HostWords = {
   id: 'hosts', title: 'Seiten mit Login-Pflicht', listLabel: 'Seiten mit Login-Pflicht',
-  intro: 'Links auf diese Seiten werden nie abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort den Text ein oder lade ein PDF hoch. Eine Seite schließt ihre Subdomains ein.',
+  intro: 'Links auf diese Seiten werden nicht abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort den Text ein oder lade ein PDF hoch. Eine Anzeige aus einer Alert-Mail mit Tracking-Link liest der Lauf trotzdem, über die Adresse aus diesem Link. Eine Seite schließt ihre Subdomains ein.',
   empty: 'Keine Seiten eingetragen. Jeder Link wird abgerufen.',
   field: 'Neue Seite', add: 'Seite hinzufügen', save: 'Liste speichern',
   saved: 'Gespeichert. Der nächste Link nutzt diese Liste.',
@@ -669,7 +669,7 @@ const LOGIN_WALL_WORDS: HostWords = {
 
 const TRACKING_WORDS: HostWords = {
   id: 'tracking', title: 'Tracking-Hosts', listLabel: 'Tracking-Hosts',
-  intro: 'Ein Tracking-Host ist der Dienst, über den ein Absender jeden Link seiner Mail leitet, um Klicks zu zählen. Du erkennst ihn daran, dass alle Stellen einer Mail auf denselben Host und Pfad zeigen, etwa trk.example.com/ls/click. Der Host ist der Name zwischen https:// und dem ersten Schrägstrich. Bei Links einer Alert-Mail auf diese Hosts liest die Vorschau die Weiterleitung, ohne die Seite zu laden. Die Vorschau kann beim Anbieter Klicks auslösen. Ein Host schließt seine Subdomains ein.',
+  intro: 'Ein Tracking-Host ist der Dienst, über den ein Absender jeden Link seiner Mail leitet, um Klicks zu zählen. Du erkennst ihn daran, dass alle Stellen einer Mail auf denselben Host und Pfad zeigen, etwa trk.example.com/ls/click. Der Host ist der Name zwischen https:// und dem ersten Schrägstrich. Bei Links einer Alert-Mail auf diese Hosts liest die Vorschau die Weiterleitung, ohne die Seite zu laden. Die Vorschau kann beim Anbieter Klicks auslösen. Ein Lauf liest die Anzeige danach über die Adresse, auf die der Link weiterleitet. Die Seite der Anzeige verbucht das als Klick und als Login in deinem Konto. Ein Host schließt seine Subdomains ein.',
   empty: 'Keine Tracking-Hosts eingetragen. Die Vorschau ruft keinen Tracking-Link ab.',
   field: 'Neuer Tracking-Host', add: 'Tracking-Host hinzufügen', save: 'Tracking-Hosts speichern',
   saved: 'Gespeichert. Die nächste Vorschau nutzt diese Liste.',

@@ -2,8 +2,10 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from conftest import write_json
 from pydantic import ValidationError
 
+from jobadvaisor.data.loader import DataRepositoryError, load
 from jobadvaisor.data.models import (
     ExtractionLabels,
     Label,
@@ -381,3 +383,42 @@ def test_an_added_link_outside_the_links_is_invalid(added):
 def test_closed_rule_needs_exactly_one_marker_and_a_host(rule):
     with pytest.raises(ValidationError, match="closed_rules"):
         PolicyPack.model_validate(with_(POLICY_PACK, closed_rules=[rule]))
+
+
+@pytest.mark.parametrize("changes", [{}, {"cut_rules": None}, {"cut_rules": []}],
+                         ids=["missing", "null", "empty"])
+def test_policy_pack_without_cut_rules_loads(changes):
+    """data-repository -> Scenario: Existing policy pack."""
+    assert not PolicyPack.model_validate(with_(POLICY_PACK, **changes)).cut_rules
+
+
+def test_policy_pack_holds_cut_rules_with_an_optional_end_marker():
+    rules = [{"host": "jobs.example.com", "start": "Your fit", "end": "About the role"},
+             {"host": "jobs.example.com", "start": "Similar openings"}]
+    pack = PolicyPack.model_validate(with_(POLICY_PACK, cut_rules=rules))
+    assert [(rule.host, rule.start, rule.end) for rule in pack.cut_rules] == [
+        ("jobs.example.com", "Your fit", "About the role"),
+        ("jobs.example.com", "Similar openings", None)]
+
+
+@pytest.mark.parametrize("rule", [
+    {"host": "jobs.example.com"},
+    {"host": "jobs.example.com", "start": ""},
+    {"host": "jobs.example.com", "start": "Your fit", "end": ""},
+    {"host": "https://jobs.example.com/", "start": "Your fit"},
+    {"start": "Your fit"},
+])
+def test_cut_rule_needs_a_host_and_non_empty_markers(rule):
+    with pytest.raises(ValidationError, match="cut_rules"):
+        PolicyPack.model_validate(with_(POLICY_PACK, cut_rules=[rule]))
+
+
+def test_invalid_cut_rule_names_file_and_position(data_repository):
+    """data-repository -> Scenario: Rule with an empty end marker."""
+    path = data_repository / "policy-pack.json"
+    rules = [{"host": "jobs.example.com", "start": "Your fit"},
+             {"host": "jobs.example.com", "start": "Similar openings", "end": ""}]
+    write_json(path, {**json.loads(path.read_text()), "cut_rules": rules})
+    with pytest.raises(DataRepositoryError) as error:
+        load(data_repository)
+    assert "policy-pack.json: cut_rules[1].end: " in str(error.value)

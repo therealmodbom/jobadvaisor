@@ -8,9 +8,20 @@ from test_triage_graph import CLEAN, FLAGGED, POLICY_PACK, Harness, StubClassifi
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
 from jobadvaisor.evals.fixture_pdf import minimal_pdf
+from jobadvaisor.intake import fetch as fetch_module
 from jobadvaisor.intake import ladder as ladder_module
-from jobadvaisor.intake.fetch import FetchError
-from jobadvaisor.intake.postings import Intake, posting_id_base
+from jobadvaisor.intake.alert_mail import clean_link
+from jobadvaisor.intake.fetch import CLOSED_REDIRECT, CLOSED_TEXT, FetchError
+from jobadvaisor.intake.ladder import gone_disputed, is_gone
+from jobadvaisor.intake.postings import (
+    HandSettledError,
+    Intake,
+    LoginRead,
+    PostingNotFoundError,
+    add_from_url,
+    find_posting,
+    posting_id_base,
+)
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
 
@@ -276,3 +287,169 @@ def test_pasted_text_and_a_pdf_are_stored_never_checked(tmp_path, root, form):
     response = client.post(**form)
     assert response.status_code == 201, response.text
     assert client.stored(response.json()["posting_id"]).availability is None
+
+
+# --- the read through a login address (`207-tracking-link-read` design → D4) ----------------------
+
+LINK = "https://jobs.example.com/stellen/leitung-technik-101"
+ADDRESS = f"{LINK}?sso=MARKERQ7-A"
+FINAL = f"{LINK}/?session=MARKERQ7-B&utm_source=mail"  # cleaned, it is the entry's link
+PAGE = f"<main><p>{'Wir suchen eine Leitung Technik. ' * 30}</p></main>"
+FIT = "Dein Profil passt zu 80 Prozent, Alex Muster."
+TRAILING = "Weitere Stellen für Alex Muster in Musterstadt."
+FULL_PAGE = PAGE.replace("</main>", f"<p>{FIT}</p><p>Ende der Auswertung</p>"
+                         f"<p>Wir bieten ein gutes Team.</p><p>{TRAILING}</p></main>")
+CUT_RULES = [{"host": "example.com", "start": "Dein Profil passt", "end": "Ende der Auswertung"},
+             {"host": "example.com", "start": "Weitere Stellen für"}]
+
+
+class LoginIntake:
+    """An intake over `root` whose browser is `answer`: what a read through the login address
+    gives, `(final address, HTML)` or an exception. `reads` records `(address, own_host)` of each
+    browser read, `plain` the links the ladder's plain fetch got, which answers `plain_outcome`."""
+
+    def __init__(self, root, monkeypatch, answer, plain_outcome="no posting text", **pack):
+        write_json(root / "policy-pack.json", POLICY_PACK | pack)
+        self.root, self.reads, self.plain = root, [], []
+        self.model, self.loop = FakeStructuredModel(FIELDS), ToolScriptModel(plan=[])
+        self.classifier = StubClassifier()
+        self.intake = Intake(root, self.model,
+                             ContentGuard(self.classifier, self.classifier.thresholds),
+                             loop_model=self.loop)
+
+        def rendered(url, *, own_host=None):
+            self.reads.append((url, own_host))
+            if own_host is None:
+                raise FetchError("no posting text")
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        def plain(url):
+            self.plain.append(url)
+            raise FetchError(plain_outcome)
+        monkeypatch.setattr(fetch_module, "download_rendered", rendered)
+        monkeypatch.setattr(ladder_module, "fetch_plain", plain)
+
+    def add(self, link=LINK, **options):
+        return add_from_url(self.intake, link, login=LoginRead(ADDRESS, clean_link), **options)
+
+    def failed(self) -> PostingNotFoundError:
+        with pytest.raises(PostingNotFoundError) as error:
+            self.add()
+        assert "MARKERQ7" not in str(error.value.attempts) + self.loop.seen_text()
+        return error.value
+
+
+LOGIN_READ = (ADDRESS, "jobs.example.com")
+
+
+def test_a_page_read_through_a_login_address_is_stored_under_the_entrys_link_only(
+        root, monkeypatch):
+    """posting-intake → Scenario: Readable page."""
+    made = LoginIntake(root, monkeypatch, (FINAL, PAGE))
+    posting_id, posting, duplicate, attempts = made.add()
+    assert duplicate is None and posting.urls == [LINK] and posting.source_type == "url"
+    assert posting.text.startswith("Wir suchen eine Leitung Technik.")
+    assert attempts == [{"step": "login", "url": LINK, "outcome": "ok"}]
+    assert made.reads == [LOGIN_READ] and made.plain == [] and made.loop.seen == []
+    assert "MARKERQ7" not in (root / "postings" / f"{posting_id}.json").read_text()
+
+
+def test_a_login_read_that_ends_on_another_address_leaves_the_entry_to_todays_path(
+        root, monkeypatch):
+    """posting-intake → Scenario: Expired login address. The sign-in page has enough text to
+    pass for a posting."""
+    signin = "https://jobs.example.com/anmelden?next=MARKERQ7"
+    made = LoginIntake(root, monkeypatch, (signin, PAGE))
+    error = made.failed()
+    assert error.attempts == [
+        {"step": "login", "url": LINK, "outcome": "login link ended elsewhere"},
+        {"step": "plain", "url": LINK, "outcome": "no posting text"},
+        {"step": "rendered", "url": LINK, "outcome": "no posting text"}]
+    assert made.plain == [LINK] and made.reads == [LOGIN_READ, (LINK, None)]
+    assert "- login: login link ended elsewhere" in made.loop.seen_text()
+    assert not list((root / "postings").iterdir()) and made.classifier.texts == []
+
+
+@pytest.mark.parametrize("outcome", ["HTTP 404", "browser failed: gone", "HTTP 500"])
+def test_a_failed_login_read_says_nothing_about_the_link(root, monkeypatch, outcome):
+    """posting-intake → Scenario: Expired login address answers 404."""
+    made = LoginIntake(root, monkeypatch, FetchError(outcome))
+    error = made.failed()
+    assert error.closed is False and not gone_disputed(error.attempts, LINK)
+
+
+def test_a_failed_login_read_does_not_dispute_a_real_404(root, monkeypatch):
+    made = LoginIntake(root, monkeypatch, FetchError("browser failed: down"),
+                       plain_outcome="HTTP 404")
+    assert made.failed().closed is True
+
+
+@pytest.mark.parametrize("outcome", [CLOSED_REDIRECT, CLOSED_TEXT])
+def test_a_closed_page_of_a_login_read_closes_the_link(outcome):
+    attempts = [{"step": "login", "url": LINK, "outcome": outcome},
+                {"step": "plain", "url": LINK, "outcome": "HTTP 500"}]
+    assert is_gone(attempts, LINK) and not gone_disputed(attempts, LINK)
+
+
+def test_an_entry_on_a_login_walled_host_is_read_through_its_login_address(root, monkeypatch):
+    """posting-intake → Scenario: Host on the login-wall list."""
+    made = LoginIntake(root, monkeypatch, (FINAL, PAGE), login_wall_hosts=["example.com"])
+    assert made.add()[1].urls == [LINK] and made.reads == [LOGIN_READ]
+
+
+def test_a_login_walled_link_without_a_login_address_is_not_fetched(root, monkeypatch):
+    """posting-intake → Scenario: Login-walled host."""
+    made = LoginIntake(root, monkeypatch, (FINAL, PAGE), login_wall_hosts=["example.com"])
+    result = find_posting(made.intake, LINK)
+    assert [(a.step, a.outcome) for a in result.attempts] == [("login_wall", "skipped")]
+    assert made.reads == made.plain == [] and made.loop.seen
+
+
+def test_a_stored_link_sends_no_login_request(root, monkeypatch):
+    """posting-intake → Scenario: Stored link already in the pool."""
+    made = LoginIntake(root, monkeypatch, (FINAL, PAGE))
+    stored = made.add()[0]
+    made.reads.clear()
+    posting_id, _, duplicate, attempts = made.add(f"{LINK}/")
+    assert (posting_id, duplicate.reason, attempts, made.reads) == (stored, "url", [], [])
+
+
+def test_a_link_settled_by_hand_sends_no_login_request(root, monkeypatch):
+    made = LoginIntake(root, monkeypatch, (FINAL, PAGE))
+    at = "2026-12-01T09:00:00Z"
+    write_json(root / "unsettled-links.json", {"schema_version": "1", "links": [
+        {"url": LINK, "title": "A", "source": "paste", "state": "unread", "tries": 1,
+         "added_at": at, "settled": {"outcome": "closed", "at": at}}]})
+    with pytest.raises(HandSettledError):
+        made.add()
+    assert made.reads == []
+
+
+@pytest.mark.parametrize(("raised", "outcome"), [
+    (FetchError(f"browser failed: Page.goto: net::ERR_ABORTED at {ADDRESS}"), "browser failed"),
+    (ValueError(f"cannot read {ADDRESS}"), "fetch failed: ValueError"),
+    (FetchError("too many redirects"), "too many redirects")])
+def test_the_outcome_of_a_login_read_never_names_the_address(root, monkeypatch, raised, outcome):
+    """posting-intake → Scenario: Browser failure in a read through a login address. The error
+    that leaves the read holds no link to the browser's own error either."""
+    made = LoginIntake(root, monkeypatch, raised)
+    assert made.failed().attempts[0] == {"step": "login", "url": LINK, "outcome": outcome}
+    with pytest.raises(FetchError) as error:
+        ladder_module.read_through_login(ADDRESS, LINK, clean_link)
+    assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+def test_the_repr_of_a_login_read_hides_the_address():
+    assert "MARKERQ7" not in repr(LoginRead(ADDRESS, clean_link))
+
+
+def test_both_personal_parts_of_a_logged_in_page_reach_no_guard_model_or_file(root, monkeypatch):
+    """posting-intake → Scenario: Both personal parts, end to end."""
+    made = LoginIntake(root, monkeypatch, (FINAL, FULL_PAGE), cut_rules=CUT_RULES)
+    _, posting, _, _ = made.add()
+    screened, = made.classifier.texts
+    for text in (posting.text, screened, str(made.model.prompts)):
+        assert "Alex Muster" not in text and "Auswertung" not in text
+        assert "Wir suchen eine Leitung" in text and "Wir bieten ein gutes Team." in text

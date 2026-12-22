@@ -6,7 +6,7 @@ import re
 from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, date, datetime
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from typing import Annotated, Literal, Self, get_args
 
@@ -73,6 +73,7 @@ from jobadvaisor.intake.alert_runs import (
     AlertRunBusyError,
     AlertRuns,
     LinkInRunError,
+    PastedLogins,
     RunEntry,
     RunNotRunningError,
     tracking_entry,
@@ -369,6 +370,7 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         runs, intake = runs or configured_runs(settings), intake or configured_intake(settings)
     imports = imports or Imports(intake)
     alert_runs = alert_runs or AlertRuns(intake)
+    pasted = PastedLogins()
     checks = checks or AvailabilityChecks(intake.root)
     mail_record = state_path(settings, intake.root) / "alert-mails.jsonl"
     password_file = state_path(settings, intake.root) / "mailbox-password"
@@ -954,10 +956,14 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         reads as stored) and for every entry while the list of unsettled links cannot be read
         (the run start then answers 503 `unsettled links unreadable`). 502 `screening failed`
         or `finder failed` (the user can retry); 422 `invalid request` for an empty paste or a
-        part over 2,000,000 characters."""
+        part over 2,000,000 characters. The app drops the login addresses of the previous pasted
+        preview at the start, also when this one fails, and keeps this one's in memory only
+        (`PastedLogins`); an entry with a held address is not `login_walled`."""
+        generation = pasted.begin()
         try:
             answer = alert_mail.preview(
-                intake, body.html if (body.html or "").strip() else None, body.text, mail_record)
+                intake, body.html if (body.html or "").strip() else None, body.text, mail_record,
+                hold=partial(pasted.replace, generation))
         except alert_mail.FinderError as error:
             return problem(502, str(error), "reading the mail failed; try again")
         return answer | {"screening": intake.guard.classifier is not None}
@@ -1000,7 +1006,9 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         keeps its row unchanged, is not fetched and shows as `state: "settled"` in the run.
         A new link on a tracking host is not fetched and gets no row: it shows as `{url: "",
         title: "Tracking-Link", state: "failed", reason: "tracking host"}`; a listed one records
-        a failed try with that reason. 409 `{error: "alert run in
+        a failed try with that reason. The run takes the login addresses that the newest pasted
+        preview holds for the links and reads each entry through its address first; no answer
+        shows one. 409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
         `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `policy pack
         unreadable` or `unsettled links unreadable` (nothing started)."""
@@ -1008,7 +1016,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         if isinstance(entries, JSONResponse):
             return entries
         try:
-            return {"run_id": alert_runs.start(entries, source=body.source)}
+            return {"run_id": alert_runs.start(entries, source=body.source,
+                                               logins=pasted.take)}
         except AlertRunBusyError as error:
             return JSONResponse({"error": "alert run in progress", "detail": str(error),
                                  "run_id": error.run_id}, status_code=409)

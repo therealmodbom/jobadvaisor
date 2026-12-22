@@ -574,7 +574,7 @@ def test_a_mailbox_runs_unread_link_is_listed_without_any_mail_text(tmp_path, ro
     attempts = [{"step": "plain", "url": "https://hop.example.net/?token=T-1",
                  "outcome": "HTTP 429"}]
     monkeypatch.setattr("jobadvaisor.intake.alert_runs.add_entry",
-                        lambda intake, entry: {"state": "failed", "attempts": attempts})
+                        lambda intake, entry, login=None: {"state": "failed", "attempts": attempts})
     app = api(tmp_path, root, ba_mail(1), real_runs=True)
     app.configure()
     state = app.check()

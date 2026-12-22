@@ -5,13 +5,14 @@ import httpx
 import pytest
 from conftest import FakeStructuredModel
 
+from jobadvaisor.data.models import CutRule, PolicyPack
 from jobadvaisor.intake.bundesagentur import (
     DETAIL_URL,
     fetch_bundesagentur,
     reference_number,
 )
 from jobadvaisor.intake.fetch import FetchError, Page
-from jobadvaisor.intake.ladder import fetch_posting
+from jobadvaisor.intake.ladder import closed_rules_of, fetch_posting
 from jobadvaisor.intake.postings import Intake, Submission, store_posting
 from jobadvaisor.settings import REPOSITORY_ROOT, Settings
 from jobadvaisor.tools.guard import ContentGuard
@@ -62,6 +63,21 @@ def test_the_adapter_maps_the_job_detail_fields():
 def test_every_failure_kind_raises_a_fetch_error(reply):
     with pytest.raises(FetchError):
         fetch_bundesagentur(URL, http=client(reply))
+
+
+def test_the_adapter_applies_the_cut_rules_of_its_host():
+    pack = PolicyPack(schema_version="1", cut_rules=[
+        CutRule(host="arbeitsagentur.de", start="your fit", end="end of fit")])
+
+    def read(description: str) -> str:
+        reply = {**RECORDED, "stellenangebotsBeschreibung": description}
+        with closed_rules_of(pack):
+            return fetch_bundesagentur(
+                URL, http=client(lambda request: httpx.Response(200, json=reply))).text
+
+    assert read("Role. Your fit: high. End of fit Tasks.") == "Role.  Tasks."
+    with pytest.raises(FetchError, match="no posting text"):
+        read(" Your fit: high. End of fit ")
 
 
 @pytest.mark.parametrize("error", [httpx.ConnectTimeout("slow"), httpx.ConnectError("down")])

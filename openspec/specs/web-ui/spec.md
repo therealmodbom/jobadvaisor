@@ -471,15 +471,19 @@ The alert-mail input SHALL take the HTML of a pasted mail, so the links behind t
 - **THEN** the view says that only known senders' mails can be read while screening is off
 
 ### Requirement: Alert mail pick list
-The view SHALL list the postings found in the mail with their titles and available links before the run. New selectable ones SHALL be preselected. Ones already stored SHALL be marked, linked to the stored posting and not selectable. Ones on a login-walled host SHALL be marked and not preselected. Ones whose link does not tell them apart SHALL be marked and not selectable, with the text option. The user SHALL be able to change the selection and add the selected entries with one action.
+The view SHALL list the postings found in the mail with their titles and available links before the run. The view SHALL preselect new selectable ones. The view SHALL mark ones already stored, link them to the stored posting and make them not selectable. The view SHALL mark ones on a login-walled host and SHALL not preselect them, unless the app holds a login address for them. The view SHALL mark ones whose link does not tell them apart, make them not selectable and offer the text option. The user SHALL be able to change the selection and add the selected entries with one action.
 
 #### Scenario: Mail with a stored posting
 - **WHEN** a mail lists five postings and one of them is already stored
 - **THEN** the view lists five entries, four of them selected, and the stored one is marked with a link to its posting
 
 #### Scenario: Login-walled host
-- **WHEN** one of the found postings is on a login-walled host
+- **WHEN** one of the found postings is on a login-walled host and the app holds no login address for it
 - **THEN** it is marked as such and is not selected until the user selects it
+
+#### Scenario: Login-walled host with a login address
+- **WHEN** one of the found postings is on a login-walled host and the app holds a login address for it
+- **THEN** the view shows it without the login-wall mark and selects it
 
 ### Requirement: Alert mail held or failed
 When the content guard holds the mail, the view SHALL say so and list nothing. When reading the mail fails, the view SHALL say so and offer a retry, keeping the pasted mail.
@@ -1117,7 +1121,7 @@ In the pick list of a pasted mail or a mailbox check, and in the rows of a run, 
 - **THEN** its link is announced as opening „Data Engineer“ in a new tab, and the entry is still selected with its checkbox
 
 ### Requirement: Attempt reasons in German
-Wherever the view lists attempts (a single link, several links, an alert run), each attempt's reason SHALL be German. An HTTP status SHALL show as „HTTP“ with its code. A reason the view does not know SHALL show as it came, never be left out.
+The view SHALL show each attempt's step and reason in German wherever it lists attempts (a single link, several links, an alert run). The view SHALL show an HTTP status as „HTTP“ with its code. The view SHALL show a reason that it does not know as it came and SHALL never leave it out.
 
 #### Scenario: No posting text
 - **WHEN** an attempt reports that the page held no posting text
@@ -1130,6 +1134,10 @@ Wherever the view lists attempts (a single link, several links, an alert run), e
 #### Scenario: Unknown reason
 - **WHEN** an attempt reports a reason the view does not know
 - **THEN** its line shows that reason as it came
+
+#### Scenario: Read through a login address ended elsewhere
+- **WHEN** an attempt reports that the read through a login address ended on another address than the entry's link
+- **THEN** its line names the step „Abruf über den Login-Link der Mail“ and reads „fehlgeschlagen (Login-Link führte nicht zur Anzeige)“
 
 ### Requirement: Stored posting linked after a single add
 When a single add of a link, a text or a PDF has stored a posting or found it already stored, the result SHALL link to that posting's page („Anzeige ansehen“) next to the link to the original ad, reachable by keyboard and named for screen readers.
@@ -1648,3 +1656,10 @@ A refused or failed add for an entry SHALL keep the text, the file and the named
 #### Scenario: Refused tracking entry
 - **WHEN** a run shows a refused tracking submission without a link, and the user chooses „Text einfügen“ on it
 - **THEN** the text form names no entry
+
+### Requirement: Tracking host editor names the login read
+The tracking host editor SHALL say that a run reads a posting through the redirect address of a link on a listed tracking host. The editor SHALL say that the posting's site registers this read as a click and a login on the user's account.
+
+#### Scenario: Login read named before saving
+- **WHEN** the user opens the tracking host editor
+- **THEN** the editor says that a run reads the posting through the redirect address, and that the site registers a click and a login on the user's account

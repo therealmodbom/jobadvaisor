@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from conftest import SpacingClock, write_json
+from conftest import FakeStructuredModel, SpacingClock, write_json
 from test_alert_runs import fake_add, finished
 from test_api_alert_mails import client
 from test_triage_graph import POLICY_PACK, add_posting
@@ -30,6 +30,7 @@ from jobadvaisor.intake.fetch import (
     excluded_hosts,
     route_action,
 )
+from jobadvaisor.tools.guard import ContentGuard
 
 LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
 OLD_ROW = "https://trk.example.com/ls/click"
@@ -315,6 +316,330 @@ def test_a_redirected_frame_subresource_or_fetch_never_reaches_an_excluded_host(
         other.shutdown()
 
 
+# --- the read through a login address (`207-tracking-link-read` design → D4, D5) ------------------
+
+
+class LoginSite(BaseHTTPRequestHandler):
+    """A posting page on 127.0.0.1 that sends its full address as `Referer` to every host
+    (`unsafe-url`). It loads resources from `localhost`, the stand-in for another host: directly,
+    through a redirect of 127.0.0.1, in a frame, in a popup and by a service worker. `/leave` goes
+    to `localhost` by script. A posting address with `login=` in its query redirects to the same
+    path with a session parameter. Every page of 127.0.0.1 sets a session cookie. `requests`
+    records `(host, path, Referer, Cookie)` of each request. `/page` shows `server.page`, sent with
+    the referrer policy `server.policy`. `/sync-<x>` redirects to `/synced-<x>` of `localhost` with
+    its own query. A `/doc` page sends its `document.referrer` to `localhost` as
+    `/report/<referrer>`. `server.extra` holds further headers of `/page`. `/relay` answers 307 to
+    `/collect` of `localhost`. `sent` records `(host, method, path, text)` of each request, with
+    its address, headers and body as the text."""
+
+    def do_POST(self):
+        self.do_GET()
+
+    def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
+        host = self.headers["Host"].split(":")[0]
+        path = self.path.split("?")[0]
+        self.server.requests.append((host, path, self.headers.get("Referer", ""),
+                                     self.headers.get("Cookie", "")))
+        self.server.sent.append((host, self.command, path, f"{self.path}\n{self.headers}\n{body}"))
+        other = f"http://localhost:{self.server.server_port}"
+        if path == "/relay":
+            self._send(307, location=f"{other}/collect")
+        elif path == "/page":
+            self._send(200, f"<main>Stelle</main>{self.server.page}")
+        elif path.startswith("/doc"):
+            self._send(200, f"<script>new Image().src = '{other}/report/' + "
+                            "encodeURIComponent(document.referrer); fetch('/slow')</script>")
+        elif path.startswith("/sync-"):
+            self._send(302, location=f"{other}/synced-{path[6:]}?{self.path.split('?')[1]}")
+        elif path == "/to-doc":
+            self._send(302, location=f"{other}/doc?jobId=7")
+        elif path.startswith("/r-"):
+            self._send(302, location=f"{other}/other-via-{path[3:]}")
+        elif "login=" in self.path:
+            self._send(302, location=f"{path}?session=MARKERQ7")
+        elif path == "/leave":
+            self._send(200, f'<script>location.href = "{other}/other-page?jobId=7"</script>')
+        elif path == "/sw.js":
+            self._send(200, f'fetch("{other}/other-sw")', kind="text/javascript")
+        elif path == "/shared.js":
+            self._send(200, 'fetch("/sync-worker?sso=MARKERQ7")', kind="text/javascript")
+        elif path.startswith("/stelle"):
+            words = " ".join(f"Wort{path[-1]}x{n}" for n in range(120))  # no text duplicate
+            self._send(200, f'<main>{words}</main><img src="/own-img">'
+                            f'<img src="{other}/other-img"><img src="/r-img">'
+                            f'<iframe src="/r-frame"></iframe><script>'
+                            f'navigator.serviceWorker.register("/sw.js");'
+                            f'fetch("{other}/other-fetch");'
+                            f'window.open("{other}/other-popup"); fetch("/slow")</script>')
+        else:
+            if path == "/slow":  # the network-idle wait covers no popup: hold the page open
+                time.sleep(1)
+            self._send(200)
+
+    def _send(self, status, body="", location=None, kind="text/html"):
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        if self.path.startswith("/page"):
+            for name, value in self.server.extra.items():
+                self.send_header(name, value)
+        if self.server.policy:
+            self.send_header("Referrer-Policy", self.server.policy)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        if self.headers["Host"].startswith("127.0.0.1"):
+            self.send_header("Set-Cookie", "session=COOKIE-1; Path=/")
+        if location:
+            self.send_header("Location", location)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def login_site(monkeypatch):
+    """A running `LoginSite`, whose loopback hosts count as public, read by a browser without
+    Chromium's local-network checks. `launches` counts the browsers started."""
+    from playwright.sync_api import BrowserType
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), LoginSite)
+    server.requests, server.launches, server.page, server.policy = [], 0, "", "unsafe-url"
+    server.sent, server.extra = [], {}
+    launch = BrowserType.launch
+
+    def patched(self, **options):
+        server.launches += 1
+        return launch(self, args=["--disable-features=LocalNetworkAccessChecks,"
+                                  "BlockInsecurePrivateNetworkRequests"], **options)
+    monkeypatch.setattr(BrowserType, "launch", patched)
+    monkeypatch.setattr("jobadvaisor.intake.fetch.public_link", lambda url: True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server.base = f"http://127.0.0.1:{server.server_port}"
+    yield server
+    server.shutdown()
+
+
+# the resources of the posting page that end on the other host, without the service worker's
+OTHERS = ["/other-img", "/other-via-img", "/other-via-frame", "/other-fetch", "/other-popup"]
+
+
+def requests_to(server, host: str) -> dict[str, str]:
+    """Each path that reached `host`, with the `Referer` it carried."""
+    return {path: referer for at, path, referer, _ in server.requests if at == host}
+
+
+@pytest.mark.parametrize("hosts", [(), ("trk.example.com",)])
+def test_a_page_read_through_a_login_address_sends_no_referer_to_another_host(login_site, hosts):
+    """posting-intake → Scenario: Page requests to another host, with and without a listed
+    tracking host. The own host still gets the `Referer`, so the page does send one."""
+    address = f"{login_site.base}/stelle/1?sso=MARKERQ7"
+    token = excluded_hosts.set(hosts)
+    try:
+        download_rendered(address, own_host="127.0.0.1")
+    finally:
+        excluded_hosts.reset(token)
+    assert requests_to(login_site, "127.0.0.1")["/own-img"] == address
+    # a frame or popup of another host is never loaded
+    assert requests_to(login_site, "localhost") == dict.fromkeys(
+        ["/other-img", "/other-via-img", "/other-fetch"], "")
+
+
+def test_a_page_that_leaves_for_another_host_sends_no_referer_there(login_site):
+    final, _ = download_rendered(f"{login_site.base}/leave?sso=MARKERQ7", own_host="127.0.0.1")
+    assert final.endswith("/other-page?jobId=7")
+    assert requests_to(login_site, "localhost") == {"/other-page": ""}
+
+
+def test_an_ordinary_rendered_page_sends_its_referer_to_another_host(login_site):
+    """The control: without `own_host`, the same pages send their address to the other host."""
+    address = f"{login_site.base}/stelle/1?sso=MARKERQ7"
+    download_rendered(address)
+    seen = requests_to(login_site, "localhost")
+    assert seen.keys() == {*OTHERS, "/other-sw"}
+    assert {seen[path] for path in OTHERS} == {address}
+    login_site.requests.clear()
+    download_rendered(f"{login_site.base}/leave?sso=MARKERQ7")
+    assert "MARKERQ7" in requests_to(login_site, "localhost")["/other-page"]
+
+
+def test_a_page_read_through_a_login_address_never_reaches_a_listed_tracking_host(login_site):
+    """posting-intake → Scenario: No request to the tracking host. `localhost` is listed here; the
+    tests above show that the same page reaches it, directly and through a redirect, otherwise."""
+    token = excluded_hosts.set(("localhost",))
+    try:
+        download_rendered(f"{login_site.base}/stelle/1?sso=MARKERQ7", own_host="127.0.0.1")
+    finally:
+        excluded_hosts.reset(token)
+    assert "/r-img" in requests_to(login_site, "127.0.0.1")
+    assert requests_to(login_site, "localhost") == {}
+
+
+def read_page(server, page: str, own_host: str | None = "127.0.0.1") -> str:
+    """The HTML of `/page` with `page` in it, read through a login address with a marker."""
+    server.page = page.replace("OTHER", f"http://localhost:{server.server_port}")
+    return download_rendered(f"{server.base}/page?sso=MARKERQ7", own_host=own_host)[1]
+
+
+REDIRECTS = ('<img src="/sync-img?sso=MARKERQ7"><iframe src="/sync-frame?sso=MARKERQ7"></iframe>'
+             '<img src="/sync-posting?jobId=7"><img src="OTHER/direct?v=3">')
+
+
+def test_a_page_request_of_a_login_read_takes_no_personal_parameter_to_another_host(login_site):
+    """posting-intake → Requirement: Redirects of the read through the login address. The refused
+    redirect ends its own request only, and the first address of a request is not checked."""
+    assert "Stelle" in read_page(login_site, REDIRECTS)
+    assert {"/sync-img", "/sync-frame"} <= requests_to(login_site, "127.0.0.1").keys()
+    assert requests_to(login_site, "localhost").keys() == {"/synced-posting", "/direct"}
+
+
+def test_a_page_request_of_an_ordinary_read_follows_its_redirects(login_site):
+    """The control: without `own_host`, every redirect is followed."""
+    assert "Stelle" in read_page(login_site, REDIRECTS, own_host=None)
+    assert requests_to(login_site, "localhost").keys() == {
+        "/synced-img", "/synced-frame", "/synced-posting", "/direct"}
+
+
+def test_a_page_request_of_a_login_read_is_not_redirected_to_a_non_public_address(
+        login_site, monkeypatch):
+    monkeypatch.setattr("jobadvaisor.intake.fetch.public_link", lambda url: "localhost" not in url)
+    assert "Stelle" in read_page(login_site, '<img src="/sync-posting?jobId=7">')
+    assert requests_to(login_site, "localhost") == {}
+
+
+META = '<meta name="referrer" content="unsafe-url">'
+SLOW = 'fetch("/slow")'  # the network-idle wait covers no popup: hold the page open
+LEAKS = {
+    "header-frame": ("unsafe-url", '<iframe src="OTHER/doc"></iframe>'),
+    "header-popup": ("unsafe-url", f'<script>window.open("OTHER/doc"); {SLOW}</script>'),
+    "meta-frame": (None, f'{META}<iframe src="OTHER/doc"></iframe>'),
+    "meta-popup": (None, f'{META}<script>window.open("OTHER/doc"); {SLOW}</script>'),
+    "attribute-frame": (None, '<iframe referrerpolicy="unsafe-url" src="OTHER/doc"></iframe>'),
+    "attribute-popup": (None, '<a id="a" target="_blank" rel="opener" href="OTHER/doc" '
+                              'referrerpolicy="unsafe-url">x</a>'
+                              f'<script>document.getElementById("a").click(); {SLOW}</script>'),
+    # the redirect is followed by the app, so the page gets the other host's document under the
+    # own host's address, and any policy leaks
+    "redirected-frame": (None, '<iframe src="/to-doc"></iframe>'),
+    "redirected-popup": (None, f'<script>window.open("/to-doc"); {SLOW}</script>'),
+    "leaving": ("unsafe-url", '<script>location.href = "OTHER/doc?jobId=7"</script>'),
+}
+
+
+def reports(server) -> list[str]:
+    """What the documents of the other host read from `document.referrer`."""
+    return [path for path in requests_to(server, "localhost") if path.startswith("/report/")]
+
+
+@pytest.mark.parametrize("case", LEAKS)
+def test_no_document_of_another_host_reads_the_login_address(login_site, case):
+    """Review finding: `document.referrer` names the page although the request has no `Referer`."""
+    login_site.policy, page = LEAKS[case]
+    html = read_page(login_site, page)
+    assert not [report for report in reports(login_site) if "MARKERQ7" in report]
+    assert reports(login_site) == ["/report/"] if case == "leaving" else "Stelle" in html
+
+
+@pytest.mark.parametrize("case", [case for case in LEAKS if "redirected" not in case])
+def test_a_document_of_another_host_reads_the_address_of_an_ordinary_page(login_site, case):
+    """The control: without `own_host`, each case reports the address. Chromium follows the
+    redirected ones itself, so they report the origin only."""
+    login_site.policy, page = LEAKS[case]
+    read_page(login_site, page, own_host=None)
+    assert "MARKERQ7" in "".join(reports(login_site))
+
+
+def test_a_login_read_loads_the_frames_of_its_own_host_only(login_site):
+    """A frame of another host together with a popup used to keep the page from becoming idle."""
+    html = read_page(login_site, '<iframe src="/own-frame"></iframe><iframe src="OTHER/doc">'
+                                 f'</iframe><script>window.open("OTHER/doc"); {SLOW}</script>')
+    assert "Stelle" in html and requests_to(login_site, "localhost") == {}
+    assert "/own-frame" in requests_to(login_site, "127.0.0.1")
+
+
+def sent_to_other(server) -> list[tuple[str, str]]:
+    """`(method, path)` of each request to the other host that holds the marker anywhere."""
+    return [(method, path) for host, method, path, text in server.sent
+            if host == "localhost" and "MARKERQ7" in text]
+
+
+BLOCKED = f'<img src="/own-img"><script>{SLOW}</script>'
+POLICY = "Content-Security-Policy"
+REPORTS = {  # the header and the page; the browser itself writes the page's address in the report
+    "csp": ({POLICY: "img-src 'none'; report-uri OTHER/collect"}, BLOCKED),
+    "csp-relayed": ({POLICY: "img-src 'none'; report-uri /relay"}, BLOCKED),
+    "csp-report-only": ({f"{POLICY}-Report-Only": "img-src 'none'; report-uri OTHER/collect"},
+                        BLOCKED),
+    "ping": ({}, '<a id="a" href="#x" ping="OTHER/collect">x</a>'
+                 f'<script>document.getElementById("a").click(); {SLOW}</script>'),
+}
+
+
+def read_reporting_page(server, case: str, own_host: str | None) -> str:
+    server.policy, (headers, page) = None, REPORTS[case]
+    server.extra = {name: value.replace("OTHER", f"http://localhost:{server.server_port}")
+                    for name, value in headers.items()}
+    return read_page(server, page, own_host)
+
+
+@pytest.mark.parametrize("case", REPORTS)
+def test_a_login_read_sends_no_report_of_the_browser(login_site, case):
+    """Review finding: a CSP report and a link's ping name the page's address on their own."""
+    assert "Stelle" in read_reporting_page(login_site, case, "127.0.0.1")
+    assert sent_to_other(login_site) == []
+
+
+@pytest.mark.parametrize("case", [case for case in REPORTS if case != "csp-relayed"])
+def test_an_ordinary_read_sends_the_reports_of_the_browser(login_site, case):
+    """The control: without `own_host`, each case sends the address to the other host. Chromium
+    itself does not take a report to another host after a 307; the app's redirect loop did."""
+    assert "Stelle" in read_reporting_page(login_site, case, None)
+    assert sent_to_other(login_site) == [("POST", "/collect")]
+
+
+@pytest.mark.parametrize("page", [
+    f'<script>{SLOW}; new SharedWorker("/shared.js")</script>',
+    f'<iframe></iframe><script>{SLOW}; new frames[0].SharedWorker("/shared.js")</script>',
+], ids=["page", "blank-frame"])
+def test_a_login_read_starts_no_shared_worker(login_site, page):
+    """Review finding: the route sees no request of a shared worker."""
+    assert "Stelle" in read_page(login_site, page)
+    assert "/shared.js" not in requests_to(login_site, "127.0.0.1")
+    assert sent_to_other(login_site) == []
+
+
+def test_a_form_that_leaves_for_another_host_takes_no_body_there(login_site):
+    """Review finding: under `no-referrer` the navigation has no `Referer`, but it has a body."""
+    login_site.policy = "no-referrer"
+    read_page(login_site, '<form method="post" action="OTHER/doc"><input name="sso" '
+                          'value="MARKERQ7"></form><script>document.forms[0].submit()</script>')
+    assert [(method, path) for host, method, path, _ in login_site.sent
+            if host == "localhost" and path == "/doc"] == [("GET", "/doc")]
+    assert sent_to_other(login_site) == []
+
+
+def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):
+    """posting-intake → Scenario: Two entries. The site sets a cookie at the first request of each
+    read, and the next request of that read carries it, so a shared session would show."""
+    links = [f"{login_site.base}/stelle/{n}" for n in (1, 2)]
+    fields = {"title": "Leitung", "company": "Beispiel GmbH", "location_raw": "Musterstadt"}
+    intake = runs_module.Intake(root, FakeStructuredModel(fields, fields), ContentGuard(None, {}))
+    runs = AlertRuns(intake, SpacingClock().throttle())
+    state = runs.read(runs.start(
+        [runs_module.RunEntry(link, "Leitung") for link in links], source="paste",
+        logins=lambda entries: {normalize_url(link): f"{link}?login=MARKERQ7" for link in links}))
+    for _ in range(3000):
+        if (state := runs.read(state["run_id"]))["status"] != "running":
+            break
+        time.sleep(0.01)
+    assert [entry["state"] for entry in state["entries"]] == ["stored", "stored"], state
+    assert login_site.launches == 2 and "MARKERQ7" not in json.dumps(state)
+    cookies = [(path, cookie) for _, path, _, cookie in login_site.requests
+               if path.startswith("/stelle")]
+    assert cookies == [("/stelle/1", ""), ("/stelle/1", "session=COOKIE-1"),
+                       ("/stelle/2", ""), ("/stelle/2", "session=COOKIE-1")]
+
+
 def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
                                                                          monkeypatch):
     """Review finding: the run still holds the link that its normal entry fetches."""
@@ -359,7 +684,7 @@ def test_an_unreadable_policy_pack_answers_503_at_run_start(tmp_path, root, pack
 def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monkeypatch):
     excluded = []
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         excluded.append(excluded_hosts.get())
         return "p1", None, None, []
 

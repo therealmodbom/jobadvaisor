@@ -28,7 +28,7 @@ from jobadvaisor.intake.alert_runs import (
     RunNotRunningError,
     add_entry,
 )
-from jobadvaisor.intake.duplicates import Duplicate
+from jobadvaisor.intake.duplicates import Duplicate, normalize_url
 from jobadvaisor.intake.fetch import FetchError, fetch_plain, guarded_link, host_throttle
 from jobadvaisor.intake.postings import Intake, PostingNotFoundError, add_from_url
 from jobadvaisor.tools.guard import ContentGuard
@@ -60,7 +60,7 @@ def finished(runs: AlertRuns, run_id: str) -> dict:
 def fake_add(outcomes: dict, seen: list | None = None):
     """An `add_from_url` stand-in: per URL, a posting ID with a duplicate reason, or an
     exception to raise; records `(url, guarded_link, allow_text_duplicate)`."""
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         if seen is not None:
             seen.append((url, guarded_link.get(), allow_text_duplicate))
         outcome = outcomes[url]
@@ -231,7 +231,7 @@ def test_an_entry_read_from_its_page_is_stored_available(tmp_path, closed_site):
 def test_a_closed_entry_counts_as_done_while_the_run_goes_on(runs, monkeypatch):
     release = threading.Event()
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         if url == LINKS[1]:
             release.wait(30)
             return "b", None, None, []
@@ -285,7 +285,7 @@ def test_a_forced_link_duplicate_stays_a_duplicate(runs, monkeypatch):
 def test_a_second_start_is_refused_while_the_first_computes(runs, monkeypatch):
     release = threading.Event()
 
-    def held(intake, url, *, allow_text_duplicate=False):
+    def held(intake, url, *, allow_text_duplicate=False, login=None):
         release.wait(30)
         return "a", None, None, []
     monkeypatch.setattr(runs_module, "add_from_url", held)
@@ -300,7 +300,7 @@ def test_a_second_start_is_refused_while_the_first_computes(runs, monkeypatch):
 
 
 def test_a_crash_of_the_loop_fails_the_run(runs, monkeypatch):
-    def crash(intake, entry):
+    def crash(intake, entry, login=None):
         raise KeyError("boom")
     monkeypatch.setattr(runs_module, "add_entry", crash)
     state = finished(runs, runs.start([RunEntry(LINKS[0], "A")], source="paste"))
@@ -356,7 +356,7 @@ def test_two_entries_on_one_host_are_spaced_by_the_runs_throttle(tmp_path, close
 def test_the_runs_throttle_is_set_around_each_entry_and_cleared_after(runs, monkeypatch):
     seen = []
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         seen.append(host_throttle.get())
         return "p", None, None, []
     monkeypatch.setattr(runs_module, "add_from_url", add)
@@ -376,7 +376,7 @@ def test_a_run_throttles_requests_by_three_seconds_unless_told_otherwise(tmp_pat
 def test_current_names_the_computing_run_and_nothing_after_it(runs, monkeypatch):
     release = threading.Event()
 
-    def held(intake, url, *, allow_text_duplicate=False):
+    def held(intake, url, *, allow_text_duplicate=False, login=None):
         release.wait(30)
         return "a", None, None, []
     monkeypatch.setattr(runs_module, "add_from_url", held)
@@ -396,7 +396,7 @@ def holding_first(monkeypatch, urls_seen: list | None = None):
     `release` is set; `entered` is set once it is inside that call."""
     entered, release = threading.Event(), threading.Event()
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         if urls_seen is not None:
             urls_seen.append(url)
         if not entered.is_set():
@@ -469,7 +469,7 @@ def test_a_cancel_of_an_unknown_run_answers_none(runs):
 @pytest.mark.parametrize("how", ["done", "failed"])
 def test_a_cancel_of_an_ended_run_is_refused_and_changes_nothing(runs, monkeypatch, how):
     if how == "failed":
-        monkeypatch.setattr(runs_module, "add_entry", lambda intake, entry: 1 / 0)
+        monkeypatch.setattr(runs_module, "add_entry", lambda intake, entry, login=None: 1 / 0)
     else:
         monkeypatch.setattr(runs_module, "add_from_url", fake_add({LINKS[0]: ("a", None)}))
     state = finished(runs, runs.start([RunEntry(LINKS[0], "A")], source="paste"))
@@ -510,7 +510,7 @@ def test_every_link_is_waiting_in_the_list_before_the_first_entry_runs(runs, tmp
     links = [f"https://jobs.example.org/stelle/{n}" for n in range(5)]
     seen = []
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         seen.append({key: value.state for key, value in rows(tmp_path).items()})
         if len(seen) == 1:
             seen.append(read_unsettled_links(tmp_path).links[0])
@@ -606,7 +606,8 @@ RATE_LIMITED = [{"step": "plain", "url": LINKS[0], "outcome": "HTTP 429"},
 
 def ending(monkeypatch, outcomes: dict):
     """Let `add_entry` answer `outcomes[url]` for each entry."""
-    monkeypatch.setattr(runs_module, "add_entry", lambda intake, entry: dict(outcomes[entry.url]))
+    monkeypatch.setattr(runs_module, "add_entry",
+                        lambda intake, entry, login=None: dict(outcomes[entry.url]))
 
 
 def test_a_failed_link_stays_as_not_read_with_its_title_and_attempts(runs, tmp_path, monkeypatch):
@@ -703,7 +704,7 @@ def test_a_repeat_of_a_link_in_one_run_counts_one_try(runs, tmp_path, monkeypatc
 def test_a_failed_link_whose_row_was_removed_meanwhile_is_listed_again(
         runs, tmp_path, monkeypatch):
     """A hand edit or a pull removed the row while the entry ran."""
-    def add(intake, entry):
+    def add(intake, entry, login=None):
         listed(tmp_path)  # an empty list
         return {"state": "failed", "attempts": []}
     monkeypatch.setattr(runs_module, "add_entry", add)
@@ -785,7 +786,7 @@ def test_a_link_not_reached_again_keeps_its_last_try(runs, tmp_path, monkeypatch
 
 
 def test_a_crash_leaves_the_links_not_ended_not_reached(runs, tmp_path, monkeypatch):
-    def crash_on_second(intake, entry):
+    def crash_on_second(intake, entry, login=None):
         if entry.url == LINKS[1]:
             raise KeyError("boom")
         return {"state": "failed", "attempts": []}
@@ -822,7 +823,7 @@ def test_the_end_touches_no_row_of_another_link(runs, tmp_path, monkeypatch):
     link of this run, so its end leaves it alone."""
     stray = row(LINKS[2], state="waiting")
 
-    def add(intake, entry):
+    def add(intake, entry, login=None):
         update_unsettled_links(tmp_path, lambda current: current.model_copy(
             update={"links": [*current.links, stray]}))
         return {"state": "stored", "posting_id": "a"}
@@ -1244,3 +1245,102 @@ def test_waiting_raises_for_an_unreadable_list(runs, tmp_path):
     (tmp_path / "unsettled-links.json").write_text("{")
     with pytest.raises(DataRepositoryError):
         runs.waiting(LINKS[0])
+
+
+# --- the login addresses of a run (`207-tracking-link-read` design → D3) --------------------------
+
+LOGINS = {normalize_url(url): f"{url}?sso=MARKERQ7-{n}" for n, url in enumerate(LINKS)}
+
+
+def reading_logins(monkeypatch, runs, posting="p"):
+    """An `add_from_url` that stores every entry; the returned list records, per call, the link,
+    the login address it got and the addresses the run still held."""
+    seen = []
+
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
+        assert "MARKERQ7" not in repr(login)
+        seen.append((url, login and login.address, dict(runs._logins)))
+        return posting, None, None, []
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    return seen
+
+
+def test_a_run_takes_the_login_addresses_once_and_drops_each_when_it_reads_its_entry(
+        runs, tmp_path, monkeypatch):
+    """posting-intake → Requirement: Login addresses taken by the run. The run takes them after
+    the start write, and its state never shows one."""
+    seen, asked = reading_logins(monkeypatch, runs), []
+
+    def logins(entries):
+        asked.append((entries, {row.state for row in rows(tmp_path).values()}, runs.current()))
+        return {normalize_url(url): LOGINS[normalize_url(url)] for url in LINKS[:2]}
+    entries = [RunEntry(url, "T") for url in LINKS]
+    run_id = runs.start(entries, source="paste", logins=logins)
+    state = finished(runs, run_id)
+    first, second = (LOGINS[normalize_url(url)] for url in LINKS[:2])
+    assert seen == [(LINKS[0], first, {normalize_url(LINKS[1]): second}),
+                    (LINKS[1], second, {}), (LINKS[2], None, {})]
+    assert asked == [(entries, {"waiting"}, run_id)]
+    assert "MARKERQ7" not in str(state) and runs._logins == {}
+
+
+def test_a_settled_entry_and_a_copy_take_no_login_address(runs, tmp_path, monkeypatch):
+    listed(tmp_path, row(LINKS[0], settled=HAND))
+    seen = reading_logins(monkeypatch, runs)
+    state = finished(runs, runs.start(
+        [RunEntry(LINKS[0], "A"), RunEntry(LINKS[1], "B"), RunEntry(f"{LINKS[1]}/", "B again")],
+        source="paste", logins=lambda entries: dict(LOGINS)))
+    settled, unasked = normalize_url(LINKS[0]), normalize_url(LINKS[2])
+    assert [e["state"] for e in state["entries"]] == ["settled", "stored", "stored"]
+    assert seen == [(LINKS[1], LOGINS[normalize_url(LINKS[1])],
+                     {key: LOGINS[key] for key in (settled, unasked)})]
+    assert runs._logins == {}
+
+
+def test_a_cancelled_run_drops_the_login_addresses_it_did_not_reach(runs, monkeypatch):
+    entered, release = holding_first(monkeypatch)
+    run_id = runs.start([RunEntry(url, "T") for url in LINKS], source="paste",
+                        logins=lambda entries: dict(LOGINS))
+    assert entered.wait(10)
+    assert runs._logins.keys() == {normalize_url(url) for url in LINKS[1:]}
+    assert "MARKERQ7" not in str(runs.read(run_id))
+    runs.cancel(run_id)
+    release.set()
+    finished(runs, run_id)
+    assert runs._logins == {}
+
+
+def test_a_refused_start_never_asks_for_the_login_addresses(runs, tmp_path, monkeypatch):
+    """A busy run and an unreadable list leave the addresses with their preview."""
+    asked = []
+    entered, release = holding_first(monkeypatch)
+    first = runs.start([RunEntry(LINKS[0], "A")], source="paste")
+    assert entered.wait(10)
+    with pytest.raises(AlertRunBusyError):
+        runs.start([RunEntry(LINKS[1], "B")], source="paste", logins=asked.append)
+    release.set()
+    finished(runs, first)
+    (tmp_path / "unsettled-links.json").write_text("{")
+    with pytest.raises(DataRepositoryError):
+        runs.start([RunEntry(LINKS[1], "B")], source="paste", logins=asked.append)
+    assert asked == []
+
+
+def test_a_run_that_cannot_be_submitted_holds_no_login_address(runs, monkeypatch):
+    monkeypatch.setattr(runs._executor, "submit", lambda *args: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        runs.start([RunEntry(LINKS[0], "A")], source="paste", logins=lambda e: dict(LOGINS))
+    assert runs._logins == {} and runs.current() is None
+
+
+def test_a_crashed_run_holds_no_login_address(runs, monkeypatch):
+    """The first entry crashes the run while the addresses of the other two are held."""
+    held = []
+
+    def crash(intake, entry, login=None):
+        held.append(len(runs._logins))
+        raise KeyError("boom")
+    monkeypatch.setattr(runs_module, "add_entry", crash)
+    state = finished(runs, runs.start([RunEntry(url, "T") for url in LINKS], source="paste",
+                                      logins=lambda entries: dict(LOGINS)))
+    assert state["status"] == "failed" and held == [2] and runs._logins == {}
