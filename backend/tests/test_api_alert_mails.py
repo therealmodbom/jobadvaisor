@@ -2,20 +2,25 @@
 (`openspec/changes/archive/2026-11-16-alert-mail-intake/design.md` → API)."""
 
 import re
+import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
-from conftest import FakeStructuredModel, write_json
+from conftest import FakeStructuredModel, ScriptedModel, write_json
 from fastapi.testclient import TestClient
 from test_alert_mail import fixture
 from test_alert_mail_model import Broken, FlagAll, number_of
 from test_guard import THRESHOLDS, StubClassifier
 from test_triage_graph import POLICY_PACK, Harness, add_posting
 
+import jobadvaisor.api.app as app_module
 import jobadvaisor.intake.alert_runs as runs_module
 from jobadvaisor.api.app import create_app
-from jobadvaisor.intake.duplicates import Duplicate
+from jobadvaisor.intake import alert_mail
+from jobadvaisor.intake.alert_runs import PastedLogins, RunEntry
+from jobadvaisor.intake.duplicates import Duplicate, normalize_url
 from jobadvaisor.intake.postings import Intake
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
@@ -246,6 +251,116 @@ def test_a_raw_link_is_cleaned_on_start(tmp_path, root, monkeypatch):
 def test_a_run_rejects_invalid_entries(tmp_path, root, body):
     answer = client(tmp_path, root).post("/alert-mails/runs", json=body)
     assert answer.status_code == 422 and answer.json()["error"] == "invalid request"
+
+
+# --- the login addresses of a pasted preview (`207-tracking-link-read` design → D2) ---------------
+
+TECHNIK_LINK = "https://jobs.example.com/stellen/leitung-technik-101"
+DATEN_LINK = "https://jobs.example.com/stellen/leitung-daten-202"
+TECHNIK_LOGIN, DATEN_LOGIN = f"{TECHNIK_LINK}?sso=MARKERQ7-A", f"{DATEN_LINK}?sso=MARKERQ7-B"
+TRACKED = fixture("unknown-redirect.html")
+
+
+def pick(needle: str) -> dict:
+    """The model's answer with the one posting of `TRACKED` whose link text holds `needle`."""
+    return {"postings": [{"link": number_of(TRACKED, needle), "title": needle}]}
+
+
+@pytest.fixture
+def pasted(root, monkeypatch) -> PastedLogins:
+    """The `PastedLogins` the app under test keeps. The two job links of `TRACKED` redirect to
+    their postings with a login marker."""
+    from test_tracking_links import Tracker, trk  # that module imports this one
+
+    write_json(root / "policy-pack.json", POLICY_PACK | {"tracking_hosts": ["trk.example.com"]})
+    tracker = Tracker({trk(2): (302, TECHNIK_LOGIN), trk(90): (302, DATEN_LOGIN)})
+    monkeypatch.setattr(alert_mail, "tracking_transport", lambda: httpx.MockTransport(tracker))
+    holder = PastedLogins()
+    monkeypatch.setattr(app_module, "PastedLogins", lambda: holder)
+    return holder
+
+
+def no_marker(tmp_path, pasted, *answers) -> None:
+    """No login marker in the answers, the record of the previews or the holder's repr."""
+    record, = (tmp_path / "state").rglob("alert-mails.jsonl")
+    for text in (*(answer.text for answer in answers), record.read_text(), repr(pasted)):
+        assert "MARKERQ7" not in text
+
+
+def test_a_pasted_preview_keeps_its_login_addresses_in_memory_only(tmp_path, root, pasted):
+    """posting-intake → Scenario: Pasted mail with tracking links."""
+    http = client(tmp_path, root, FakeStructuredModel(pick("Leitung Technik")), StubClassifier())
+    answer = http.post("/alert-mails/preview", json={"html": TRACKED})
+    assert [e["url"] for e in answer.json()["entries"]] == [TECHNIK_LINK]
+    assert pasted._logins == {normalize_url(TECHNIK_LINK): TECHNIK_LOGIN}
+    assert repr(pasted) == "PastedLogins(1 held)"
+    no_marker(tmp_path, pasted, answer)
+
+
+@pytest.mark.parametrize(("second", "held"), [
+    ({"html": TRACKED}, {normalize_url(DATEN_LINK): DATEN_LOGIN}),
+    ({"html": fixture("linkedin-digest.html")}, {})])  # a mail without a tracking link
+def test_a_second_pasted_preview_replaces_the_addresses_of_the_first(
+        tmp_path, root, pasted, second, held):
+    model = FakeStructuredModel(pick("Leitung Technik"), pick("Leitung Daten"))
+    http = client(tmp_path, root, model, StubClassifier())
+    first = http.post("/alert-mails/preview", json={"html": TRACKED})
+    assert list(pasted._logins.values()) == [TECHNIK_LOGIN]
+    answer = http.post("/alert-mails/preview", json=second)
+    assert answer.status_code == 200 and pasted._logins == held
+    no_marker(tmp_path, pasted, first, answer)
+
+
+def test_a_failed_pasted_preview_drops_the_addresses_of_the_previous_one(tmp_path, root, pasted):
+    """posting-intake → Scenario: Failed pasted preview."""
+    http = client(tmp_path, root, FakeStructuredModel(pick("Leitung Technik")), StubClassifier())
+    first = http.post("/alert-mails/preview", json={"html": TRACKED})
+    assert list(pasted._logins.values()) == [TECHNIK_LOGIN]
+    failed = http.post("/alert-mails/preview", json={"html": TRACKED})  # the model has no answer
+    assert failed.status_code == 502 and pasted._logins == {}
+    no_marker(tmp_path, pasted, first, failed)
+
+
+def test_an_older_preview_that_ends_after_a_newer_one_keeps_no_address(tmp_path, root, pasted):
+    """posting-intake → Scenario: Overlapping pasted previews."""
+    entered = {name: threading.Event() for name in ("ERSTE", "ZWEITE")}
+    release = {name: threading.Event() for name in entered}
+
+    def scripted(schema, prompt):
+        name = next(name for name in entered if name in prompt)
+        entered[name].set()
+        assert release[name].wait(10), "the test never released the preview"
+        return pick("Leitung Technik" if name == "ERSTE" else "Leitung Daten")
+
+    http = client(tmp_path, root, ScriptedModel(scripted), StubClassifier())
+    answers = {}
+
+    def paste(name):
+        answers[name] = http.post("/alert-mails/preview", json={"html": f"{TRACKED}<p>{name}</p>"})
+
+    threads = {name: threading.Thread(target=paste, args=(name,)) for name in entered}
+    for name in ("ERSTE", "ZWEITE"):
+        threads[name].start()
+        assert entered[name].wait(10)
+    for name in ("ZWEITE", "ERSTE"):
+        release[name].set()
+        threads[name].join(10)
+    assert [answers[name].json()["entries"][0]["url"] for name in entered] == [
+        TECHNIK_LINK, DATEN_LINK]
+    assert pasted._logins == {normalize_url(DATEN_LINK): DATEN_LOGIN}
+    no_marker(tmp_path, pasted, *answers.values())
+
+
+def test_take_removes_and_returns_the_addresses_of_the_entries_only():
+    pasted = PastedLogins()
+    pasted.replace(pasted.begin(), {normalize_url(TECHNIK_LINK): TECHNIK_LOGIN,
+                                    normalize_url(DATEN_LINK): DATEN_LOGIN})
+    chosen = [RunEntry(f"{TECHNIK_LINK}/", "A"), RunEntry(A, "B"),
+              RunEntry(DATEN_LINK, "C", tracking=True)]  # a refused entry gets no address
+    assert pasted.take(chosen) == {normalize_url(TECHNIK_LINK): TECHNIK_LOGIN}
+    assert pasted.take(chosen) == {}
+    assert pasted._logins == {normalize_url(DATEN_LINK): DATEN_LOGIN}
+    assert "MARKERQ7" not in repr(pasted)
 
 
 def test_the_dev_proxy_forwards_every_route_of_the_api(tmp_path, root):

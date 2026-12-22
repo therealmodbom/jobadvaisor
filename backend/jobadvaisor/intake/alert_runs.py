@@ -81,6 +81,42 @@ class RunEntry:
     tracking: bool = False
 
 
+class PastedLogins:
+    """The login addresses of the newest pasted preview (`alert_mail.preview`), by link key
+    (`normalize_url`), in memory only. Each address is a login to the user's account, so the
+    repr shows their number only."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._logins: dict[str, str] = {}
+
+    def __repr__(self) -> str:
+        return f"PastedLogins({len(self._logins)} held)"
+
+    def begin(self) -> int:
+        """Drop the held addresses, because a new pasted preview starts, and return the
+        generation number that preview passes to `replace`."""
+        with self._lock:
+            self._generation += 1
+            self._logins = {}
+            return self._generation
+
+    def replace(self, generation: int, logins: dict[str, str]) -> None:
+        """Hold `logins` (link key → login address) of the preview that `begin` gave
+        `generation`. A preview that a newer one has overtaken stores nothing."""
+        with self._lock:
+            if generation == self._generation:
+                self._logins = logins
+
+    def take(self, entries: list[RunEntry]) -> dict[str, str]:
+        """Remove the addresses of the links of `entries` and return them by link key. An entry
+        without a held address, and a `tracking` entry, which no run reads, adds nothing."""
+        keys = {normalize_url(entry.url) for entry in entries if not entry.tracking}
+        with self._lock:
+            return {key: self._logins.pop(key) for key in keys & self._logins.keys()}
+
+
 TRACKING_TITLE = "Tracking-Link"  # the title of a refused submission, which shows no address
 
 
