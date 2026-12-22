@@ -71,7 +71,7 @@ class StubFinder:
         self.answers, self.calls, self.hold = answers or {}, [], hold
         self.entered, self.release = threading.Event(), threading.Event()
 
-    def __call__(self, intake, html, text, record):
+    def __call__(self, intake, html, text, record, *, hold=None):
         self.calls.append((html, text))
         if self.hold:
             self.entered.set()
@@ -1212,11 +1212,11 @@ def test_a_check_whose_last_step_fails_still_frees_the_slot(root):
     class DeletingOnce(StubFinder):
         deleted = False
 
-        def __call__(self, *args):
+        def __call__(self, *args, **options):
             if not self.deleted:  # the settings vanish before the check ends
                 self.deleted = True
                 (root / "mailbox.json").unlink()
-            return super().__call__(*args)
+            return super().__call__(*args, **options)
 
     checks = make(root, imap(mail(1)), DeletingOnce({"mail 1": found(A)}))
     state = run(checks)

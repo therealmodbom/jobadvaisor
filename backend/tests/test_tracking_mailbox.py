@@ -2,6 +2,8 @@
 the real finder resolves each mail's picks, offers compare cleaned destinations across mails,
 a locked entry is never an offer, and the finished pick list marks its mails handled."""
 
+import json
+
 import httpx
 import pytest
 from conftest import FakeStructuredModel, SpacingClock, write_json
@@ -38,6 +40,7 @@ from jobadvaisor.data.writer import read_unsettled_links
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import clean_link
 from jobadvaisor.intake.alert_runs import AlertRuns, RunEntry, keep_locked
+from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.mailbox_checks import EntryNotOfferedError, MailboxChecks
 from jobadvaisor.intake.postings import Intake, PostingNotFoundError
 from jobadvaisor.tools.guard import ContentGuard
@@ -71,8 +74,8 @@ def intake_of(root) -> Intake:
                   ContentGuard(StubClassifier(), THRESHOLDS))
 
 
-def checks(root, runs=None, intake=None) -> MailboxChecks:
-    fake = imap(mail(1, html=MAIL), mail(2, html=SECOND))
+def checks(root, runs=None, intake=None, first=MAIL) -> MailboxChecks:
+    fake = imap(mail(1, html=first), mail(2, html=SECOND))
     return MailboxChecks(intake or intake_of(root), runs or StubRuns(),
                          record=root / "record.jsonl", password_file=root / "pw", key=KEY,
                          connect=connector(fake))
@@ -111,6 +114,72 @@ def test_a_locked_title_resolved_in_another_mail_is_not_kept(tracker, root):
     made = checks(root)
     made.finish(done(made)["check_id"], [RunEntry(TARGET_TECHNIK, TECHNIK)])
     assert read_unsettled_links(root).locked is None
+
+
+# --- the login addresses of a pick list (`207-tracking-link-read` design → D2) --------------------
+
+TECHNIK_KEY, DATEN_KEY = normalize_url(TARGET_TECHNIK), normalize_url(TARGET_DATEN)
+FROM_BOTH = {TECHNIK_KEY: TARGET_TECHNIK + "?sso=OTHER", DATEN_KEY: TARGET_DATEN + PRIVATE}
+
+
+def logins_of(made: MailboxChecks, check_id: str) -> dict[str, str]:
+    """The login addresses the check holds, by link key. No address may show in the check's
+    state, its repr or the record of the previews."""
+    check = made._checks[check_id]
+    for text in (json.dumps(made.read(check_id)), json.dumps(check.state), repr(check),
+                 (made._root / "record.jsonl").read_text()):
+        assert "sso=" not in text
+    return {key: address for key, (_, address) in check.logins.items()}
+
+
+def test_the_check_holds_the_address_of_the_mail_received_last(tracker, root):
+    """posting-intake → Scenario: Same posting in two mails. Daten's link in the later mail
+    fails, so the earlier mail's address stays."""
+    made = checks(root)
+    assert logins_of(made, done(made)["check_id"]) == FROM_BOTH
+
+
+def test_an_older_oversized_mail_read_later_keeps_the_address_of_the_newer_mail(tracker, root):
+    big = MAIL + f"<p>{'x' * alert_mail.MAX_MAIL}</p>"
+    made = checks(root, first=big)
+    check_id = done(made)["check_id"]
+    assert logins_of(made, check_id) == {TECHNIK_KEY: TARGET_TECHNIK + "?sso=OTHER"}
+    read = made.read_oversized(check_id, "0")
+    assert "sso=" not in json.dumps(read)
+    assert logins_of(made, check_id) == FROM_BOTH
+
+
+def test_a_finished_pick_list_drops_the_address_of_an_unpicked_entry(tracker, root):
+    """posting-intake → Scenario: Pick list finished with unpicked entries."""
+    made = checks(root)
+    check_id = done(made)["check_id"]
+    assert DATEN_KEY in logins_of(made, check_id)
+    made.finish(check_id, [RunEntry(TARGET_TECHNIK, TECHNIK)])
+    assert logins_of(made, check_id) == {}
+
+
+def test_an_account_change_drops_the_addresses(tracker, root):
+    made = checks(root)
+    check_id = done(made)["check_id"]
+    assert logins_of(made, check_id) == FROM_BOTH
+    with made.account_change():
+        pass
+    assert logins_of(made, check_id) == {}
+
+
+def test_a_check_that_fails_after_it_read_its_mails_holds_no_address(tracker, root, monkeypatch):
+    made, held = checks(root), []
+
+    def broken(*args):  # the check's last write, after every mail was read
+        check, = made._checks.values()
+        held.extend(check.logins)
+        raise OSError("disk full")
+
+    monkeypatch.setattr("jobadvaisor.intake.mailbox_checks.update_mailbox", broken)
+    state = done(made)
+    assert (state["status"], state["error"]) == ("failed", "OSError")
+    assert set(held) == {TECHNIK_KEY, DATEN_KEY}
+    assert logins_of(made, state["check_id"]) == {}
 
 
 @pytest.fixture

@@ -16,11 +16,12 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Protocol
 
 from imapclient import IMAPClient
 
 from jobadvaisor import mailbox_secret
-from jobadvaisor.data.models import Mailbox, MailRef
+from jobadvaisor.data.models import Mailbox
 from jobadvaisor.data.writer import mark_mails, read_mailbox, update_mailbox
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import FinderError, title_key
@@ -42,7 +43,14 @@ from jobadvaisor.intake.mailbox import (
 )
 from jobadvaisor.intake.postings import Intake
 
-Finder = Callable[[Intake, str | None, str, Path], dict]
+
+class Finder(Protocol):
+    """Reads one mail like `alert_mail.preview` and passes its login addresses to `hold`."""
+
+    def __call__(self, intake: Intake, html: str | None, text: str, record: Path, *,
+                 hold: Callable[[dict[str, str]], None] | None = None) -> dict: ...
+
+
 Connect = Callable[[Mailbox, str], IMAPClient]
 MAX_HEADER = 200  # characters of a displayed sender or subject
 log = logging.getLogger(__name__)
@@ -93,14 +101,25 @@ class EntryNotOfferedError(ValueError):
 @dataclass
 class _Check:
     """One check: the `state` that `read` answers, the `refs` of the mails in its pick list by
-    key, the `kept` parts of its unread oversized mails by key, and the `offers`: for each link
-    (`normalize_url`) the mail of the pick list that offers it, as `{key, sender, subject}`. The
-    last three never leave this module."""
+    key, the `kept` parts of its unread oversized mails by key, the `offers`: for each link
+    (`normalize_url`) the mail of the pick list that offers it, as `{key, sender, subject}`, and
+    the `logins`: for each link the login address and when its mail was received. A login address
+    is a login to the user's account, so the repr leaves `logins` out. Only `state` leaves this
+    module."""
 
     state: dict
-    refs: dict[str, MailRef] = field(default_factory=dict)
+    refs: dict[str, Candidate] = field(default_factory=dict)
     kept: dict[str, tuple[str | None, str]] = field(default_factory=dict)
     offers: dict[str, dict] = field(default_factory=dict)
+    logins: dict[str, tuple[datetime, str]] = field(default_factory=dict, repr=False)
+
+    def keep_logins(self, received: datetime, logins: dict[str, str]) -> None:
+        """Hold the login addresses (link key → address) of a mail received at `received`. A
+        link keeps the address of the mail received last, because an older link expires sooner.
+        The check's lock is held."""
+        for key, address in logins.items():
+            if key not in self.logins or self.logins[key][0] <= received:
+                self.logins[key] = received, address
 
 
 def _header(message, name: str) -> str:
@@ -237,7 +256,8 @@ class MailboxChecks:
         offer either and carries no `offered_in`. An entry whose link (`normalize_url`) another
         mail of the check offers carries `offered_in: {key, sender, subject}` of that mail and
         is not selectable; the other reports hold `{folder, sender, subject, date}`
-        and, for `failed`, `reason`. Never the kept parts of an oversized mail."""
+        and, for `failed`, `reason`. Never the kept parts of an oversized mail and never a login
+        address."""
         with self._lock:
             check = self._checks.get(check_id)
             return copy.deepcopy(check.state) if check else None
@@ -267,8 +287,9 @@ class MailboxChecks:
                 raise NotOversizedError(f"mail {key} is not an unread oversized mail")
             html, text = check.kept[key]
             mail["reading"] = True
+        logins: dict[str, str] = {}
         try:
-            answer = self._finder(self._intake, html, text, self._record)
+            answer = self._finder(self._intake, html, text, self._record, hold=logins.update)
         except BaseException as error:  # whatever it was, the mail is free to read again
             with self._lock:
                 mail["reading"] = False
@@ -278,6 +299,7 @@ class MailboxChecks:
         with self._lock:
             mail |= {"preview": _marked_offered(check, mail, answer), "reading": False,
                      "read_failed": None}
+            check.keep_logins(check.refs[key].received, logins)
             check.kept.pop(key, None)
             return copy.deepcopy(mail)
 
@@ -398,10 +420,11 @@ class MailboxChecks:
         return check
 
     def _close(self, check_id: str) -> None:
-        """End a check's pick list: drop its kept parts and mark it `finished`. The lock is
-        held."""
+        """End a check's pick list: drop its kept parts and login addresses and mark it
+        `finished`. The lock is held."""
         check = self._checks[check_id]
         check.kept.clear()
+        check.logins.clear()
         check.state["status"] = "finished"
         if self._pending == check_id:
             self._pending = None
@@ -448,6 +471,8 @@ class MailboxChecks:
                 self._computing = None
                 if status == "done" and check.state["mails"]:
                     self._pending = check_id
+                else:  # no pick list will end and drop them
+                    check.logins.clear()
 
     def _password(self) -> str:
         """The stored password in plain text, for the one login that needs it: it is never kept
@@ -521,8 +546,9 @@ class MailboxChecks:
                 check.state["mails"].append(mail)
                 check.refs[key], check.kept[key] = candidate, (html, text)
             return
+        logins: dict[str, str] = {}
         try:
-            answer = self._finder(self._intake, html, text, self._record)
+            answer = self._finder(self._intake, html, text, self._record, hold=logins.update)
         except FinderError as error:
             with self._lock:
                 check.state["failed"].append(head | {"reason": str(error)})
@@ -532,6 +558,7 @@ class MailboxChecks:
                 check.state["mails"].append(
                     mail | {"preview": _marked_offered(check, mail, answer)})
                 check.refs[key] = candidate
+                check.keep_logins(candidate.received, logins)
         elif _waits(answer):
             mark_mails(self._root, waiting=[candidate])
             with self._lock:
