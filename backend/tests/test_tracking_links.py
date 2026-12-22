@@ -4,6 +4,9 @@ hosts by reading redirect headers, never requests the destination, and groups by
 destination. The fake tracking service below is a recording `httpx.MockTransport`; no test
 here touches the network."""
 
+import json
+from dataclasses import replace
+
 import httpx
 import pytest
 from conftest import FakeStructuredModel, write_json
@@ -16,6 +19,7 @@ from test_triage_graph import POLICY_PACK, add_posting
 
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import find_postings, preview
+from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import MAX_REDIRECTS
 from jobadvaisor.intake.postings import Intake
 from jobadvaisor.tools.guard import ContentGuard
@@ -268,6 +272,95 @@ def test_a_destination_on_a_login_walled_host_is_marked(tracker, intake, tmp_pat
     entries = preview(intake, MAIL, "", tmp_path / "alert-mails.jsonl")["entries"]
     assert entries[0]["url"] == "https://www.xing.com/jobs/leitung-technik-101"
     assert entries[0]["login_walled"] is True
+
+
+# --- the login address (`207-tracking-link-read` design → D1, D2, D6) -----------------------------
+
+
+def held_preview(intake, tmp_path, html=MAIL) -> tuple[dict, list[dict]]:
+    """The preview answer and every dict that `preview` passed to `hold`."""
+    held = []
+    answer = preview(intake, html, "", tmp_path / "alert-mails.jsonl", hold=held.append)
+    return answer, held
+
+
+def test_a_preview_hands_over_each_login_address_and_shows_the_cleaned_link(
+        tracker, intake, tmp_path):
+    """posting-intake → Scenario: Pasted mail with tracking links."""
+    answer, held = held_preview(intake, tmp_path)
+    assert held == [{normalize_url(TARGET_TECHNIK): TARGET_TECHNIK + PRIVATE,
+                     normalize_url(TARGET_DATEN): TARGET_DATEN + PRIVATE}]
+    assert [e["url"] for e in answer["entries"][:2]] == [TARGET_TECHNIK, TARGET_DATEN]
+    assert "SECRET-SSO" not in json.dumps(answer)
+    assert "SECRET-SSO" not in (tmp_path / "alert-mails.jsonl").read_text()
+
+
+def test_the_repr_of_an_entry_shows_no_login_address(tracker):
+    found = find()
+    assert found.entries[0].login == TARGET_TECHNIK + PRIVATE
+    assert "SECRET-SSO" not in repr(found.entries[0]) + str(found)
+
+
+def test_a_chain_gives_the_first_address_on_an_unlisted_host(tracker):
+    tracker.routes[trk(2)] = (302, "/ls/next?step=SECRET-STEP")
+    tracker.routes["https://trk.example.com/ls/next?step=SECRET-STEP"] = (
+        302, TARGET_TECHNIK + PRIVATE)
+    assert find().entries[0].login == TARGET_TECHNIK + PRIVATE
+
+
+def test_an_entry_without_a_resolved_tracking_link_has_no_login_address(tracker):
+    tracker.routes[trk(2)] = (302, "https://jobs.example.com/signin?sso=SECRET-SSO")
+    locked, _, unlisted = find().entries
+    assert locked.resolution_error == "not_posting" and locked.login is None
+    assert unlisted.url.startswith("https://app.example.com/") and unlisted.login is None
+
+
+@pytest.mark.parametrize("same_link", ["", "/"])  # one cleaned link, or two with one key
+def test_the_first_of_several_tracking_links_to_one_link_gives_the_address(
+        tracker, intake, tmp_path, same_link):
+    tracker.routes[trk(3)] = (302, TARGET_TECHNIK + same_link + "?sso=SECRET-SECOND")
+    model = FakeStructuredModel({"postings": [
+        {"link": number_of(MAIL, "Digitalagentur"), "title": TECHNIK},
+        {"link": number_of(MAIL, "Leitung Technik"), "title": TECHNIK}]})
+    _, held = held_preview(replace(intake, model=model), tmp_path)
+    assert held == [{normalize_url(TARGET_TECHNIK): TARGET_TECHNIK + PRIVATE}]
+
+
+def test_a_tracking_link_gives_the_address_also_after_a_direct_link_to_the_posting(tracker):
+    """The first tracking link gives it, not the first link."""
+    html = f'<p><a href="{TARGET_TECHNIK}">Direkt zur Stelle</a></p>' + MAIL
+    model = FakeStructuredModel({"postings": [
+        {"link": number_of(html, "Direkt zur Stelle"), "title": TECHNIK},
+        {"link": number_of(html, "Leitung Technik"), "title": TECHNIK}]})
+    entry, = find(model, html=html).entries
+    assert (entry.url, entry.login) == (TARGET_TECHNIK, TARGET_TECHNIK + PRIVATE)
+
+
+def test_a_target_that_a_fixed_rule_reads_gives_no_login_address(tracker, intake, tmp_path):
+    tracker.routes[trk(2)] = (
+        302, "https://jobs.example.com/job/leitung-technik/101?refid=1&sso=SECRET-SSO")
+    answer, held = held_preview(intake, tmp_path)
+    assert answer["entries"][0]["url"] == "https://jobs.example.com/job/leitung-technik/101"
+    assert held == [{normalize_url(TARGET_DATEN): TARGET_DATEN + PRIVATE}]
+
+
+def test_a_held_login_address_clears_the_login_wall_mark(tracker, intake, tmp_path):
+    """posting-intake → Scenario: Login wall with a login address. The unlisted link on the
+    same kind of host keeps its mark."""
+    write_json(tmp_path / "policy-pack.json", POLICY_PACK | {
+        "tracking_hosts": HOSTS, "login_wall_hosts": ["jobs.example.com", "app.example.com"]})
+    answer, held = held_preview(intake, tmp_path)
+    assert [e["login_walled"] for e in answer["entries"]] == [False, False, True]
+    assert len(held[0]) == 2 and "SECRET-SSO" not in json.dumps(answer)
+
+
+def test_a_preview_that_fails_after_the_finder_hands_over_nothing(
+        tracker, intake, tmp_path, monkeypatch):
+    monkeypatch.setattr(alert_mail, "login_wall_hosts", lambda pack: 1 / 0)
+    held = []
+    with pytest.raises(ZeroDivisionError):
+        preview(intake, MAIL, "", tmp_path / "alert-mails.jsonl", hold=held.append)
+    assert held == []
 
 
 def test_a_stored_and_a_settled_destination_are_marked(tracker, intake, tmp_path):
