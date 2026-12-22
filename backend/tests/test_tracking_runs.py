@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import httpx
 import pytest
-from conftest import SpacingClock, write_json
+from conftest import FakeStructuredModel, SpacingClock, write_json
 from test_alert_runs import fake_add, finished
 from test_api_alert_mails import client
 from test_triage_graph import POLICY_PACK, add_posting
@@ -30,6 +30,7 @@ from jobadvaisor.intake.fetch import (
     excluded_hosts,
     route_action,
 )
+from jobadvaisor.tools.guard import ContentGuard
 
 LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
 OLD_ROW = "https://trk.example.com/ls/click"
@@ -322,8 +323,9 @@ class LoginSite(BaseHTTPRequestHandler):
     """A posting page on 127.0.0.1 that sends its full address as `Referer` to every host
     (`unsafe-url`). It loads resources from `localhost`, the stand-in for another host: directly,
     through a redirect of 127.0.0.1, in a frame, in a popup and by a service worker. `/leave` goes
-    to `localhost` by script. `requests` records `(host, path, Referer, Cookie)` of each request.
-    Every page of 127.0.0.1 sets a session cookie."""
+    to `localhost` by script. A posting address with `login=` in its query redirects to the same
+    path with a session parameter. Every page of 127.0.0.1 sets a session cookie. `requests`
+    records `(host, path, Referer, Cookie)` of each request."""
 
     def do_GET(self):
         host = self.headers["Host"].split(":")[0]
@@ -333,12 +335,15 @@ class LoginSite(BaseHTTPRequestHandler):
         other = f"http://localhost:{self.server.server_port}"
         if path.startswith("/r-"):
             self._send(302, location=f"{other}/other-via-{path[3:]}")
+        elif "login=" in self.path:
+            self._send(302, location=f"{path}?session=MARKERQ7")
         elif path == "/leave":
             self._send(200, f'<script>location.href = "{other}/other-page?jobId=7"</script>')
         elif path == "/sw.js":
             self._send(200, f'fetch("{other}/other-sw")', kind="text/javascript")
         elif path.startswith("/stelle"):
-            self._send(200, f'<main>{"Eine Stelle. " * 60}</main><img src="/own-img">'
+            words = " ".join(f"Wort{path[-1]}x{n}" for n in range(120))  # no text duplicate
+            self._send(200, f'<main>{words}</main><img src="/own-img">'
                             f'<img src="{other}/other-img"><img src="/r-img">'
                             f'<iframe src="/r-frame"></iframe><script>'
                             f'navigator.serviceWorker.register("/sw.js");'
@@ -426,6 +431,40 @@ def test_an_ordinary_rendered_page_sends_its_referer_to_another_host(login_site)
     login_site.requests.clear()
     download_rendered(f"{login_site.base}/leave?sso=MARKERQ7")
     assert "MARKERQ7" in requests_to(login_site, "localhost")["/other-page"]
+
+
+def test_a_page_read_through_a_login_address_never_reaches_a_listed_tracking_host(login_site):
+    """posting-intake → Scenario: No request to the tracking host. `localhost` is listed here; the
+    tests above show that the same page reaches it, directly and through a redirect, otherwise."""
+    token = excluded_hosts.set(("localhost",))
+    try:
+        download_rendered(f"{login_site.base}/stelle/1?sso=MARKERQ7", own_host="127.0.0.1")
+    finally:
+        excluded_hosts.reset(token)
+    assert "/r-img" in requests_to(login_site, "127.0.0.1")
+    assert requests_to(login_site, "localhost") == {}
+
+
+def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):
+    """posting-intake → Scenario: Two entries. The site sets a cookie at the first request of each
+    read, and the next request of that read carries it, so a shared session would show."""
+    links = [f"{login_site.base}/stelle/{n}" for n in (1, 2)]
+    fields = {"title": "Leitung", "company": "Beispiel GmbH", "location_raw": "Musterstadt"}
+    intake = runs_module.Intake(root, FakeStructuredModel(fields, fields), ContentGuard(None, {}))
+    runs = AlertRuns(intake, SpacingClock().throttle())
+    state = runs.read(runs.start(
+        [runs_module.RunEntry(link, "Leitung") for link in links], source="paste",
+        logins=lambda entries: {normalize_url(link): f"{link}?login=MARKERQ7" for link in links}))
+    for _ in range(3000):
+        if (state := runs.read(state["run_id"]))["status"] != "running":
+            break
+        time.sleep(0.01)
+    assert [entry["state"] for entry in state["entries"]] == ["stored", "stored"], state
+    assert login_site.launches == 2 and "MARKERQ7" not in json.dumps(state)
+    cookies = [(path, cookie) for _, path, _, cookie in login_site.requests
+               if path.startswith("/stelle")]
+    assert cookies == [("/stelle/1", ""), ("/stelle/1", "session=COOKIE-1"),
+                       ("/stelle/2", ""), ("/stelle/2", "session=COOKIE-1")]
 
 
 def test_a_refused_entry_does_not_release_a_normal_entry_of_the_same_link(tmp_path, root,
