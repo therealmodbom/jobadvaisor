@@ -16,7 +16,7 @@ const STEPS: Record<string, string> = {
   'loop:search_alternative_source': 'Websuche nach einer anderen Quelle',
 }
 
-/** The reasons the backend raises (`fetch.py`, `bundesagentur.py`, `loop.py`), in German. */
+/** The reasons the backend raises (`fetch.py`, `bundesagentur.py`, `loop.py`, `ladder.py`), in German. */
 const REASONS: Record<string, string> = {
   'no posting text': 'kein Anzeigentext gefunden',
   'no job-board detail URL': 'kein Link zur Anzeige in der Jobbörse',
@@ -66,7 +66,8 @@ function isGone(attempt: ShownAttempt) {
 /** The steps tried for a link, one line each, with their outcome in German. `attempts` are the
  * fetch ladder's, as `POST /postings` and the alert run report them; an attempt on the submitted
  * link that found the posting gone reads „Stelle geschlossen“, one on an alternative source
- * (`loop:*`) stays „fehlgeschlagen“. */
+ * (`loop:*`) stays „fehlgeschlagen“, and so does the read through a login address (`login`)
+ * unless it found a closed page. */
 export function AttemptList({ attempts, className }: { attempts: ShownAttempt[]; className?: string }) {
   return (
     <ol className={cn('flex list-decimal flex-col gap-1 pl-5', className)}>
