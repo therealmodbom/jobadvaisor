@@ -14,7 +14,7 @@ A tracking link of some platforms redirects to a posting address with a login to
 
 The preview keeps the first redirect address of a resolved tracking link in server memory. An alert run reads the entry through that address once, in a browser of its own, and judges the read by its outcome: the page counts only when its final address, cleaned, equals the entry's link.
 
-During that read, the run's redirect guard lets a hop on the host of the entry's link carry parameters. Every other refusal stays: tracking hosts, closed redirects, non-public addresses and parameters on any other host.
+The run's redirect guard lets a hop on the host of the entry's link carry parameters during that read. Every other refusal stays: tracking hosts, closed redirects, non-public addresses and parameters on any other host.
 
 The address never leaves memory. No response, run state, attempt, file, log, error or model input holds it, and a restart loses it.
 

@@ -294,7 +294,7 @@ When the model reads a mail, it SHALL receive the mail's visible text with each 
 - **THEN** the model's input does not contain the token
 
 ### Requirement: Links from a mail carry no personal parameters
-Before a link from a mail is shown, stored or logged, the system SHALL remove its personal parameters. The system SHALL remove personal parameters before a fetch, except for a preview request to a listed tracking host and for the read through a held login address. A link a fixed rule reads SHALL be rebuilt from the posting's ID, without a query. Any other link SHALL keep only the query parameters whose name identifies a posting, and a fragment only when it is a hash route holding no `=`. Outside these two exceptions, a redirect SHALL be followed only to an address with no query parameter beyond those, checked before it is requested, also when a fixed rule reads that address. A redirect to an address a closed rule's redirect marker matches SHALL end as a closed page before that check.
+The system SHALL remove the personal parameters of a link from a mail before it shows, stores or logs the link. The system SHALL remove personal parameters before a fetch, except for a preview request to a listed tracking host and for the read through a held login address. The system SHALL rebuild a link that a fixed rule reads from the posting's ID, without a query. Any other link SHALL keep only the query parameters whose name identifies a posting, and a fragment only when it is a hash route holding no `=`. The system SHALL follow a redirect outside these two exceptions only to an address with no query parameter beyond those. The system SHALL check the address before it requests it, also when a fixed rule reads that address. The system SHALL end a redirect as a closed page before that check when a closed rule's redirect marker matches the redirect's address.
 
 #### Scenario: Link with a login token
 - **WHEN** a LinkedIn alert links a job through a tracking path with a one-time login token in its query
@@ -1272,7 +1272,7 @@ The app SHALL keep an open link's row when a run that started during the add has
 - **THEN** the add removes the row, and the answer says that the entry was removed
 
 ### Requirement: Login address kept by the preview
-The preview SHALL keep the entry's login address in server memory only: the first address of a resolved tracking link's chain on a host that is not a listed tracking host, with all its parameters. The app SHALL find a login address by the entry's cleaned link. When several tracking links of one mail lead to one cleaned link, the first of them in the mail's order SHALL give the login address. A server restart SHALL lose every login address.
+An entry's login address is the first address in the chain of its tracking link on a host that is not a listed tracking host, with all its parameters. The preview SHALL keep it in server memory only, and the app SHALL hold none after a server restart. The app SHALL find it by the entry's cleaned link. The first tracking link in the mail's order SHALL give it when several tracking links of one mail lead to one cleaned link.
 
 #### Scenario: Pasted mail with tracking links
 - **WHEN** a pasted mail holds a picked tracking link whose chain leads to a posting address with a login token
@@ -1283,15 +1283,7 @@ The preview SHALL keep the entry's login address in server memory only: the firs
 - **THEN** the run holds no login address and reads the entry like an entry without one
 
 ### Requirement: Login address lifetime
-A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced, each from the mail received last that lists its link. A failed check SHALL hold none. A pasted preview's login addresses SHALL be held until the next pasted preview starts, also one that fails. An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when it reads its entry, and the rest when the run ends.
-
-#### Scenario: Retry from „Offene Links“
-- **WHEN** a run read an entry through its login address, the entry ended unread, and the user retries it from „Offene Links“
-- **THEN** no login address is held any more, and the retry reads the cleaned link
-
-#### Scenario: Retry before the first run
-- **WHEN** the user pastes a mail, starts no run from its preview, and retries the same link from „Offene Links“
-- **THEN** the retry takes the held login address and reads through it
+A mailbox check SHALL hold the login addresses of its pick list until the pick list is finished or replaced. The check SHALL hold the address from the mail received last when several mails list one link. A failed check SHALL hold none. The app SHALL hold a pasted preview's login addresses until the next pasted preview starts, also when that next preview fails.
 
 #### Scenario: Same posting in two mails
 - **WHEN** a mailbox check reads two mails that list the same posting through different tracking links
@@ -1299,30 +1291,41 @@ A mailbox check SHALL hold the login addresses of its pick list until the pick l
 
 #### Scenario: Failed pasted preview
 - **WHEN** a pasted preview held a login address and the next pasted preview fails
-- **THEN** no login address of the first preview is held any more
+- **THEN** the app holds no login address of the first preview any more
 
 #### Scenario: Overlapping pasted previews
 - **WHEN** a pasted preview starts, a second pasted preview starts and ends, and the first one ends after it
-- **THEN** only the login addresses of the second preview are held
+- **THEN** the app holds only the login addresses of the second preview
 
 #### Scenario: Pick list finished with unpicked entries
 - **WHEN** the user finishes a mailbox pick list and leaves an entry with a login address unpicked
-- **THEN** that login address is dropped with the pick list
+- **THEN** the check drops that login address with the pick list
+
+### Requirement: Login addresses taken by the run
+An alert run SHALL take the login addresses of its entries from the preview's memory when it starts. The run SHALL drop each one when it reads its entry, and the rest when the run ends.
+
+#### Scenario: Retry from „Offene Links“
+- **WHEN** a run read an entry through its login address, the entry ended unread, and the user retries it from „Offene Links“
+- **THEN** the app holds no login address for the link any more, and the retry reads the cleaned link
+
+#### Scenario: Retry before the first run
+- **WHEN** the user pastes a mail, starts no run from its preview, and retries the same link from „Offene Links“
+- **THEN** the retry takes the held login address and reads through it
 
 #### Scenario: Text duplicate stored anyway
-- **WHEN** a run ended an entry read through its login address as a text duplicate, and the user stores it anyway
+- **WHEN** a run read an entry through its login address and ended it as a text duplicate, and the user stores it anyway
 - **THEN** the second run holds no login address and reads the cleaned link
 
 ### Requirement: Read through the login address
-An alert run SHALL read an entry through its login address when the run holds one for the entry. The read SHALL come after the duplicate and hand-settled checks and before the fetch ladder, and SHALL not depend on the login-wall list. The read SHALL use a browser of its own, which keeps no cookie or session past the read. The read SHALL send no request to a listed tracking host and SHALL send the login address in no plain HTTP request.
+An alert run SHALL read an entry through its login address when the run holds one for the entry. The run SHALL do this read after the duplicate and hand-settled checks and before the fetch ladder, also when the entry's host is on the login-wall list. The run SHALL start a browser of its own for each read. The browser SHALL keep no cookie or session past the read. The run SHALL send no request to a listed tracking host during the read, and SHALL send the login address in no plain HTTP request.
 
 #### Scenario: Readable page
 - **WHEN** a run reads an entry through a fresh login address that leads to the posting page
-- **THEN** the posting is stored with the page's text and the entry's cleaned link as its only link
+- **THEN** the run stores the posting with the page's text and the entry's cleaned link as its only link
 
 #### Scenario: Two entries
 - **WHEN** a run reads two entries through their login addresses
-- **THEN** each read starts a browser of its own, and the second read carries no cookie of the first
+- **THEN** the run starts a browser of its own for each read, and the second browser carries no cookie of the first
 
 #### Scenario: Host on the login-wall list
 - **WHEN** the entry's host is on the login-wall list and the run holds a login address for the entry
@@ -1332,23 +1335,26 @@ An alert run SHALL read an entry through its login address when the run holds on
 - **WHEN** the posting page of a read through a login address requests a listed tracking host, directly or through a redirect
 - **THEN** the browser sends no request to the tracking host
 
+#### Scenario: Stored link already in the pool
+- **WHEN** a stored posting already holds an entry's link, and the run holds a login address for that entry
+- **THEN** the run answers the entry as a duplicate by link and does not request the login address
+
 ### Requirement: Outcome of the read through the login address
-The read through a login address SHALL count only when its final address, cleaned like a link from a mail, equals the entry's link. A read that ends on another address or fails SHALL give no text from that page. The entry SHALL then take the path of an entry without a login address. The attempt of the read SHALL carry the entry's link and a fixed reason. Only a closed page outcome of the read SHALL count when the app judges whether the link is gone.
+The run SHALL accept a read through a login address only when the read's final address equals the entry's link. The run SHALL clean the final address like a link from a mail before it compares the two. The run SHALL take no text from a read that fails or ends on another address, and SHALL then read the entry like an entry without a login address.
 
 #### Scenario: Expired login address
 - **WHEN** the read through a login address ends on the platform's sign-in page
-- **THEN** no text of the sign-in page is stored, the attempts list the read with the reason that it ended on another address, and the ladder reads the entry's link
+- **THEN** the run stores no text of the sign-in page, the attempts list the read with the reason that it ended on another address, and the ladder reads the entry's link
+
+### Requirement: Attempt of the read through the login address
+The run SHALL record a read through a login address as an attempt with the entry's link and a fixed reason. The app SHALL ignore this attempt when it judges whether the link is gone, unless the attempt reports a closed page.
 
 #### Scenario: Expired login address answers 404
 - **WHEN** the read through a login address answers 404 and the entry's link answers 200 without posting text
 - **THEN** the entry does not end as closed
 
-#### Scenario: Stored link already in the pool
-- **WHEN** a run holds a login address for an entry whose link a stored posting already holds
-- **THEN** the run answers the entry as a duplicate by link and does not request the login address
-
 ### Requirement: Personal page parts cut by host rules
-The app SHALL leave out each part of a page's text that a cut rule of the page's host names, before the content guard, the intake model or the data repository receives the text. A rule names the text from its start marker through its end marker, or to the end of the text when it has no end marker. A rule SHALL cut nothing when the text holds no start marker, or holds no end marker after the start marker.
+A cut rule names one part of a page's text: the text from the rule's start marker through its end marker, or to the end of the text when the rule has no end marker. The app SHALL remove each part that the cut rules of the page's host name. The app SHALL remove the parts before the content guard, the intake model or the data repository receives the text. A rule SHALL cut nothing when the text holds no start marker, or holds no end marker after the start marker.
 
 #### Scenario: Both personal parts
 - **WHEN** a read page of a host with two cut rules holds a fit section between two markers and a trailing block from a third marker on
@@ -1367,7 +1373,7 @@ The app SHALL leave out each part of a page's text that a cut rule of the page's
 - **THEN** the read reports that the page holds no posting text
 
 ### Requirement: Cut rule matching
-A cut rule's markers SHALL match regardless of case. Each rule SHALL cut the first part it names. The rules of a host SHALL apply in the policy pack's order, each to the text the rules before it left.
+The app SHALL match a cut rule's markers regardless of case. Each rule SHALL cut the first part it names. The app SHALL apply the rules of a host in the policy pack's order. Each rule SHALL work on the text that remains after the earlier rules.
 
 #### Scenario: Marker in other case
 - **WHEN** a page holds a rule's start marker in upper case and the rule names it in lower case
@@ -1378,16 +1384,16 @@ A cut rule's markers SHALL match regardless of case. Each rule SHALL cut the fir
 - **THEN** the second rule cuts nothing from that part
 
 ### Requirement: Redirects of the read through the login address
-The read through a login address SHALL follow a redirect with parameters only to an address on the host of the entry's link. A redirect to another host SHALL need an address with no query parameter beyond those that identify a posting. A listed tracking host, a closed rule's redirect marker and a non-public address SHALL be refused before this rule.
+The run SHALL follow a redirect with parameters during a read through a login address only when the redirect's address is on the host of the entry's link. The run SHALL follow a redirect to another host only when its address has no query parameter beyond those that identify a posting. The run SHALL refuse a listed tracking host, a closed rule's redirect marker and a non-public address before it applies this rule.
 
 #### Scenario: Login read redirect on the entry's host
 - **WHEN** the read through a login address redirects to an address with parameters on the host of the entry's link
-- **THEN** the redirect is followed
+- **THEN** the run follows the redirect
 
 #### Scenario: Login read redirect to another host
 - **WHEN** the read through a login address redirects to an address with a token on another host
-- **THEN** that address is never requested, and the entry takes the path of an entry without a login address
+- **THEN** the run never requests that address, and reads the entry like an entry without a login address
 
 #### Scenario: Login read redirect to a subdomain
 - **WHEN** the read through a login address redirects to an address with a token on a subdomain of the entry's host
-- **THEN** that address is never requested
+- **THEN** the run never requests that address

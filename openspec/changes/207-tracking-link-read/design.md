@@ -20,7 +20,7 @@ The login address is the address `_destination` receives, so it is public and pa
 
 ### D2 Where the preview keeps the addresses
 
-`preview` takes a keyword `hold: Callable[[dict[str, str]], None] | None`. After the finder, it calls `hold` once with `{normalize_url(entry.url): entry.login}` for the entries that have one, and never puts an address into its answer or its record line. The fake finders in the tests take the keyword too. The `Finder` type of `mailbox_checks` gains the keyword.
+`preview` takes a keyword `hold: Callable[[dict[str, str]], None] | None`. It calls `hold` once after the finder, with `{normalize_url(entry.url): entry.login}` for the entries that have one, and never puts an address into its answer or its record line. The fake finders in the tests take the keyword too. The `Finder` type of `mailbox_checks` gains the keyword.
 
 - **Pasted preview:** `create_app` keeps one `PastedLogins` object (in `alert_runs.py`, a dict behind a lock, with a `__repr__` that shows only the count). The preview route calls `begin()` before the finder runs: it clears the held addresses and returns a new generation number. The route passes `hold = partial(pasted.replace, generation)`, and `replace` stores its addresses only while that generation is still the newest. So each pasted preview drops the addresses of the previous one, also when it fails or finds no tracking link, and an older preview that finishes after a newer one stores nothing. The bound is one mail's `MAX_ENTRIES`.
 - **Mailbox check:** `_Check` gets `logins: dict[str, tuple[datetime, str]]`, declared `field(repr=False)` and never part of `state`. `_read_mail` and `read_oversized` collect the mail's addresses through `hold` and add them under the lock, each with the mail's `received` time. A link keeps the address of the mail received last, because the check reads the oldest mail first (`find_candidates`) and an older link expires sooner. `_close` clears `logins`, which covers a finished pick list, a replaced one and an account change. `_run` clears them too when the check does not become the pending one (failed, or done without mails), so a failed check keeps no address until a restart.
@@ -57,20 +57,20 @@ Only the browser requests the login address. No plain HTTP request carries it, s
 
 ### D5 The guard exception
 
-`download_rendered` gets the keyword `own_host`. With it, the call is guarded with its own `url` (the login address) as the exempt start, in place of `guarded_link`, which `add_entry` sets to the cleaned link. Every later main-frame hop goes through `blocked`. `blocked` keeps its order: excluded host, closed redirect, then `_refusal`. `_refusal` lets a public hop on `own_host` itself (`url_host` equality, no subdomain) pass with any parameters. A hop to any other host still needs `navigation_allowed`.
+`download_rendered` gets the keyword `own_host`. The guard takes the call's own `url` (the login address) as the exempt start when `own_host` is set, in place of `guarded_link`. `add_entry` sets `guarded_link` to the cleaned link. Every later main-frame hop goes through `blocked`. `blocked` keeps its order: excluded host, closed redirect, then `_refusal`. `_refusal` lets a public hop on `own_host` itself (`url_host` equality, no subdomain) pass with any parameters. A hop to any other host still needs `navigation_allowed`.
 
 The chain of a logged-in page redirects within the platform's host with parameters after the start address, and today's guard ends the read at such a hop as `redirect with personal parameters`. ADR 0025 names the rejected wider rule. Subdomains of `own_host` stay under `navigation_allowed`, because the read does not need them.
 
-With `own_host` set, two more rules keep the address inside the read:
+Two more rules keep the address inside the read while `own_host` is set:
 
 - `route.fetch(max_redirects=0)` in `check` sends the login address now. A Playwright `Error` there aborts the route and records `browser failed`, so its call log, which names the address, never reaches a log or stderr.
-- A request of the page to another host than `own_host` goes out without a `Referer` header, because the page's own address can still carry the token. Requests to `own_host` keep it. The rule holds per hop: `_follow_outside` drops the header before each redirect hop to another host, also when the request started on `own_host`. With `own_host` set, `check` sends every request that is not the page's own navigation through `_follow_outside`, also while no tracking host is listed, since `route.continue_` lets Chromium follow a redirect unseen.
+- A request of the page to another host than `own_host` goes out without a `Referer` header, because the page's own address can still carry the token. Requests to `own_host` keep it. The rule holds per hop: `_follow_outside` drops the header before each redirect hop to another host, also when the request started on `own_host`. `check` sends every request that is not the page's own navigation through `_follow_outside` while `own_host` is set, also while no tracking host is listed, since `route.continue_` lets Chromium follow a redirect unseen.
 
 Frames, popups, subresources, service workers and WebSockets keep the refusal of tracking hosts (`excluded_hosts` stays set by `add_entry`). The browser starts per call and closes at its end, so no cookie or session outlives the read (issue decision 3).
 
 ### D6 The pick list flag
 
-`preview` computes `login_walled` as `is_login_walled(url, walled) and key not in logins`. The frontend preselects by that flag already (`lib/alert.ts`), so a held address shows the entry preselected and without the hint. With the host off the login-wall list, nothing changes.
+`preview` computes `login_walled` as `is_login_walled(url, walled) and key not in logins`. The frontend preselects by that flag already (`lib/alert.ts`), so a held address shows the entry preselected and without the hint. Nothing changes for a host that is not on the login-wall list.
 
 ### D7 Cut rules
 
@@ -90,7 +90,7 @@ The `alert_mail.py` module docstring and the `_resolver` docstring say that the 
 
 ## Rollout
 
-After the deploy, the agent enters the real cut rules into the data repository's `policy-pack.json`, taken from the pages of the checks in #115, and never into this repository. The owner then checks a mailbox with a fresh digest mail (issue's last criterion).
+The agent enters the real cut rules into the data repository's `policy-pack.json` after the deploy. It takes them from the pages of the checks in #115 and never writes them into this repository. The owner then checks a mailbox with a fresh digest mail (issue's last criterion).
 
 ## Risks / Trade-offs
 

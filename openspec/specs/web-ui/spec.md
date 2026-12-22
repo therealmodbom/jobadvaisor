@@ -471,7 +471,7 @@ The alert-mail input SHALL take the HTML of a pasted mail, so the links behind t
 - **THEN** the view says that only known senders' mails can be read while screening is off
 
 ### Requirement: Alert mail pick list
-The view SHALL list the postings found in the mail with their titles and available links before the run. New selectable ones SHALL be preselected. Ones already stored SHALL be marked, linked to the stored posting and not selectable. Ones on a login-walled host SHALL be marked and not preselected, unless the app holds a login address for them. Ones whose link does not tell them apart SHALL be marked and not selectable, with the text option. The user SHALL be able to change the selection and add the selected entries with one action.
+The view SHALL list the postings found in the mail with their titles and available links before the run. The view SHALL preselect new selectable ones. The view SHALL mark ones already stored, link them to the stored posting and make them not selectable. The view SHALL mark ones on a login-walled host and SHALL not preselect them, unless the app holds a login address for them. The view SHALL mark ones whose link does not tell them apart, make them not selectable and offer the text option. The user SHALL be able to change the selection and add the selected entries with one action.
 
 #### Scenario: Mail with a stored posting
 - **WHEN** a mail lists five postings and one of them is already stored
@@ -483,7 +483,7 @@ The view SHALL list the postings found in the mail with their titles and availab
 
 #### Scenario: Login-walled host with a login address
 - **WHEN** one of the found postings is on a login-walled host and the app holds a login address for it
-- **THEN** it shows without the login-wall mark and is selected
+- **THEN** the view shows it without the login-wall mark and selects it
 
 ### Requirement: Alert mail held or failed
 When the content guard holds the mail, the view SHALL say so and list nothing. When reading the mail fails, the view SHALL say so and offer a retry, keeping the pasted mail.
@@ -1121,7 +1121,7 @@ In the pick list of a pasted mail or a mailbox check, and in the rows of a run, 
 - **THEN** its link is announced as opening „Data Engineer“ in a new tab, and the entry is still selected with its checkbox
 
 ### Requirement: Attempt reasons in German
-Wherever the view lists attempts (a single link, several links, an alert run), each attempt's step and reason SHALL be German. An HTTP status SHALL show as „HTTP“ with its code. A reason the view does not know SHALL show as it came, never be left out.
+The view SHALL show each attempt's step and reason in German wherever it lists attempts (a single link, several links, an alert run). The view SHALL show an HTTP status as „HTTP“ with its code. The view SHALL show a reason that it does not know as it came and SHALL never leave it out.
 
 #### Scenario: No posting text
 - **WHEN** an attempt reports that the page held no posting text
