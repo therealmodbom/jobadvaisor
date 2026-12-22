@@ -74,8 +74,8 @@ def intake_of(root) -> Intake:
                   ContentGuard(StubClassifier(), THRESHOLDS))
 
 
-def checks(root, runs=None, intake=None, first=MAIL) -> MailboxChecks:
-    fake = imap(mail(1, html=first), mail(2, html=SECOND))
+def checks(root, runs=None, intake=None, first=MAIL, second=SECOND) -> MailboxChecks:
+    fake = imap(mail(1, html=first), mail(2, html=second))
     return MailboxChecks(intake or intake_of(root), runs or StubRuns(),
                          record=root / "record.jsonl", password_file=root / "pw", key=KEY,
                          connect=connector(fake))
@@ -147,6 +147,53 @@ def test_an_older_oversized_mail_read_later_keeps_the_address_of_the_newer_mail(
     read = made.read_oversized(check_id, "0")
     assert "sso=" not in json.dumps(read)
     assert logins_of(made, check_id) == FROM_BOTH
+
+
+DIRECT = f'<p><a href="{TARGET_TECHNIK}">Direkt zur Stelle</a></p>'  # no tracking link
+
+
+def walled_checks(root, first: str, second: str, *models: str) -> MailboxChecks:
+    """A check over two mails on login-walled hosts. `models` names the mails in the order the
+    model reads them; it picks Technik from `DIRECT` and all three postings from `MAIL`."""
+    write_json(root / "policy-pack.json", POLICY_PACK | {
+        "tracking_hosts": ["trk.example.com"],
+        "login_wall_hosts": ["jobs.example.com", "app.example.com"]})
+    answers = {DIRECT: {"postings": [{"link": 1, "title": TECHNIK}]},
+               MAIL: {"postings": [{"link": number_of(MAIL, needle), "title": title}
+                                   for needle, title in ALL_THREE]}}
+    intake = Intake(root, FakeStructuredModel(*(answers[name] for name in models)),
+                    ContentGuard(StubClassifier(), THRESHOLDS))
+    return checks(root, intake=intake, first=first, second=second)
+
+
+def assert_flags_follow_the_held_addresses(made: MailboxChecks, check_id: str) -> None:
+    """Technik's entry is unmarked in both mails; Plattform has no held address and keeps its
+    mark."""
+    flags = [(e["url"], e["login_walled"]) for m in made.read(check_id)["mails"]
+             for e in m["preview"]["entries"]]
+    assert flags.count((TARGET_TECHNIK, False)) == 2 and (TARGET_TECHNIK, True) not in flags
+    assert flags.count((PLATTFORM_URL, True)) == 1
+    assert logins_of(made, check_id) == {TECHNIK_KEY: TARGET_TECHNIK + PRIVATE,
+                                         DATEN_KEY: TARGET_DATEN + PRIVATE}
+
+
+def test_a_later_mails_address_clears_the_login_wall_mark_of_the_offered_entry(tracker, root):
+    """posting-intake → Scenario: Login wall with a login address, across mails."""
+    made = walled_checks(root, DIRECT, MAIL, DIRECT, MAIL)
+    assert_flags_follow_the_held_addresses(made, done(made)["check_id"])
+
+
+def test_an_earlier_mails_address_clears_the_login_wall_mark_of_a_later_entry(tracker, root):
+    made = walled_checks(root, MAIL, DIRECT, MAIL, DIRECT)
+    assert_flags_follow_the_held_addresses(made, done(made)["check_id"])
+
+
+def test_a_held_address_clears_the_login_wall_mark_of_a_mail_read_on_request(tracker, root):
+    big = DIRECT + f"<p>{'x' * alert_mail.MAX_MAIL}</p>"
+    made = walled_checks(root, big, MAIL, MAIL, DIRECT)
+    check_id = done(made)["check_id"]
+    assert made.read_oversized(check_id, "0")["preview"]["entries"][0]["login_walled"] is False
+    assert_flags_follow_the_held_addresses(made, check_id)
 
 
 def test_a_finished_pick_list_drops_the_address_of_an_unpicked_entry(tracker, root):

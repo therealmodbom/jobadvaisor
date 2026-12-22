@@ -114,12 +114,18 @@ class _Check:
     logins: dict[str, tuple[datetime, str]] = field(default_factory=dict, repr=False)
 
     def keep_logins(self, received: datetime, logins: dict[str, str]) -> None:
-        """Hold the login addresses (link key → address) of a mail received at `received`. A
-        link keeps the address of the mail received last, because an older link expires sooner.
-        The check's lock is held."""
+        """Hold the login addresses (link key → address) of a mail received at `received`, once
+        the mail is in `state`. A link keeps the address of the mail received last, because an
+        older link expires sooner. Then clear `login_walled` on every entry of `state` whose
+        link has a held address: the flag follows what the check holds, not what the preview of
+        one mail saw, so it runs for a mail without addresses too. The check's lock is held."""
         for key, address in logins.items():
             if key not in self.logins or self.logins[key][0] <= received:
                 self.logins[key] = received, address
+        for mail in self.state["mails"]:
+            for entry in mail["preview"]["entries"] if mail["preview"] else []:
+                if entry["url"] and normalize_url(entry["url"]) in self.logins:
+                    entry["login_walled"] = False
 
 
 def _header(message, name: str) -> str:
