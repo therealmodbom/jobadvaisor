@@ -8,7 +8,7 @@
 
 Goals: a posting behind a fresh tracking link reaches the pool with its text and its cleaned link, and no login address leaves server memory. The personal parts of the logged-in page never reach the content guard, a model or the data repository.
 
-Non-goals: the fallback to the mail's text (#208), a kept user session (#214), persistence across a restart (#179), an editor for the cut rules (#146).
+Non-goals: the [proposal](proposal.md) lists them.
 
 ## Decisions
 

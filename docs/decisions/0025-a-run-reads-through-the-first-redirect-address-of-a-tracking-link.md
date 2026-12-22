@@ -8,7 +8,7 @@ Proposed, 2026-12-21. The implementation of #207 sets it to Accepted with its da
 
 [ADR 0012](0012-links-from-a-mail-cleaned-by-an-allow-list.md) removes personal parameters from a mail's link before any fetch, and refuses a redirect to an address with such parameters. [ADR 0024](0024-tracking-requests-in-mail-previews.md) lets the preview send a tracking link to its listed host and states that the app discards the raw addresses.
 
-A tracking link of some platforms redirects to a posting address with a login token. That first redirect address, while it is fresh, logs the visitor in and shows the posting text. The cleaned address shows only a sign-in page. The user allowed the app to follow the link and accepts that the platform registers the click and the login.
+A tracking link of some platforms redirects to a posting address with a login token. That first redirect address, while it is fresh, logs the visitor in and shows the posting text. The cleaned address shows only a sign-in page. The user allowed the app to follow the link.
 
 ## Decision
 
@@ -28,6 +28,6 @@ The address never leaves memory. No response, run state, attempt, file, log, err
 ## Consequences
 
 - ADR 0012 gains a second exception: the read through a login address. ADR 0024's statement that the app discards the raw addresses no longer holds for the first redirect address.
-- The platform registers each read as a click and a login on the user's account.
-- A login address lives from the preview until the run that reads its entry. After that run, a retry from „Offene Links“ and a text duplicate stored anyway read the cleaned link and reach the sign-in page. The run route cannot tell a retry from a first run, so a retry of a link whose pasted preview was never run reads through the held address. The review of the spec pull request (#223) accepted this deviation from issue decision 6.
-- The logged-in page holds personal parts. Cut rules in the policy pack remove them before the text is screened, read by a model or stored.
+- The platform registers each read as a click and a login on the user's account. The user accepts this.
+- Each login address serves one read. A later run of the same link reads the cleaned link and reaches the sign-in page.
+- The logged-in page holds personal parts of the user's account. The app has to remove them before it screens, reads or stores the text.
