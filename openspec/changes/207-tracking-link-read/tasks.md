@@ -6,7 +6,7 @@ Each task starts with a failing test. „Test first“ names the scenarios of th
 
 - [x] 1.1 `data/models.py`: `CutRule` and `PolicyPack.cut_rules`; regenerate the schema with `uv run --directory backend python -m jobadvaisor.data.schemas`. Test first in `tests/test_data_models.py`: the scenarios of „Cut rules in the policy pack“, also a rule without `start` and a malformed host; `test_schemas.py::test_committed_schemas_match_the_models` passes
 - [x] 1.2 `intake/fetch.py` and `intake/ladder.py`: the context variable `cut_rules`, `cut(url, text)` with `re.IGNORECASE` on the original text, its use in `page_from_html` after the closed check and before `MIN_PAGE_TEXT`, and `closed_rules_of` setting both variables. Test first in `tests/test_intake_fetch.py`: the scenarios of „Personal page parts cut by host rules“ and „Cut rule matching“, a rule without an end marker, a subdomain host, and a text with „ß“ before the start marker that is cut at the right place
-- [ ] 1.3 `intake/loop.py`: the loop's page view cuts its `html_text` fallback by the final address. Test first in `tests/test_intake_loop.py`: a page without posting text under a host with a cut rule reaches the loop model without the cut part
+- [x] 1.3 `intake/loop.py`: the loop's page view cuts its `html_text` fallback by the final address. Test first in `tests/test_intake_loop.py`: a page without posting text under a host with a cut rule reaches the loop model without the cut part
 
 ## 2. Login address in memory (D1, D2, D6)
 

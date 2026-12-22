@@ -8,8 +8,9 @@ from test_triage_graph import POLICY_PACK, Harness, StubClassifier
 
 from jobadvaisor.api.app import create_app
 from jobadvaisor.data.loader import load
+from jobadvaisor.data.models import CutRule, PolicyPack
 from jobadvaisor.intake.fetch import download_plain, host_throttle
-from jobadvaisor.intake.ladder import DEFAULT_LOGIN_WALL_HOSTS, Attempt
+from jobadvaisor.intake.ladder import DEFAULT_LOGIN_WALL_HOSTS, Attempt, closed_rules_of
 from jobadvaisor.intake.loop import MAX_TOOL_CALLS, run_intake_loop
 from jobadvaisor.intake.postings import Intake
 from jobadvaisor.tools.guard import WITHHELD, ContentGuard
@@ -290,3 +291,18 @@ def test_the_loops_tool_threads_wait_on_the_runs_host_throttle(site):
     finally:
         host_throttle.reset(token)
     assert spacing.sleeps == [3]  # two requests to 127.0.0.1, the second one waited
+
+
+def test_a_page_without_posting_text_reaches_the_model_cut_by_its_final_address():
+    role = "You build data pipelines for a sensor fleet. " * 4
+    fit = "Your fit: very high. " * 30  # with it the page holds posting text, without it not
+    html = f"<p>{role}</p><p>{fit}End of fit</p><p>Apply now</p>"
+    target, final = "https://click.example.org/job", "https://jobs.example.com/job/1"
+    pack = PolicyPack(schema_version="1", cut_rules=[
+        CutRule(host="jobs.example.com", start="your fit", end="end of fit")])
+    classifier = StubClassifier()
+    model = ToolScriptModel(plan=[("fetch_plain", {"url": target})])
+    with closed_rules_of(pack):
+        result = loop(model, walled=(), classifier=classifier, plain=lambda url: (final, html))
+    assert [a.outcome for a in result.attempts] == ["no posting text"]
+    assert "Apply now" in model.seen_text() and "Your fit" not in model.seen_text()

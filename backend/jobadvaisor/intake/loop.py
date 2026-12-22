@@ -18,6 +18,7 @@ from langchain_core.tools import tool
 from jobadvaisor.intake.fetch import (
     FetchError,
     Page,
+    cut,
     download_plain,
     download_rendered,
     html_text,
@@ -103,7 +104,7 @@ def run_intake_loop(url: str, attempts: list[Attempt], walled_hosts: list[str],
         links = "\n".join(f"- {text or '(no text)'}: {href}"
                           for text, href in page_links(final_url, html)[:MAX_LINKS])
         view = (f"URL: {final_url}\n\n"
-                f"{(page.text if page else html_text(html))[:MAX_PAGE_CHARACTERS]}"
+                f"{(page.text if page else cut(final_url, html_text(html)))[:MAX_PAGE_CHARACTERS]}"
                 f"\n\nLinks:\n{links}")
         if (screened := screen(view)) is None:
             attempts.append(Attempt(step, target, "screening failed"))
