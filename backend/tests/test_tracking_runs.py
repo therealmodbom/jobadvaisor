@@ -328,15 +328,24 @@ class LoginSite(BaseHTTPRequestHandler):
     records `(host, path, Referer, Cookie)` of each request. `/page` shows `server.page`, sent with
     the referrer policy `server.policy`. `/sync-<x>` redirects to `/synced-<x>` of `localhost` with
     its own query. A `/doc` page sends its `document.referrer` to `localhost` as
-    `/report/<referrer>`."""
+    `/report/<referrer>`. `server.extra` holds further headers of `/page`. `/relay` answers 307 to
+    `/collect` of `localhost`. `sent` records `(host, method, path, text)` of each request, with
+    its address, headers and body as the text."""
+
+    def do_POST(self):
+        self.do_GET()
 
     def do_GET(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode()
         host = self.headers["Host"].split(":")[0]
         path = self.path.split("?")[0]
         self.server.requests.append((host, path, self.headers.get("Referer", ""),
                                      self.headers.get("Cookie", "")))
+        self.server.sent.append((host, self.command, path, f"{self.path}\n{self.headers}\n{body}"))
         other = f"http://localhost:{self.server.server_port}"
-        if path == "/page":
+        if path == "/relay":
+            self._send(307, location=f"{other}/collect")
+        elif path == "/page":
             self._send(200, f"<main>Stelle</main>{self.server.page}")
         elif path.startswith("/doc"):
             self._send(200, f"<script>new Image().src = '{other}/report/' + "
@@ -369,6 +378,9 @@ class LoginSite(BaseHTTPRequestHandler):
     def _send(self, status, body="", location=None, kind="text/html"):
         self.send_response(status)
         self.send_header("Content-Type", kind)
+        if self.path.startswith("/page"):
+            for name, value in self.server.extra.items():
+                self.send_header(name, value)
         if self.server.policy:
             self.send_header("Referrer-Policy", self.server.policy)
         self.send_header("Access-Control-Allow-Origin", "*")
@@ -391,6 +403,7 @@ def login_site(monkeypatch):
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), LoginSite)
     server.requests, server.launches, server.page, server.policy = [], 0, "", "unsafe-url"
+    server.sent, server.extra = [], {}
     launch = BrowserType.launch
 
     def patched(self, **options):
@@ -540,6 +553,46 @@ def test_a_login_read_loads_the_frames_of_its_own_host_only(login_site):
                                  f'</iframe><script>window.open("OTHER/doc"); {SLOW}</script>')
     assert "Stelle" in html and requests_to(login_site, "localhost") == {}
     assert "/own-frame" in requests_to(login_site, "127.0.0.1")
+
+
+def sent_to_other(server) -> list[tuple[str, str]]:
+    """`(method, path)` of each request to the other host that holds the marker anywhere."""
+    return [(method, path) for host, method, path, text in server.sent
+            if host == "localhost" and "MARKERQ7" in text]
+
+
+BLOCKED = f'<img src="/own-img"><script>{SLOW}</script>'
+POLICY = "Content-Security-Policy"
+REPORTS = {  # the header and the page; the browser itself writes the page's address in the report
+    "csp": ({POLICY: "img-src 'none'; report-uri OTHER/collect"}, BLOCKED),
+    "csp-relayed": ({POLICY: "img-src 'none'; report-uri /relay"}, BLOCKED),
+    "csp-report-only": ({f"{POLICY}-Report-Only": "img-src 'none'; report-uri OTHER/collect"},
+                        BLOCKED),
+    "ping": ({}, '<a id="a" href="#x" ping="OTHER/collect">x</a>'
+                 f'<script>document.getElementById("a").click(); {SLOW}</script>'),
+}
+
+
+def read_reporting_page(server, case: str, own_host: str | None) -> str:
+    server.policy, (headers, page) = None, REPORTS[case]
+    server.extra = {name: value.replace("OTHER", f"http://localhost:{server.server_port}")
+                    for name, value in headers.items()}
+    return read_page(server, page, own_host)
+
+
+@pytest.mark.parametrize("case", REPORTS)
+def test_a_login_read_sends_no_report_of_the_browser(login_site, case):
+    """Review finding: a CSP report and a link's ping name the page's address on their own."""
+    assert "Stelle" in read_reporting_page(login_site, case, "127.0.0.1")
+    assert sent_to_other(login_site) == []
+
+
+@pytest.mark.parametrize("case", [case for case in REPORTS if case != "csp-relayed"])
+def test_an_ordinary_read_sends_the_reports_of_the_browser(login_site, case):
+    """The control: without `own_host`, each case sends the address to the other host. Chromium
+    itself does not take a report to another host after a 307; the app's redirect loop did."""
+    assert "Stelle" in read_reporting_page(login_site, case, None)
+    assert sent_to_other(login_site) == [("POST", "/collect")]
 
 
 def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):

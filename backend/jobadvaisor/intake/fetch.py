@@ -375,6 +375,9 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
         request of the page, a subresource or a redirect's target included, goes to an
         excluded host."""
         request = route.request
+        if own_host and _names_the_page(request):  # for the own host too: it can answer 307
+            route.abort()
+            return
         navigation = request.is_navigation_request()
         action = route_action(request.url, navigation, navigation and own_page(request), hosts)
         elsewhere = own_host and navigation and url_host(request.url) != own_host
@@ -457,6 +460,14 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
     except Error as error:
         raise FetchError(f"browser failed: {str(error).splitlines()[0]}") from None
     return final_url, html
+
+
+def _names_the_page(request) -> bool:
+    """Whether the browser itself writes the page's full address into `request`: a CSP violation
+    report holds it in the body, a link's ping in a header. Playwright names no resource type for
+    a CSP report, so its content type tells it. A script's beacon counts as a ping."""
+    return (request.resource_type == "ping"
+            or request.headers.get("content-type", "").startswith("application/csp-report"))
 
 
 def _headers_to(url: str, headers: dict[str, str], own_host: str | None) -> dict[str, str]:
