@@ -14,7 +14,7 @@ Non-goals: the [proposal](proposal.md) lists them.
 
 ### D1 The resolver hands the login address to its caller
 
-`_resolve` returns the address it hands to `_destination`, unchanged, as a third value beside the cleaned link and the error. `_resolver`'s per-mail cache keeps it with the result. `Entry` gets `login: str | None`, declared with `field(repr=False)`, so a repr of an entry in a log or an assertion message shows no address. `_model_path` gives each group the login address of its first pick in mail order. A fixed-rule entry and an entry on an unlisted host have none.
+`_resolve` returns the address it hands to `_destination`, unchanged, as a third value beside the cleaned link and the error. `_resolver`'s per-mail cache keeps it with the result. `Entry` gets `login: str | None`, declared with `field(repr=False)`, so a repr of an entry in a log or an assertion message shows no address. `_model_path` gives each group the login address of its first tracking link in mail order, also when a direct link to the same posting comes before it. A fixed-rule entry and an entry on an unlisted host have none.
 
 The login address is the address `_destination` receives, so it is public and passed the sign-in and navigation checks of #206. A target that a fixed rule reads (`rule_for`) gives no login address: the rule can rewrite the host, and D5 lets parameters through on the entry link's own host only.
 
@@ -71,6 +71,8 @@ Frames, popups, subresources, service workers and WebSockets keep the refusal of
 ### D6 The pick list flag
 
 `preview` computes `login_walled` as `is_login_walled(url, walled) and key not in logins`. The frontend preselects by that flag already (`lib/alert.ts`), so a held address shows the entry preselected and without the hint. Nothing changes for a host that is not on the login-wall list.
+
+A mailbox check holds addresses from several mails, and each mail's preview sees only its own. `_Check.keep_logins` therefore clears the flag on every entry of the check whose link has a held address, also on an entry of another mail.
 
 ### D7 Cut rules
 
