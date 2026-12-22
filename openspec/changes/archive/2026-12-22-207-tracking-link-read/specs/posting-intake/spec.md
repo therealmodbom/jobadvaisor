@@ -211,7 +211,7 @@ The backend SHALL confine raw tracking addresses and login addresses to transien
 - **THEN** no request to the other host carries a `Referer` header
 
 #### Scenario: Report or ping of the browser
-- **WHEN** the page read through a login address makes the browser send a CSP violation report or a ping, which name the page's address
+- **WHEN** the page read through a login address makes the browser send a CSP violation report to a `report-uri` address or a hyperlink ping, which name the page's address
 - **THEN** the run sends neither, to no host
 
 #### Scenario: No trace of the chain
