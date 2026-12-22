@@ -1529,15 +1529,11 @@ The application status SHALL be a select on each pool row and on the posting pag
 - **THEN** the field „Bewerbungsstatus“ reads „im Auswahlverfahren“
 
 ### Requirement: Tracking host editor
-The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain what a tracking host is and how a user recognises one in a mail. The editor SHALL explain before saving that a preview can register clicks, and that a run then reads the posting through the address that the link redirects to, which the posting's site registers as a click and a login on the user's account. The editor SHALL display validation errors.
+The add page SHALL let the user add and remove tracking hosts beside „Seiten mit Login-Pflicht“. The editor SHALL explain what a tracking host is and how a user recognises one in a mail. The editor SHALL explain before saving that a preview can register clicks and SHALL display validation errors.
 
 #### Scenario: Last host removed
 - **WHEN** the user removes the last tracking host and saves
 - **THEN** the next preview makes no tracking request and the editor stays empty after reload
-
-#### Scenario: Login read named before saving
-- **WHEN** the user opens the tracking host editor
-- **THEN** the editor says that a run reads the posting through the redirect address, and that the site registers a click and a login on the user's account
 
 ### Requirement: Locked tracking entry
 Both pick lists SHALL show a failed resolution with its title, „Kein Stellenlink“, the reason and „Text einfügen“. The view SHALL omit the address and exclude the entry from individual and bulk selection.
@@ -1660,3 +1656,10 @@ A refused or failed add for an entry SHALL keep the text, the file and the named
 #### Scenario: Refused tracking entry
 - **WHEN** a run shows a refused tracking submission without a link, and the user chooses „Text einfügen“ on it
 - **THEN** the text form names no entry
+
+### Requirement: Tracking host editor names the login read
+The tracking host editor SHALL say that a run reads a posting through the redirect address of a link on a listed tracking host. The editor SHALL say that the posting's site registers this read as a click and a login on the user's account.
+
+#### Scenario: Login read named before saving
+- **WHEN** the user opens the tracking host editor
+- **THEN** the editor says that a run reads the posting through the redirect address, and that the site registers a click and a login on the user's account

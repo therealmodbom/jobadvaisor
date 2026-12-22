@@ -20,7 +20,7 @@ None.
 
 - `posting-intake`: holds the login address, reads through it, cuts personal page parts, and narrows the rule on personal parameters and the tracking confidentiality rule.
 - `data-repository`: the policy pack accepts cut rules.
-- `web-ui`: the pick list preselects an entry with a held login address; the attempts name the new read step.
+- `web-ui`: the pick list preselects an entry with a held login address; the attempts name the new read step; the tracking host editor names the read and the login on the user's account.
 
 ## Non-goals
 
