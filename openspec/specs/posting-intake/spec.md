@@ -1424,3 +1424,14 @@ The run SHALL load no frame and no popup of another host during a read through a
 #### Scenario: Page leaves for another host
 - **WHEN** a script of the page read through a login address navigates the page to an address on another host that the redirect rule allows
 - **THEN** the request to the other host carries no `Referer` header, and the document there reads no referrer
+
+### Requirement: Links of a page with a cut part
+The intake loop SHALL give the content guard and the intake model no link of a page from which a cut rule removed a part.
+
+#### Scenario: Link inside a personal part
+- **WHEN** the intake loop reads a page of a host with a cut rule, and the part that the rule removes holds a link
+- **THEN** the content guard's input and the intake model's input hold neither the link's text nor its address
+
+#### Scenario: Page without a cut part
+- **WHEN** the intake loop reads a page from which no cut rule removes a part
+- **THEN** the intake model's input lists the page's links
