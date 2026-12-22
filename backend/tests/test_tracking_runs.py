@@ -325,7 +325,10 @@ class LoginSite(BaseHTTPRequestHandler):
     through a redirect of 127.0.0.1, in a frame, in a popup and by a service worker. `/leave` goes
     to `localhost` by script. A posting address with `login=` in its query redirects to the same
     path with a session parameter. Every page of 127.0.0.1 sets a session cookie. `requests`
-    records `(host, path, Referer, Cookie)` of each request."""
+    records `(host, path, Referer, Cookie)` of each request. `/page` shows `server.page`, sent with
+    the referrer policy `server.policy`. `/sync-<x>` redirects to `/synced-<x>` of `localhost` with
+    its own query. A `/doc` page sends its `document.referrer` to `localhost` as
+    `/report/<referrer>`."""
 
     def do_GET(self):
         host = self.headers["Host"].split(":")[0]
@@ -333,7 +336,16 @@ class LoginSite(BaseHTTPRequestHandler):
         self.server.requests.append((host, path, self.headers.get("Referer", ""),
                                      self.headers.get("Cookie", "")))
         other = f"http://localhost:{self.server.server_port}"
-        if path.startswith("/r-"):
+        if path == "/page":
+            self._send(200, f"<main>Stelle</main>{self.server.page}")
+        elif path.startswith("/doc"):
+            self._send(200, f"<script>new Image().src = '{other}/report/' + "
+                            "encodeURIComponent(document.referrer); fetch('/slow')</script>")
+        elif path.startswith("/sync-"):
+            self._send(302, location=f"{other}/synced-{path[6:]}?{self.path.split('?')[1]}")
+        elif path == "/to-doc":
+            self._send(302, location=f"{other}/doc?jobId=7")
+        elif path.startswith("/r-"):
             self._send(302, location=f"{other}/other-via-{path[3:]}")
         elif "login=" in self.path:
             self._send(302, location=f"{path}?session=MARKERQ7")
@@ -357,7 +369,8 @@ class LoginSite(BaseHTTPRequestHandler):
     def _send(self, status, body="", location=None, kind="text/html"):
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Referrer-Policy", "unsafe-url")
+        if self.server.policy:
+            self.send_header("Referrer-Policy", self.server.policy)
         self.send_header("Access-Control-Allow-Origin", "*")
         if self.headers["Host"].startswith("127.0.0.1"):
             self.send_header("Set-Cookie", "session=COOKIE-1; Path=/")
@@ -377,7 +390,7 @@ def login_site(monkeypatch):
     from playwright.sync_api import BrowserType
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), LoginSite)
-    server.requests, server.launches = [], 0
+    server.requests, server.launches, server.page, server.policy = [], 0, "", "unsafe-url"
     launch = BrowserType.launch
 
     def patched(self, **options):
@@ -442,6 +455,38 @@ def test_a_page_read_through_a_login_address_never_reaches_a_listed_tracking_hos
     finally:
         excluded_hosts.reset(token)
     assert "/r-img" in requests_to(login_site, "127.0.0.1")
+    assert requests_to(login_site, "localhost") == {}
+
+
+def read_page(server, page: str, own_host: str | None = "127.0.0.1") -> str:
+    """The HTML of `/page` with `page` in it, read through a login address with a marker."""
+    server.page = page.replace("OTHER", f"http://localhost:{server.server_port}")
+    return download_rendered(f"{server.base}/page?sso=MARKERQ7", own_host=own_host)[1]
+
+
+REDIRECTS = ('<img src="/sync-img?sso=MARKERQ7"><iframe src="/sync-frame?sso=MARKERQ7"></iframe>'
+             '<img src="/sync-posting?jobId=7"><img src="OTHER/direct?v=3">')
+
+
+def test_a_page_request_of_a_login_read_takes_no_personal_parameter_to_another_host(login_site):
+    """posting-intake → Requirement: Redirects of the read through the login address. The refused
+    redirect ends its own request only, and the first address of a request is not checked."""
+    assert "Stelle" in read_page(login_site, REDIRECTS)
+    assert {"/sync-img", "/sync-frame"} <= requests_to(login_site, "127.0.0.1").keys()
+    assert requests_to(login_site, "localhost").keys() == {"/synced-posting", "/direct"}
+
+
+def test_a_page_request_of_an_ordinary_read_follows_its_redirects(login_site):
+    """The control: without `own_host`, every redirect is followed."""
+    assert "Stelle" in read_page(login_site, REDIRECTS, own_host=None)
+    assert requests_to(login_site, "localhost").keys() == {
+        "/synced-img", "/synced-frame", "/synced-posting", "/direct"}
+
+
+def test_a_page_request_of_a_login_read_is_not_redirected_to_a_non_public_address(
+        login_site, monkeypatch):
+    monkeypatch.setattr("jobadvaisor.intake.fetch.public_link", lambda url: "localhost" not in url)
+    assert "Stelle" in read_page(login_site, '<img src="/sync-posting?jobId=7">')
     assert requests_to(login_site, "localhost") == {}
 
 

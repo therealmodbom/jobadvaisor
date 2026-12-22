@@ -466,7 +466,9 @@ def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) 
     the next hop into a GET without body, and a hop to another origin drops the `Authorization`
     header, as in a browser. With `own_host`, each hop to another host drops the `Referer`
     (`_headers_to`). A failed fetch aborts the request,
-    as a failed load would. The page gets the last answer under the request's own address."""
+    as a failed load would, and so does a hop that `_refusal` refuses while `own_host` is set:
+    a page request carries no personal parameter to another host. The first address is not
+    checked. The page gets the last answer under the request's own address."""
     from playwright.sync_api import Error
 
     request = route.request
@@ -481,7 +483,7 @@ def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) 
                 route.fulfill(response=response)
                 return
             previous, url = url, urljoin(url, location)
-            if excluded(url, hosts):
+            if excluded(url, hosts) or (own_host and _refusal(url, None, own_host)):
                 break
             if _origin(url) != _origin(previous):  # as a browser: no credentials elsewhere
                 headers = {name: value for name, value in headers.items()
