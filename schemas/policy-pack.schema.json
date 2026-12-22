@@ -43,6 +43,41 @@
       "title": "ClosedRule",
       "type": "object"
     },
+    "CutRule": {
+      "additionalProperties": false,
+      "description": "A part of a page's text that the app removes before anything reads it. `host` matches\nitself and its subdomains. The part runs from the `start` marker through the `end` marker, or\nto the end of the text when `end` is absent. Both markers are compared without case.",
+      "properties": {
+        "host": {
+          "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$",
+          "title": "Host",
+          "type": "string"
+        },
+        "start": {
+          "minLength": 1,
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End"
+        }
+      },
+      "required": [
+        "host",
+        "start"
+      ],
+      "title": "CutRule",
+      "type": "object"
+    },
     "ExclusionRule": {
       "additionalProperties": false,
       "description": "A hard-exclusion predicate over a raw posting field.\n\n`contains_any` takes a list of strings; `matches_regex` and `equals` take one string. A\n`matches_regex` value must compile as a Python regular expression.",
@@ -289,7 +324,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "`policy-pack.json`: hard-exclusion rules, reason chips and the feature set. IDs are unique\nwithin each of the three lists. `login_wall_hosts` lists hosts intake never fetches\nanonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and\nabsent means the defaults. `closed_rules` ADD to the app's default closed rules and never\nreplace them; absent means the defaults only. `tracking_hosts` lists the click-tracking\nhosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);\nthe app has no default, so absent, null and empty authorize no host. `import_mapping` is the\nlist import's last confirmed mapping; absent until the first import.",
+  "description": "`policy-pack.json`: hard-exclusion rules, reason chips and the feature set. IDs are unique\nwithin each of the three lists. `login_wall_hosts` lists hosts intake never fetches\nanonymously (a host matches itself and its subdomains); it REPLACES the app's defaults, and\nabsent means the defaults. `closed_rules` ADD to the app's default closed rules and never\nreplace them; absent means the defaults only. `tracking_hosts` lists the click-tracking\nhosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);\nthe app has no default, so absent, null and empty authorize no host. `cut_rules` names page\nparts to remove per host; absent, null and empty cut nothing. `import_mapping` is the list\nimport's last confirmed mapping; absent until the first import.",
   "properties": {
     "schema_version": {
       "const": "1",
@@ -366,6 +401,21 @@
       ],
       "default": null,
       "title": "Tracking Hosts"
+    },
+    "cut_rules": {
+      "anyOf": [
+        {
+          "items": {
+            "$ref": "#/$defs/CutRule"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cut Rules"
     },
     "import_mapping": {
       "anyOf": [

@@ -171,6 +171,16 @@ class ClosedRule(Entity):
         return self
 
 
+class CutRule(Entity):
+    """A part of a page's text that the app removes before anything reads it. `host` matches
+    itself and its subdomains. The part runs from the `start` marker through the `end` marker, or
+    to the end of the text when `end` is absent. Both markers are compared without case."""
+
+    host: Annotated[str, StringConstraints(pattern=HOST_PATTERN)]
+    start: str = Field(min_length=1)
+    end: str | None = Field(default=None, min_length=1)
+
+
 class PolicyPack(Entity):
     """`policy-pack.json`: hard-exclusion rules, reason chips and the feature set. IDs are unique
     within each of the three lists. `login_wall_hosts` lists hosts intake never fetches
@@ -178,8 +188,9 @@ class PolicyPack(Entity):
     absent means the defaults. `closed_rules` ADD to the app's default closed rules and never
     replace them; absent means the defaults only. `tracking_hosts` lists the click-tracking
     hosts whose links an alert-mail preview resolves (a host matches itself and its subdomains);
-    the app has no default, so absent, null and empty authorize no host. `import_mapping` is the
-    list import's last confirmed mapping; absent until the first import."""
+    the app has no default, so absent, null and empty authorize no host. `cut_rules` names page
+    parts to remove per host; absent, null and empty cut nothing. `import_mapping` is the list
+    import's last confirmed mapping; absent until the first import."""
 
     schema_version: SchemaVersion
     exclusion_rules: list[ExclusionRule] = []
@@ -188,6 +199,7 @@ class PolicyPack(Entity):
     login_wall_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
     closed_rules: list[ClosedRule] | None = None
     tracking_hosts: list[Annotated[str, StringConstraints(pattern=HOST_PATTERN)]] | None = None
+    cut_rules: list[CutRule] | None = None
     import_mapping: ImportMapping | None = None
 
     @model_validator(mode="after")
