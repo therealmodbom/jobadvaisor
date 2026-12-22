@@ -661,7 +661,7 @@ type HostWords = {
 
 const LOGIN_WALL_WORDS: HostWords = {
   id: 'hosts', title: 'Seiten mit Login-Pflicht', listLabel: 'Seiten mit Login-Pflicht',
-  intro: 'Links auf diese Seiten werden nie abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort den Text ein oder lade ein PDF hoch. Eine Seite schließt ihre Subdomains ein.',
+  intro: 'Links auf diese Seiten werden nicht abgerufen, weil sie nur ein Login-Formular zeigen. Füge dort den Text ein oder lade ein PDF hoch. Eine Anzeige aus einer Alert-Mail mit Tracking-Link liest der Lauf trotzdem, über die Adresse aus diesem Link. Eine Seite schließt ihre Subdomains ein.',
   empty: 'Keine Seiten eingetragen. Jeder Link wird abgerufen.',
   field: 'Neue Seite', add: 'Seite hinzufügen', save: 'Liste speichern',
   saved: 'Gespeichert. Der nächste Link nutzt diese Liste.',

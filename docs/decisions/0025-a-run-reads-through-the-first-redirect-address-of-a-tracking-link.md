@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed, 2026-12-21. The implementation of #207 sets it to Accepted with its date.
+Accepted, 2026-12-22.
 
 ## Context
 
