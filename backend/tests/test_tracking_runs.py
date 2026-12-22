@@ -362,6 +362,8 @@ class LoginSite(BaseHTTPRequestHandler):
             self._send(200, f'<script>location.href = "{other}/other-page?jobId=7"</script>')
         elif path == "/sw.js":
             self._send(200, f'fetch("{other}/other-sw")', kind="text/javascript")
+        elif path == "/shared.js":
+            self._send(200, 'fetch("/sync-worker?sso=MARKERQ7")', kind="text/javascript")
         elif path.startswith("/stelle"):
             words = " ".join(f"Wort{path[-1]}x{n}" for n in range(120))  # no text duplicate
             self._send(200, f'<main>{words}</main><img src="/own-img">'
@@ -593,6 +595,17 @@ def test_an_ordinary_read_sends_the_reports_of_the_browser(login_site, case):
     itself does not take a report to another host after a 307; the app's redirect loop did."""
     assert "Stelle" in read_reporting_page(login_site, case, None)
     assert sent_to_other(login_site) == [("POST", "/collect")]
+
+
+@pytest.mark.parametrize("page", [
+    f'<script>{SLOW}; new SharedWorker("/shared.js")</script>',
+    f'<iframe></iframe><script>{SLOW}; new frames[0].SharedWorker("/shared.js")</script>',
+], ids=["page", "blank-frame"])
+def test_a_login_read_starts_no_shared_worker(login_site, page):
+    """Review finding: the route sees no request of a shared worker."""
+    assert "Stelle" in read_page(login_site, page)
+    assert "/shared.js" not in requests_to(login_site, "127.0.0.1")
+    assert sent_to_other(login_site) == []
 
 
 def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):

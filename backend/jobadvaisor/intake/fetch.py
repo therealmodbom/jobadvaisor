@@ -432,6 +432,8 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
                 tab = browser.new_page(user_agent=USER_AGENT,
                                        service_workers="block" if hosts or own_host else "allow")
                 tab.context.route("**/*", check)  # the context's route covers popups too
+                if own_host:  # no route sees a shared worker's requests either
+                    tab.context.add_init_script("delete window.SharedWorker")
                 if hosts:
                     tab.context.route_web_socket(lambda address: excluded(address, hosts),
                                                  lambda socket: None)
