@@ -39,7 +39,12 @@ from jobadvaisor.data.models import MAX_UNSETTLED_TITLE
 from jobadvaisor.data.writer import read_unsettled_links
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_mail import clean_link
-from jobadvaisor.intake.alert_runs import AlertRuns, RunEntry, keep_locked
+from jobadvaisor.intake.alert_runs import (
+    AlertRunBusyError,
+    AlertRuns,
+    RunEntry,
+    keep_locked,
+)
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.mailbox_checks import EntryNotOfferedError, MailboxChecks
 from jobadvaisor.intake.postings import Intake, PostingNotFoundError
@@ -293,3 +298,40 @@ def test_the_run_and_the_list_of_unsettled_links_use_the_cleaned_destination(
     run_id = made.finish(done(made)["check_id"], [RunEntry(TARGET_DATEN, DATEN)])
     assert finished(runs, run_id)["entries"][0]["url"] == TARGET_DATEN
     assert [row.url for row in read_unsettled_links(root).links] == [TARGET_DATEN]
+
+
+def test_a_finished_pick_list_hands_the_chosen_addresses_to_its_run(tracker, root, monkeypatch):
+    """The finish holds the check's lock while the run starts, so a function that took the lock
+    would never return. Plattform has no address, and the unchosen Daten is not handed over."""
+    got = []
+
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
+        got.append((url, login and login.address))
+        raise PostingNotFoundError([])
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    intake = intake_of(root)
+    runs = AlertRuns(intake, SpacingClock().throttle())
+    made = checks(root, runs, intake)
+    check_id = done(made)["check_id"]
+    run_id = made.finish(check_id, [RunEntry(f"{TARGET_TECHNIK}/", TECHNIK),
+                                    RunEntry(PLATTFORM_URL, "Plattform")])
+    assert "sso=" not in json.dumps(finished(runs, run_id))
+    assert got == [(f"{TARGET_TECHNIK}/", TARGET_TECHNIK + "?sso=OTHER"), (PLATTFORM_URL, None)]
+    assert logins_of(made, check_id) == {}
+
+
+def test_a_finish_hands_over_no_address_of_a_tracking_entry_and_keeps_them_when_refused(
+        tracker, root):
+    runs, handed = StubRuns(), []
+    made = checks(root, runs)
+    check_id = done(made)["check_id"]
+    chosen = [RunEntry(TARGET_TECHNIK, TECHNIK, tracking=True), RunEntry(TARGET_DATEN, DATEN)]
+
+    def refuse(entries, *, source, logins=None):
+        handed.append(logins(entries))
+        raise AlertRunBusyError("run-0")
+    runs.start = refuse
+    with pytest.raises(AlertRunBusyError):
+        made.finish(check_id, chosen)
+    assert handed == [{DATEN_KEY: TARGET_DATEN + PRIVATE}]
+    assert logins_of(made, check_id) == FROM_BOTH

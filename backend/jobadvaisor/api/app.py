@@ -1006,7 +1006,9 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         keeps its row unchanged, is not fetched and shows as `state: "settled"` in the run.
         A new link on a tracking host is not fetched and gets no row: it shows as `{url: "",
         title: "Tracking-Link", state: "failed", reason: "tracking host"}`; a listed one records
-        a failed try with that reason. 409 `{error: "alert run in
+        a failed try with that reason. The run takes the login addresses that the newest pasted
+        preview holds for the links and reads each entry through its address first; no answer
+        shows one. 409 `{error: "alert run in
         progress", detail, run_id}` while a run computes, so the client can follow it; 422
         `invalid request` (more than `MAX_RUN_ENTRIES` entries included); 503 `policy pack
         unreadable` or `unsettled links unreadable` (nothing started)."""
@@ -1014,7 +1016,8 @@ def create_app(runs: Runs | None = None, intake: Intake | None = None,
         if isinstance(entries, JSONResponse):
             return entries
         try:
-            return {"run_id": alert_runs.start(entries, source=body.source)}
+            return {"run_id": alert_runs.start(entries, source=body.source,
+                                               logins=pasted.take)}
         except AlertRunBusyError as error:
             return JSONResponse({"error": "alert run in progress", "detail": str(error),
                                  "run_id": error.run_id}, status_code=409)

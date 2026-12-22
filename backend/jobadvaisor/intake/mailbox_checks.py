@@ -372,6 +372,8 @@ class MailboxChecks:
         the run starts, the locked entries of the handled mails go into the list's `locked`
         entries (`keep_locked`), except a title that an entry with a link of the pick list
         carries too; a title already there is not added twice, so a refused finish can repeat.
+        The run gets the login addresses the check holds for `entries`; the rest are dropped
+        with the pick list.
         Answers the run's ID, or `None` without entries. Everything runs under the lock, so a
         second finish (a double click) is refused and an account change waits for the marks.
         Raises `KeyError` (unknown check), `CheckNotDoneError`, `ReadInProgressError`,
@@ -401,7 +403,11 @@ class MailboxChecks:
             # first, so an unwritable list refuses the finish before anything starts or is marked
             keep_locked(self._root, [(title, reason) for title, reason in locked
                                      if title_key(title) not in linked])
-            run_id = self._alert_runs.start(entries, source="mailbox") if entries else None
+            # built here, since the run asks for them while this method holds the lock
+            keys = {normalize_url(entry.url) for entry in entries if not entry.tracking}
+            logins = {key: check.logins[key][1] for key in keys & check.logins.keys()}
+            run_id = self._alert_runs.start(entries, source="mailbox",
+                                            logins=lambda _: logins) if entries else None
             try:
                 mark_mails(self._root, handled=handled, waiting=waiting)
             except BaseException:

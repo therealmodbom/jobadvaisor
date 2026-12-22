@@ -472,7 +472,7 @@ def test_an_unreadable_policy_pack_answers_503_at_run_start(tmp_path, root, pack
 def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monkeypatch):
     excluded = []
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         excluded.append(excluded_hosts.get())
         return "p1", None, None, []
 

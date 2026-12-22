@@ -89,7 +89,7 @@ class StubRuns:
     def __init__(self):
         self.started, self.sources, self.error, self.computing = [], [], None, None
 
-    def start(self, entries, *, source):
+    def start(self, entries, *, source, logins=None):
         if self.error:
             raise self.error
         self.started.append(list(entries))
@@ -407,7 +407,7 @@ def real_runs(root, monkeypatch, outcomes: dict | None = None, hold: bool = Fals
     if not hold:
         release.set()
 
-    def add(intake, entry):
+    def add(intake, entry, login=None):
         entered.set()
         assert release.wait(10), "the test never released the entry"
         return dict((outcomes or {}).get(entry.url, {"state": "stored", "posting_id": "p"}))
@@ -492,9 +492,9 @@ def test_the_run_starts_before_any_mail_is_marked(root):
     seen = []
 
     class Spy(StubRuns):
-        def start(self, entries, *, source):
+        def start(self, entries, *, source, logins=None):
             seen.append(handled(root))
-            return super().start(entries, source=source)
+            return super().start(entries, source=source, logins=logins)
 
     checks, check_id, runs, _ = offering(root, runs=Spy())
     settle(checks, check_id)
@@ -694,9 +694,9 @@ def test_the_busy_read_happens_under_the_checks_lock(root):
 
 def test_a_finish_and_a_start_racing_never_leave_a_running_check_beside_a_marking_run(root):
     class Running(StubRuns):
-        def start(self, entries, *, source):
+        def start(self, entries, *, source, logins=None):
             # the run computes from now on
-            self.computing = super().start(entries, source=source)
+            self.computing = super().start(entries, source=source, logins=logins)
             return self.computing
 
     def race(checks, check_id) -> dict:

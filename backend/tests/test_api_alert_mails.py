@@ -21,7 +21,7 @@ from jobadvaisor.api.app import create_app
 from jobadvaisor.intake import alert_mail
 from jobadvaisor.intake.alert_runs import PastedLogins, RunEntry
 from jobadvaisor.intake.duplicates import Duplicate, normalize_url
-from jobadvaisor.intake.postings import Intake
+from jobadvaisor.intake.postings import Intake, PostingNotFoundError
 from jobadvaisor.tools.guard import ContentGuard
 from jobadvaisor.triage.runs import Runs
 
@@ -129,7 +129,7 @@ def test_a_blank_html_part_falls_back_to_the_text(tmp_path, root, html):
 
 
 def fake_add(outcomes):
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         posting_id, reason = outcomes[url]
         if reason == "text" and allow_text_duplicate:
             return "neu", None, None, []
@@ -177,7 +177,7 @@ def test_a_second_run_is_409_naming_the_first(tmp_path, root, monkeypatch):
     import threading
     release = threading.Event()
 
-    def held(intake, url, *, allow_text_duplicate=False):
+    def held(intake, url, *, allow_text_duplicate=False, login=None):
         release.wait(30)
         return "a", None, None, []
     monkeypatch.setattr(runs_module, "add_from_url", held)
@@ -198,7 +198,7 @@ def test_a_cancel_is_202_while_running_and_the_run_ends_cancelled(tmp_path, root
     import threading
     entered, release = threading.Event(), threading.Event()
 
-    def held(intake, url, *, allow_text_duplicate=False):
+    def held(intake, url, *, allow_text_duplicate=False, login=None):
         entered.set()
         release.wait(30)
         return "a", None, None, []
@@ -231,7 +231,7 @@ def test_a_cancel_of_an_ended_run_is_409_and_of_an_unknown_run_404(tmp_path, roo
 def test_a_raw_link_is_cleaned_on_start(tmp_path, root, monkeypatch):
     seen = []
 
-    def add(intake, url, *, allow_text_duplicate=False):
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
         seen.append(url)
         return "a", None, None, []
     monkeypatch.setattr(runs_module, "add_from_url", add)
@@ -361,6 +361,82 @@ def test_take_removes_and_returns_the_addresses_of_the_entries_only():
     assert pasted.take(chosen) == {}
     assert pasted._logins == {normalize_url(DATEN_LINK): DATEN_LOGIN}
     assert "MARKERQ7" not in repr(pasted)
+
+
+def previewed(tmp_path, root, monkeypatch, *outcomes):
+    """The app after a pasted preview of the Technik posting, and the login address each entry of
+    its runs got. Each entry ends with the next of `outcomes`: `(posting ID, duplicate reason)` or
+    an exception."""
+    ended, got = iter(outcomes), []
+
+    def add(intake, url, *, allow_text_duplicate=False, login=None):
+        got.append((url, login and login.address))
+        outcome = next(ended)
+        if isinstance(outcome, Exception):
+            raise outcome
+        posting_id, reason = outcome
+        return posting_id, None, reason and Duplicate(posting_id, reason, 100), []
+    monkeypatch.setattr(runs_module, "add_from_url", add)
+    http = client(tmp_path, root, FakeStructuredModel(pick("Leitung Technik")), StubClassifier())
+    assert http.post("/alert-mails/preview", json={"html": TRACKED}).status_code == 200
+    return http, got
+
+
+def run_of(http, link: str = TECHNIK_LINK, **body) -> dict:
+    """The final state of a run of `link`, which shows no login address."""
+    answer = http.post("/alert-mails/runs", json={"entries": [{"url": link, "title": "A"} | body]})
+    state = settled(http, answer.json()["run_id"])
+    assert "MARKERQ7" not in str(state) + http.get("/unsettled-links").text
+    return state["entries"][0]
+
+
+def test_a_retry_of_an_entry_that_was_read_reads_the_cleaned_link(
+        tmp_path, root, pasted, monkeypatch):
+    """posting-intake → Scenario: Retry from „Offene Links“."""
+    http, got = previewed(tmp_path, root, monkeypatch, PostingNotFoundError([]), ("a", None))
+    assert run_of(http)["state"] == "failed" and pasted._logins == {}
+    row, = http.get("/unsettled-links").json()["links"]
+    assert run_of(http, row["url"])["state"] == "stored"
+    assert got == [(TECHNIK_LINK, TECHNIK_LOGIN), (TECHNIK_LINK, None)]
+
+
+def test_a_retry_before_the_first_run_reads_through_the_held_login_address(
+        tmp_path, root, pasted, monkeypatch):
+    """posting-intake → Scenario: Retry before the first run. The link has a row from before."""
+    at = "2026-12-01T09:00:00Z"
+    write_json(root / "unsettled-links.json", {"schema_version": "1", "links": [
+        {"url": TECHNIK_LINK, "title": "A", "source": "mailbox", "state": "unread", "tries": 1,
+         "added_at": at}]})
+    http, got = previewed(tmp_path, root, monkeypatch, ("a", None))
+    assert run_of(http)["state"] == "stored" and got == [(TECHNIK_LINK, TECHNIK_LOGIN)]
+
+
+def test_a_text_duplicate_stored_anyway_reads_the_cleaned_link(
+        tmp_path, root, pasted, monkeypatch):
+    """posting-intake → Scenario: Text duplicate stored anyway."""
+    http, got = previewed(tmp_path, root, monkeypatch, ("p1", "text"), ("neu", None))
+    assert run_of(http)["duplicate_by"] == "text"
+    assert run_of(http, force=True)["state"] == "stored"
+    assert got == [(TECHNIK_LINK, TECHNIK_LOGIN), (TECHNIK_LINK, None)]
+
+
+def test_a_refused_run_leaves_the_login_addresses_with_the_preview(
+        tmp_path, root, pasted, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+
+    def held(intake, url, *, allow_text_duplicate=False, login=None):
+        entered.set()
+        release.wait(30)
+        return "a", None, None, []
+    http, _ = previewed(tmp_path, root, monkeypatch)
+    monkeypatch.setattr(runs_module, "add_from_url", held)
+    running = http.post("/alert-mails/runs", json={"entries": [{"url": A, "title": "A"}]})
+    assert entered.wait(10)
+    refused = http.post("/alert-mails/runs", json={"entries": [{"url": TECHNIK_LINK}]})
+    release.set()
+    settled(http, running.json()["run_id"])
+    assert refused.status_code == 409
+    assert pasted._logins == {normalize_url(TECHNIK_LINK): TECHNIK_LOGIN}
 
 
 def test_the_dev_proxy_forwards_every_route_of_the_api(tmp_path, root):
