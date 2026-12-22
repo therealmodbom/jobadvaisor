@@ -2,7 +2,8 @@ from conftest import POSTING, write_json
 from test_triage_graph import StubClassifier
 
 from jobadvaisor.data.loader import load
-from jobadvaisor.intake.fetch import FetchError
+from jobadvaisor.data.models import CutRule
+from jobadvaisor.intake.fetch import FetchError, cut_rules
 from jobadvaisor.tools.guard import WITHHELD, ContentGuard
 from jobadvaisor.tools.research import NOTHING_FOUND, research_company
 
@@ -132,3 +133,17 @@ def test_the_redirect_target_is_screened_with_the_page(data_repository):
     answer = research_company("Acme Solar", acme_repository(data_repository),
                               guard(StubClassifier()), plain=lambda url: (target, HOME))
     assert "INJECT" not in answer and WITHHELD in answer
+
+
+def test_the_company_website_is_cut_by_the_rules_of_its_host(data_repository):
+    """posting-intake → Cut rules: neither the guard nor the model gets the cut part."""
+    page = HOME.replace("</main>", "<p>Your fit</p><p>87 percent</p><p>End of fit</p></main>")
+    classifier = StubClassifier()
+    token = cut_rules.set([CutRule(host="acme-solar.example", start="your fit", end="end of fit")])
+    try:
+        answer = research_company("Acme Solar", acme_repository(data_repository),
+                                  guard(classifier), plain=lambda url: (url, page))
+    finally:
+        cut_rules.reset(token)
+    assert "solar inverters in Freiburg" in answer
+    assert "87 percent" not in "".join([answer, *classifier.texts])

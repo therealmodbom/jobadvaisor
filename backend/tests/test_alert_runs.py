@@ -1331,3 +1331,16 @@ def test_a_run_that_cannot_be_submitted_holds_no_login_address(runs, monkeypatch
     with pytest.raises(ZeroDivisionError):
         runs.start([RunEntry(LINKS[0], "A")], source="paste", logins=lambda e: dict(LOGINS))
     assert runs._logins == {} and runs.current() is None
+
+
+def test_a_crashed_run_holds_no_login_address(runs, monkeypatch):
+    """The first entry crashes the run while the addresses of the other two are held."""
+    held = []
+
+    def crash(intake, entry, login=None):
+        held.append(len(runs._logins))
+        raise KeyError("boom")
+    monkeypatch.setattr(runs_module, "add_entry", crash)
+    state = finished(runs, runs.start([RunEntry(url, "T") for url in LINKS], source="paste",
+                                      logins=lambda entries: dict(LOGINS)))
+    assert state["status"] == "failed" and held == [2] and runs._logins == {}

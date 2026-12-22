@@ -420,6 +420,15 @@ def test_a_text_duplicate_stored_anyway_reads_the_cleaned_link(
     assert got == [(TECHNIK_LINK, TECHNIK_LOGIN), (TECHNIK_LINK, None)]
 
 
+def test_a_run_after_a_restart_reads_the_cleaned_link(tmp_path, root, pasted, monkeypatch):
+    """posting-intake → Scenario: Restart, a new app over the same data. The tests above show that
+    the app of the preview passes the address."""
+    _, got = previewed(tmp_path, root, monkeypatch, ("a", None))
+    assert pasted._logins
+    monkeypatch.setattr(app_module, "PastedLogins", PastedLogins)  # not the fixture's shared one
+    assert run_of(client(tmp_path, root))["state"] == "stored" and got == [(TECHNIK_LINK, None)]
+
+
 def test_a_refused_run_leaves_the_login_addresses_with_the_preview(
         tmp_path, root, pasted, monkeypatch):
     entered, release = threading.Event(), threading.Event()
