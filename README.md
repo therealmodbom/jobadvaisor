@@ -126,7 +126,7 @@ When you add a posting from a URL, intake also looks up the employer's size and 
 ]
 ```
 
-`host` covers the host itself and its subdomains. A rule cuts from the first `start` through the next `end`, both included, or to the end of the text when `end` is absent. Markers match without regard to case. A rule whose `start`, or `end` after it, is not on the page cuts nothing, so check the stored text when a site changes its wording. Several rules for one host apply in the order listed, each to what the earlier ones left. A rule without `start`, with an empty marker or with a malformed host makes the policy pack fail to load.
+`host` covers the host itself and its subdomains. A rule cuts from the first `start` through the next `end`, both included, or to the end of the text when `end` is absent. Markers match without regard to case. A rule whose `start`, or `end` after it, is not on the page cuts nothing, so check the stored text when a site changes its wording. Several rules for one host apply in the order listed, each to what the earlier ones left. A rule also has an effect on the search for another source of a posting. That search follows no link from a page of a host with a cut rule, because a link can come from a cut part. A rule without `start`, with an empty marker or with a malformed host makes the policy pack fail to load.
 
 ## Read alert mails from a mailbox
 

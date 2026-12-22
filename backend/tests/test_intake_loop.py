@@ -308,22 +308,23 @@ def test_a_page_without_posting_text_reaches_the_model_cut_by_its_final_address(
     assert "Apply now" in model.seen_text() and "Your fit" not in model.seen_text()
 
 
-def test_a_page_that_a_cut_rule_shortens_reaches_the_guard_and_the_model_without_its_links():
+def test_a_page_on_a_host_with_a_cut_rule_reaches_the_guard_and_the_model_without_its_links():
     role = "You build data pipelines for a sensor fleet. " * 20
-    html = (f"<p>{role}</p><p><a href='/about'>About the employer</a></p>"
-            "<p>Your fit: very high. <a href='/chat/7'>Chat with Dana</a> End of fit</p>")
+    about = f"<p>{role}</p><p><a href='/about'>About the employer</a></p>"
+    personal = about + "<p>Your fit: very high. <a href='/chat/7'>Chat with Dana</a> End of fit</p>"
     target = "https://jobs.example.com/job/1"
-    pack = PolicyPack(schema_version="1", cut_rules=[
-        CutRule(host="jobs.example.com", start="your fit", end="end of fit")])
 
-    def read(rules):
+    def read(html, host="example.com"):
+        pack = PolicyPack(schema_version="1", cut_rules=[
+            CutRule(host=host, start="your fit", end="end of fit")])
         classifier = StubClassifier()
         model = ToolScriptModel(plan=[("fetch_plain", {"url": target})])
-        with closed_rules_of(rules):
+        with closed_rules_of(pack):
             loop(model, walled=(), classifier=classifier, plain=lambda url: (target, html))
         return model.seen_text() + "".join(classifier.texts)
 
-    seen = read(pack)
+    seen = read(personal)
     assert "sensor fleet" in seen
-    assert "Chat with Dana" not in seen and "/chat/7" not in seen
-    assert "/chat/7" in read(PolicyPack(schema_version="1"))  # no rule: the links are listed
+    assert "Chat with Dana" not in seen and "/chat/7" not in seen and "/about" not in seen
+    assert "/about" not in read(about)  # no marker on the page: the host's rule still holds
+    assert "/chat/7" in read(personal, host="example.org")  # another host's rule: links listed

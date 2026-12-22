@@ -21,6 +21,7 @@ from jobadvaisor.intake.fetch import (
     cut,
     download_plain,
     download_rendered,
+    has_cut_rule,
     html_text,
     page_from_html,
     page_links,
@@ -60,7 +61,7 @@ def run_intake_loop(url: str, attempts: list[Attempt], walled_hosts: list[str],
     call of the cap goes to "unavailable". `hints` are fields the user supplied (title,
     company, location), passed as data. `plain` and `rendered` download a URL as
     `(final URL, HTML)` and are replaced in tests. The guard and the model get a fetched page
-    as its text after the host's cut rules, with its links; a page that a cut rule shortened
+    as its text after the host's cut rules, with its links; a page of a host with a cut rule
     comes without links."""
     attempts = list(attempts)
     candidates: dict[str, Page] = {}
@@ -103,15 +104,13 @@ def run_intake_loop(url: str, attempts: list[Attempt], walled_hosts: list[str],
             page = page_from_html(final_url, html)
         except FetchError:
             page = None
-        visible = html_text(html)
-        kept = cut(final_url, visible)
-        # shortcut: a page that a cut rule shortened lists no link at all, since a link has no
+        # shortcut: a page of a host with a cut rule lists no link at all, since a link has no
         # place in the cut text; map the links to the text when the loop needs them there
-        links = "" if kept != visible else "\n".join(
+        links = "" if has_cut_rule(final_url) else "\n".join(
             f"- {text or '(no text)'}: {href}"
             for text, href in page_links(final_url, html)[:MAX_LINKS])
         view = (f"URL: {final_url}\n\n"
-                f"{(page.text if page else kept)[:MAX_PAGE_CHARACTERS]}"
+                f"{(page.text if page else cut(final_url, html_text(html)))[:MAX_PAGE_CHARACTERS]}"
                 f"\n\nLinks:\n{links}")
         if (screened := screen(view)) is None:
             attempts.append(Attempt(step, target, "screening failed"))

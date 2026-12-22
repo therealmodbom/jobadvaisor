@@ -183,6 +183,11 @@ def cut(url: str, text: str) -> str:
     return text
 
 
+def has_cut_rule(url: str) -> bool:
+    """Whether a rule of the `cut_rules` in force names `url`'s host (subdomains included)."""
+    return any(host_matches(url, rule.host) for rule in cut_rules.get())
+
+
 def download_plain(url: str, http: httpx.Client | None = None, *,
                    retry: bool = True) -> "Download":
     """The address after redirects and the HTML of `url` over HTTP, retrying once after a
