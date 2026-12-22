@@ -608,6 +608,16 @@ def test_a_login_read_starts_no_shared_worker(login_site, page):
     assert sent_to_other(login_site) == []
 
 
+def test_a_form_that_leaves_for_another_host_takes_no_body_there(login_site):
+    """Review finding: under `no-referrer` the navigation has no `Referer`, but it has a body."""
+    login_site.policy = "no-referrer"
+    read_page(login_site, '<form method="post" action="OTHER/doc"><input name="sso" '
+                          'value="MARKERQ7"></form><script>document.forms[0].submit()</script>')
+    assert [(method, path) for host, method, path, _ in login_site.sent
+            if host == "localhost" and path == "/doc"] == [("GET", "/doc")]
+    assert sent_to_other(login_site) == []
+
+
 def test_a_run_reads_each_entry_in_a_browser_of_its_own(tmp_path, root, login_site):
     """posting-intake → Scenario: Two entries. The site sets a cookie at the first request of each
     read, and the next request of that read carries it, so a shared session would show."""

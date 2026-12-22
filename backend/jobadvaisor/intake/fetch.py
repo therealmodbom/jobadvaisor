@@ -394,8 +394,8 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
             refused.append(reason)
             route.abort()
             return
-        if elsewhere and "referer" in request.headers:
-            # the page itself leaves: reopened as a new navigation, whose document has no referrer
+        if elsewhere and ("referer" in request.headers or request.method != "GET"):
+            # the page itself leaves: reopened as a GET without a referrer or a form's body
             hops.append(request.url)
             route.fulfill(status=200, content_type="text/html", body="")
             return
