@@ -218,16 +218,19 @@ def request_hooks(http: httpx.Client, *hooks: Callable[[httpx.Request], None]) -
         http.event_hooks = original
 
 
-def _refusal(url: str, start: str | None) -> str | None:
+def _refusal(url: str, start: str | None, own_host: str | None = None) -> str | None:
     """Why a hop to `url` must not be sent (`REFUSED_HOST`, `REFUSED_REDIRECT`), or `None`. The
     guarded start link `start` itself is exempt from both rules: the caller chose it (the API
     checked it, or a check read it from the posting), whatever parameters it carries. It is
     compared in httpx's normal form, since the request URL has its host lower-cased and a
-    default port dropped while the stored link may not."""
+    default port dropped while the stored link may not. A public hop on `own_host` itself, not on
+    a subdomain, may carry any parameters: a read through a login address needs them (ADR 0025)."""
     if start and _same_link(url, start):
         return None
     if not public_link(url):
         return REFUSED_HOST
+    if own_host and url_host(url) == own_host:
+        return None
     return None if navigation_allowed(url) else REFUSED_REDIRECT
 
 
@@ -309,7 +312,7 @@ def _download_plain(url: str, http: httpx.Client, retry: bool) -> "Download":
     raise AssertionError("unreachable")
 
 
-def download_rendered(url: str) -> tuple[str, str]:
+def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, str]:
     """The address after redirects and the HTML of `url` rendered in headless Chromium until
     the network is idle. A main-frame navigation that matches a closed rule's redirect marker
     is aborted before it is sent (`FetchError(CLOSED_REDIRECT)`), whatever the link. While
@@ -319,9 +322,17 @@ def download_rendered(url: str) -> tuple[str, str]:
     `excluded_hosts` is never sent: the start link is refused before the browser starts, a
     navigation as `FetchError(REFUSED_TRACKING)`, a subframe, popup or subresource is aborted,
     also as a redirect's target (`_follow_outside`), and a WebSocket to one never connects;
-    while hosts are listed, no service worker starts. Raises `FetchError`
-    naming the failure; a main-frame answer other than 200 is `HTTP <status>`, as in the plain
-    fetch."""
+    while hosts are listed, no service worker starts.
+
+    `own_host` marks a read through a login address (ADR 0025): `url` is that address, a login to
+    the user's account, and `own_host` the host of the entry's link. The guard is then on
+    whatever `guarded_link` names, with `url` as its exempt start, and lets a hop on `own_host`
+    carry any parameters (`_refusal`). No request to another host carries a `Referer`, no service
+    worker starts, and a navigation whose request fails is `FetchError("browser failed")`,
+    because Playwright's own message names the address.
+
+    Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
+    as in the plain fetch. A `browser failed: <message>` can name `url`."""
     require_http(url)
     if excluded(url):
         raise FetchError(REFUSED_TRACKING)
@@ -332,6 +343,8 @@ def download_rendered(url: str) -> tuple[str, str]:
     start, rules = guarded_link.get(), closed_rules.get()  # read here: the route callback
     # does not run in this context, so it would see the defaults
     hosts = excluded_hosts.get()
+    if own_host:
+        start = url
     guarded = start == url
 
     def blocked(address: str) -> str | None:
@@ -340,7 +353,7 @@ def download_rendered(url: str) -> tuple[str, str]:
             return REFUSED_TRACKING
         if closed_redirect(address, rules):
             return CLOSED_REDIRECT
-        return _refusal(address, start) if guarded else None
+        return _refusal(address, start, own_host) if guarded else None
 
     def own_page(request) -> bool:
         """Whether a navigation request is the tab's own main frame, not a subframe or a
@@ -365,8 +378,8 @@ def download_rendered(url: str) -> tuple[str, str]:
             route.abort()
             return
         if action == "continue":
-            if hosts:
-                _follow_outside(route, hosts)
+            if hosts or own_host:
+                _follow_outside(route, hosts, own_host)
             else:
                 route.continue_()
             return
@@ -374,7 +387,16 @@ def download_rendered(url: str) -> tuple[str, str]:
             refused.append(reason)
             route.abort()
             return
-        response = route.fetch(max_redirects=0)
+        try:
+            response = route.fetch(max_redirects=0,
+                                   headers=_headers_to(request.url, request.headers, own_host))
+        except Error:
+            if not own_host:
+                raise
+            refused.append("browser failed")  # an error that leaves here is printed with its URL
+            with suppress(Error):  # the page can be closed already
+                route.abort()
+            return
         location = response.headers.get("location")
         if not (300 <= response.status < 400 and location):
             route.fulfill(response=response)
@@ -392,10 +414,11 @@ def download_rendered(url: str) -> tuple[str, str]:
             browser = playwright.chromium.launch()
             try:
                 # no route sees a service worker's requests or a WebSocket: with hosts
-                # listed, no service worker starts, and a socket to a listed host gets a
-                # handler that never connects it to the server (a sync `close()` here hangs)
+                # listed or a login read, no service worker starts, and a socket to a listed
+                # host gets a handler that never connects it to the server (a sync `close()`
+                # here hangs)
                 tab = browser.new_page(user_agent=USER_AGENT,
-                                       service_workers="block" if hosts else "allow")
+                                       service_workers="block" if hosts or own_host else "allow")
                 tab.context.route("**/*", check)  # the context's route covers popups too
                 if hosts:
                     tab.context.route_web_socket(lambda address: excluded(address, hosts),
@@ -427,13 +450,22 @@ def download_rendered(url: str) -> tuple[str, str]:
     return final_url, html
 
 
-def _follow_outside(route, hosts: tuple[str, ...]) -> None:
+def _headers_to(url: str, headers: dict[str, str], own_host: str | None) -> dict[str, str]:
+    """`headers` for a request to `url`, without `Referer` when a read through a login address
+    (`own_host`) sends it to another host: the page's address can carry the login token."""
+    if not own_host or url_host(url) == own_host:
+        return headers
+    return {name: value for name, value in headers.items() if name.lower() != "referer"}
+
+
+def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) -> None:
     """Answer a browser request that is not the page's own navigation (a subframe, a
     subresource, a script's fetch) by fetching it one redirect hop at a time, since Chromium
     does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
     and so is a chain longer than `MAX_REDIRECTS`. A 303, and a 301 or 302 after a POST, turn
     the next hop into a GET without body, and a hop to another origin drops the `Authorization`
-    header, as in a browser. A failed fetch aborts the request,
+    header, as in a browser. With `own_host`, each hop to another host drops the `Referer`
+    (`_headers_to`). A failed fetch aborts the request,
     as a failed load would. The page gets the last answer under the request's own address."""
     from playwright.sync_api import Error
 
@@ -441,6 +473,7 @@ def _follow_outside(route, hosts: tuple[str, ...]) -> None:
     url, method, headers, body = request.url, request.method, request.headers, None
     try:
         for _ in range(MAX_REDIRECTS + 1):
+            headers = _headers_to(url, headers, own_host)
             response = route.fetch(url=url, method=method, headers=headers, post_data=body,
                                    max_redirects=0)
             location = response.headers.get("location")
