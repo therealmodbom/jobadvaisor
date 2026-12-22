@@ -117,6 +117,17 @@ The app writes your ratings, postings and scores as files. The backup button in 
 
 When you add a posting from a URL, intake also looks up the employer's size and founding year once. [docs/company-facts.md](docs/company-facts.md) describes the lookup and how to fill in a record by hand.
 
+**Cut rules.** A page can hold parts written for you as the reader, such as a box that compares your profile with the posting. A cut rule in the policy pack removes such a part from a page read from a link, before the content guard, the model or your data repository gets the text. Pasted text and PDFs are not cut. There is no editor for the rules: add `cut_rules` to `policy-pack.json` in your data repository by hand.
+
+```json
+"cut_rules": [
+  { "host": "jobs.example.com", "start": "ZZ-BOX-START", "end": "ZZ-BOX-END" },
+  { "host": "jobs.example.com", "start": "ZZ-FOOTER-START" }
+]
+```
+
+`host` covers the host itself and its subdomains. A rule cuts from the first `start` through the next `end`, both included, or to the end of the text when `end` is absent. Markers match without regard to case. A rule whose `start`, or `end` after it, is not on the page cuts nothing, so check the stored text when a site changes its wording. Several rules for one host apply in the order listed, each to what the earlier ones left. A rule without `start`, with an empty marker or with a malformed host makes the policy pack fail to load.
+
 ## Read alert mails from a mailbox
 
 The source "Postfach" in the intake view reads the job alert mails of an IMAP mailbox when you press "Postfach prüfen" and offers their postings in the same pick list as a pasted mail. Mails are only read. The app never moves, flags or deletes one, and never marks one as read. Any mailbox that accepts a password login over IMAP works. Accounts that only allow OAuth login are not supported. Every connection uses TLS (port 993) and verifies the server certificate.
@@ -218,6 +229,8 @@ Docker keeps the image of every release the server ran, and these images add up 
 Update every app instance that reads the data repository before you change an application status, run a list import that maps an entry to a status other than "offen", or confirm an import mapping with a new status. The import records each such status as a change, like a change in the status menu. An app version older than the one that added the statuses "in Arbeit", "wartet auf Antwort", "im Auswahlverfahren" and "abgelehnt" cannot load the data repository once a posting holds one of them or a recorded status change, or the import mapping names one. Its loader rejects the whole repository and names the file and the field. Rolling back to such a version first needs those postings and that mapping changed back to old statuses.
 
 Update every app instance that reads the data repository before you save a tracking host under "Anzeige hinzufügen", even an empty list. Saving writes the field `tracking_hosts` to the policy pack. An app version older than the one that added tracking hosts rejects a policy pack that holds it, so it cannot load the data repository. The same version also rejects an `unsettled-links.json` with postings under "Ohne Link" (the field `locked`).
+
+The same applies before you add `cut_rules` to the policy pack by hand, even as an empty list: update every app instance first. An app version older than the one that added cut rules rejects a policy pack that holds the field, just as an older version rejects `tracking_hosts`, so it cannot load the data repository.
 
 A changed `JOBADVAISOR_PORT` needs the same `docker compose up -d`. `docker compose restart` keeps the old port mapping.
 
