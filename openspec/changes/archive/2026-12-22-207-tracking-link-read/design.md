@@ -2,7 +2,7 @@
 
 ## Context
 
-[ADR 0025](../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) records why a run reads through the first redirect address and which refusals stay. #206 resolves a picked tracking link in the preview (`alert_mail._resolve`), cleans the first address on an unlisted host (`_destination`) and discards the raw address. This change keeps that address as the entry's login address and lets the run read through it.
+[ADR 0025](../../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) records why a run reads through the first redirect address and which refusals stay. #206 resolves a picked tracking link in the preview (`alert_mail._resolve`), cleans the first address on an unlisted host (`_destination`) and discards the raw address. This change keeps that address as the entry's login address and lets the run read through it.
 
 ## Goals / Non-Goals
 

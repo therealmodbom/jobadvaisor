@@ -2,7 +2,7 @@
 
 ## Why
 
-A posting behind a tracking link of a login-walled platform stays in „Offene Links“. The run fetches the posting's cleaned link (#206) and reaches the sign-in page. [ADR 0025](../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) holds the decision that solves this, its limits and the rejected alternatives. This proposal does not repeat them.
+A posting behind a tracking link of a login-walled platform stays in „Offene Links“. The run fetches the posting's cleaned link (#206) and reaches the sign-in page. [ADR 0025](../../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) holds the decision that solves this, its limits and the rejected alternatives. This proposal does not repeat them.
 
 ## What Changes
 
