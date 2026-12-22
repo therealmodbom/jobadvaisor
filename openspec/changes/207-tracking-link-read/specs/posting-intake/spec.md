@@ -131,6 +131,25 @@ The run SHALL follow a redirect to an address on the host of the entry's link du
 - **WHEN** the read through a login address redirects to an address with a token on a subdomain of the entry's host
 - **THEN** the run never requests that address
 
+#### Scenario: Page resource redirected to another host with a token
+- **WHEN** a resource of the page read through a login address redirects to an address with a token on another host
+- **THEN** the run never requests that address, and the read continues
+
+### Requirement: Documents of another host in a read through the login address
+The run SHALL load no frame and no popup of another host during a read through a login address. The run SHALL open a navigation of the page itself to another host without a referrer.
+
+#### Scenario: Frame or popup of another host
+- **WHEN** the page read through a login address embeds a frame or opens a popup on another host, directly or through a redirect from its own host
+- **THEN** the run never requests the document of that frame or popup on the other host
+
+#### Scenario: Frame of the entry's host
+- **WHEN** the page read through a login address embeds a frame on the host of the entry's link
+- **THEN** the run loads the frame
+
+#### Scenario: Page leaves for another host
+- **WHEN** a script of the page read through a login address navigates the page to an address on another host that the redirect rule allows
+- **THEN** the request to the other host carries no `Referer` header, and the document there reads no referrer
+
 ## MODIFIED Requirements
 
 ### Requirement: Retry, fallback and alternative source
