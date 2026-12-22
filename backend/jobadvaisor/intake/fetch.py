@@ -373,7 +373,12 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
         navigation is fetched without redirects here: a refused target is never sent, and a
         clean one ends this navigation and is opened as a new one (`hops`), routed in turn. No
         request of the page, a subresource or a redirect's target included, goes to an
-        excluded host."""
+        excluded host.
+
+        While `own_host` is set, the route aborts each request that names the page's address by
+        itself (`_names_the_page`), whatever its host. It aborts a frame or popup of another host.
+        It ends a navigation of the page itself to another host that has a `Referer` or is not a
+        GET, and opens the address again as a GET without a referrer and without a body."""
         request = route.request
         if own_host and _names_the_page(request):  # for the own host too: it can answer 307
             route.abort()
@@ -486,11 +491,13 @@ def _follow_outside(route, hosts: tuple[str, ...], own_host: str | None = None) 
     does not route a redirect's target: a hop to one of `hosts` is aborted before it is sent,
     and so is a chain longer than `MAX_REDIRECTS`. A 303, and a 301 or 302 after a POST, turn
     the next hop into a GET without body, and a hop to another origin drops the `Authorization`
-    header, as in a browser. With `own_host`, each hop to another host drops the `Referer`
-    (`_headers_to`). A failed fetch aborts the request,
-    as a failed load would, and so does a hop that `_refusal` refuses while `own_host` is set:
-    a page request carries no personal parameter to another host. The first address is not
-    checked. The page gets the last answer under the request's own address."""
+    header, as in a browser. A failed fetch aborts the request, as a failed load would. The page
+    gets the last answer under the request's own address.
+
+    With `own_host`, each hop to another host drops the `Referer` (`_headers_to`). `_refusal`
+    checks each redirect target, not the first address, so a page request carries no personal
+    parameter to another host. The function aborts a redirect of a frame or popup to another host,
+    whatever its parameters."""
     from playwright.sync_api import Error
 
     request = route.request
