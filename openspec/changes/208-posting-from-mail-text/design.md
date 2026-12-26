@@ -48,7 +48,7 @@ An entry with a login address but no usable mail text keeps the intake loop, bec
 
 - **No page:** `add_from_url` returns the stored posting as a duplicate by link with the attempts. `add_entry` answers `{state: "duplicate", duplicate_by: "url", mail_text: true, attempts}`. A gone link ends the same way.
 - **A page:** D5 replaces the text. `Duplicate` gets `completed: bool = False`, and `add_entry` answers `{state: "completed", posting_id}`.
-- **A page that cannot be stored:** an exception of the guard, the model or the write leaves the posting unchanged. The entry ends as for „No page“, with one more attempt that names only the error's type. A `failed` entry would put a stored link into „Offene Links“, where a pasted text would then be dropped as a duplicate.
+- **A page that cannot be stored:** an exception of the guard, the model or the write leaves the posting and its score unchanged. The entry ends as for „No page“, with one more attempt that names only the error's type. A `failed` entry would put a stored link into „Offene Links“, where a pasted text would then be dropped as a duplicate.
 
 `AlertRuns.read` counts `completed` as done. `_settled` drops the link's row for every state but `failed`, so it needs no change.
 
@@ -58,7 +58,9 @@ An entry with a login address but no usable mail text keeps the intake loop, bec
 
 1. It runs `_prepare` outside the locks with the page's text, the source type `url`, the links of `posting_urls`, and as supplied fields the stored values that are not "unknown", then the page's own.
 2. Under `_STORE_LOCK` and `write_gate` it reads the posting again. For a deleted posting it runs `_recheck` in the same locked section, as every other store does, and then stores a new posting or returns the duplicate. A new posting gets the company lookup. A posting whose source type is no longer `mail` stays as it is and is returned as a duplicate.
-3. It calls the new writer `replace_text(root, posting_id, updates)`. The writer deletes `scores/<id>.json` first and then writes the posting in one step. A crash between the two leaves the mail text without a score, which is a valid state.
+3. It calls the new writer `replace_text(root, posting_id, updates)`. Under `write_gate` the writer renames `scores/<id>.json` to the writer's temporary name `.<id>.json.tmp`, which the loader does not read. It then writes the posting by rename and removes the renamed score. An exception while it writes the posting renames the score back and propagates, so a failed replacement keeps the mail text and its score. A crash in between leaves the mail text without a score, which is a valid state.
+
+   Rejected: writing the posting first and deleting the score afterwards. A failed delete or a crash would leave the old score on the full text.
 
 The updates hold `text`, `source_type`, `guard` (null without a classifier), `availability`, the new links, and each of `title`, `company` and `location_raw` that is "unknown" in the file at that moment. A correction by the user therefore stays, also one made during the read. The rating, the status, the ID and `added_at` stay. The label index compares a hash of the text, so its next `sync` embeds the new text.
 
@@ -71,7 +73,9 @@ A pass scores the postings as loaded at its start and writes the scores at its e
 - `write_score` gets the required keyword `text`, the text that was judged. Required, so that a later caller cannot skip the check unnoticed. Under `write_gate` it compares it with the stored text and raises `TextChangedError` when they differ.
 - `score_one` turns this into `ScoringFailed`, so the API answers 502 `scoring failed`, and the user can repeat it.
 - `store_scores` marks the posting as `failed` and goes on. It counts only written scores in the pass record, writes no record when no score was written, and returns the changed results. A record without a score would restart the count of corrections.
-- `ContentGuard.store` passes the screened text to `write_guard` (required too), which writes nothing when the stored text differs and returns the stored posting. The pass then judges that posting's text.
+- `ContentGuard.store` passes `repository.postings[posting_id].text`, the text of the posting that was screened, to `write_guard` (required too). `write_guard` writes nothing when the stored text differs, and returns the stored posting. The caller goes on with that posting: its text, and its own screening result. A returned posting without a result counts as unscreened.
+
+Both writers compare the field `text` only, never the output of `screened_text`, which also holds the title, the company and the place. Only a replacement changes the third-party content, and it always writes `text`. A correction of the title, company or place by the user during a screening or a judgement drops no result, as today.
 
 The other writers need no such check, except the release named under „Risks“. The availability check does not cover a `mail` posting, and `write_availability` compares the value from the check's start. The rating, the status and the field corrections do not depend on the text. A delete holds `write_gate`, and D5 reads the posting again under it.
 

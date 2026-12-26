@@ -12,7 +12,7 @@ The posting format SHALL accept the source type "mail" for a posting whose text 
 - **THEN** it says that an older app version cannot load the data repository once a posting holds the source type "mail", and that every instance is updated first
 
 ### Requirement: Results of an earlier text not written
-The app SHALL store a score or a screening result only when the posting's stored text is still the text that was scored or screened. The app SHALL delete the score of a posting in the same guarded step that replaces its text, before it writes the new text.
+The app SHALL store a score or a screening result only when the posting's stored text is still the text that was scored or screened. A correction of the title, company or place SHALL NOT count as a changed text.
 
 #### Scenario: Text replaced during a pass
 - **WHEN** a pass scores a posting, and a run replaces the posting's mail text before the pass stores its scores
@@ -29,3 +29,18 @@ The app SHALL store a score or a screening result only when the posting's stored
 #### Scenario: Text replaced during a screening
 - **WHEN** a run replaces a posting's text while a pass screens the earlier text
 - **THEN** the posting keeps the screening result of the new text
+
+#### Scenario: Company corrected during a screening
+- **WHEN** the user corrects a posting's company while a pass screens the posting
+- **THEN** the app stores the screening result, and the corrected company stays
+
+### Requirement: Score of a replaced text
+The app SHALL delete a posting's score in the same guarded step that replaces its text. The app SHALL NOT store the new text together with the old score at any moment. The app SHALL keep the old text and its score when it cannot write the new text.
+
+#### Scenario: Text replaced
+- **WHEN** the app replaces the text of a scored posting
+- **THEN** the posting holds the new text and has no score
+
+#### Scenario: New text not written
+- **WHEN** the app replaces the text of a scored posting, and writing the posting fails
+- **THEN** the posting holds the old text and its score

@@ -98,7 +98,7 @@ An alert run SHALL read an entry again when its link belongs to a stored posting
 
 #### Scenario: Full text not stored
 - **WHEN** a run reads the page, and the content guard, the intake model or the write then fails
-- **THEN** the stored posting stays unchanged, the entry ends as when the read fails again, an attempt names only the error's type, and „Offene Links“ gets no row for it
+- **THEN** the stored posting and its score stay unchanged, the entry ends as when the read fails again, an attempt names only the error's type, and „Offene Links“ gets no row for it
 
 #### Scenario: Link pasted by hand
 - **WHEN** the user adds the link of such a posting as one link
