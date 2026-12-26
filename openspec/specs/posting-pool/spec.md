@@ -55,7 +55,7 @@ The pool SHALL rank postings by fit: postings the user rated positive first, the
 - **THEN** the default view no longer lists it, and the filter „geschlossen“ shows it in its rank order
 
 ### Requirement: Filters
-The pool SHALL be filterable by text in title or company and by state: "offen" (open postings that are not closed), "noch nicht bewertet" (no rating from the user), "bewertet", one state per application status other than open ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt"), "geschlossen" (closed postings with application status open or "in Arbeit"), origin ("Herkunft": imported postings of every status and availability) and "Alle" (every posting). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
+The pool SHALL be filterable by text in title or company and by state: "offen" (open postings that are not closed), "noch nicht bewertet" (no rating from the user), "bewertet", one state per application status other than open ("in Arbeit", "wartet auf Antwort", "im Auswahlverfahren", "abgelehnt", "erledigt"), "geschlossen" (closed postings with application status open or "in Arbeit"), origin ("Herkunft": imported postings of every status and availability), "nur Mailtext" (postings whose text comes from an alert mail, of every status and availability) and "Alle" (every posting). The states "noch nicht bewertet" and "bewertet" SHALL NOT list closed postings. The text filter, the state filter and the score range SHALL combine: a posting is listed only when it passes all three, except as "Changed postings keep their place" states. "Filter zurücksetzen" SHALL reset all three and SHALL leave the sort as it is.
 
 #### Scenario: Text filter
 - **WHEN** the user types a company name into the text filter
@@ -492,7 +492,7 @@ The system SHALL run one check at a time. A request to start a check while one r
 - **THEN** no second check starts, and the answer names the running one
 
 ### Requirement: What a check covers
-A check SHALL cover every posting whose application status is open or "in Arbeit" and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is.
+A check SHALL cover every posting whose application status is open or "in Arbeit" and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is, and SHALL NOT cover a posting with the source type "mail", because its link shows no posting text without the user's login.
 
 #### Scenario: Applied posting not checked
 - **WHEN** a posting has the application status "wartet auf Antwort" and the user starts a check
@@ -512,6 +512,10 @@ A check SHALL cover every posting whose application status is open or "in Arbeit
 
 #### Scenario: Pasted posting not checked
 - **WHEN** a posting was added as pasted text or a PDF and has no link
+- **THEN** the check does not cover it, and it stays never checked
+
+#### Scenario: Posting with a mail text not checked
+- **WHEN** a posting was stored from an alert mail's text, its link is on a public host that is not login-walled, and the user starts a check
 - **THEN** the check does not cover it, and it stays never checked
 
 #### Scenario: Login-walled link
@@ -684,3 +688,14 @@ After a delete the posting SHALL appear nowhere in the pool, a filter, the ranki
 #### Scenario: No longer a scoring example
 - **WHEN** a rated posting is deleted and a pass scores another posting afterwards
 - **THEN** the judge is not shown the deleted posting as an example
+
+### Requirement: Posting with a mail text named in the pool
+Each pool row SHALL say whether the posting's text comes from an alert mail. The state filter "nur Mailtext" SHALL list every such posting, whatever its application status and availability.
+
+#### Scenario: Closed and rejected postings
+- **WHEN** the pool holds three postings with a mail text, one of them set to closed by hand and one with the application status "abgelehnt", and the user picks "nur Mailtext"
+- **THEN** all three are listed, and no other posting
+
+#### Scenario: Text replaced
+- **WHEN** a run replaces the mail text of a posting with the full text
+- **THEN** "nur Mailtext" no longer lists it, and it has no score until the next scoring
