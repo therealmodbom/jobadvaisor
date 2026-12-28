@@ -18,7 +18,7 @@ None.
 
 ### Modified Capabilities
 
-- `posting-intake`: two requirements are added, one for text that comes late and one for the second try.
+- `posting-intake`: three requirements are added: text that comes late, a navigation during the wait, and the second try.
 
 ## Impact
 

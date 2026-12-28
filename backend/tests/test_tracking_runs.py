@@ -17,13 +17,15 @@ from test_api_alert_mails import client
 from test_triage_graph import POLICY_PACK, add_posting
 
 import jobadvaisor.intake.alert_runs as runs_module
-from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
+from jobadvaisor.data.models import ClosedRule, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
 from jobadvaisor.intake.alert_runs import AlertRuns
 from jobadvaisor.intake.company_facts import fetch_page
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import (
+    CLOSED_REDIRECT,
     FetchError,
+    closed_rules,
     download_plain,
     download_rendered,
     excluded,
@@ -330,7 +332,9 @@ class LoginSite(BaseHTTPRequestHandler):
     the referrer policy `server.policy`. `/sync-<x>` redirects to `/synced-<x>` of `localhost` with
     its own query. A `/doc` page sends its `document.referrer` to `localhost` as
     `/report/<referrer>`. `server.extra` holds further headers of `/page`. `/relay` answers 307 to
-    `/collect` of `localhost`. `sent` records `(host, method, path, text)` of each request, with
+    `/collect` of `localhost`. `/page` with `login=` in its query redirects to itself with a
+    session parameter, with `gone=` it answers 404 and with `slow=` after 1.5 s. `sent`
+    records `(host, method, path, text)` of each request, with
     its address, headers and body as the text."""
 
     def do_POST(self):
@@ -346,7 +350,13 @@ class LoginSite(BaseHTTPRequestHandler):
         other = f"http://localhost:{self.server.server_port}"
         if path == "/relay":
             self._send(307, location=f"{other}/collect")
+        elif path == "/page" and "login=" in self.path:
+            self._send(302, location="/page?session=MARKERQ7")
+        elif path == "/page" and "gone=" in self.path:
+            self._send(404, f"<main>{'Nicht gefunden. ' * 60}</main>")
         elif path == "/page":
+            if "slow=" in self.path:
+                time.sleep(1.5)
             self._send(200, f"<main>Stelle</main>{self.server.page}")
         elif path.startswith("/doc"):
             self._send(200, f"<script>new Image().src = '{other}/report/' + "
@@ -736,3 +746,40 @@ def test_a_login_page_that_moves_to_the_sign_in_page_ends_the_wait(login_site):
         login_text(login_site, "<script>setTimeout(() => history.pushState({}, '', '/signin'), "
                                "1500)</script>")
     assert login_site.launches == 1
+
+
+def moves(query: str) -> str:
+    """A page script that opens `/page` with `query` once, 1.2 s after the page was loaded."""
+    return ("<script>if (location.search.includes('sso')) setTimeout(() => "
+            f"location.replace('/page?{query}'), 1200)</script>")
+
+
+@pytest.mark.parametrize("query", ["slow=1", "login=1"])
+def test_a_login_page_that_opens_itself_again_during_the_wait_is_read(login_site, query):
+    """posting-intake → Scenario: Page opens itself again. The second address answers late, or
+    redirects back to the entry's link."""
+    assert login_text(login_site, late((0, "Aufgabe")) + moves(query)).count("Aufgabe") == 200
+    assert login_site.launches == 1
+
+
+def test_a_login_page_that_moves_to_a_closed_redirect_during_the_wait_is_closed(login_site):
+    """posting-intake → Scenario: Closed page during the wait."""
+    token = closed_rules.set([ClosedRule(host="127.0.0.1", redirect_marker="expired=1")])
+    try:
+        with pytest.raises(FetchError) as error:
+            login_text(login_site, moves("expired=1"))
+    finally:
+        closed_rules.reset(token)
+    assert str(error.value) == CLOSED_REDIRECT and login_site.launches == 1
+
+
+def test_a_login_page_that_moves_to_an_error_page_during_the_wait_yields_no_text(login_site):
+    with pytest.raises(FetchError, match="^HTTP 404$"):
+        login_text(login_site, late((0, "Aufgabe")) + moves("gone=1"))
+
+
+def test_a_refused_navigation_during_the_wait_leaves_the_posting_text(login_site):
+    """Chromium replaces the page with an error page; the text read before it counts."""
+    away = moves("").replace("'/page?'", f"'http://localhost:{login_site.server_port}/x?sso=Q7'")
+    assert login_text(login_site, late((0, "Aufgabe")) + away).count("Aufgabe") == 200
+    assert requests_to(login_site, "localhost") == {}

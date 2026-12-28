@@ -138,13 +138,14 @@ def read_through_login(address: str, link: str, clean: Callable[[str], str]) -> 
 def _login_try(address: str, link: str, clean: Callable[[str], str]) -> tuple[Page | None, str]:
     """One try of `read_through_login`: the page and "", or `None` and the fixed reason."""
     def text_at(at: str, html: str) -> str | None:
-        """The posting text of `html`, "" without one, or `None` when `at` is not the link."""
+        """The posting text of `html`, "" without one, or `None` when `at` is not the link or
+        the page is closed: neither gets better by waiting."""
         if normalize_url(clean(at)) != normalize_url(link):
             return None
         try:
             return page_from_html(link, html).text
-        except FetchError:
-            return ""
+        except FetchError as error:
+            return None if str(error) == CLOSED_TEXT else ""
 
     try:
         final, html = fetch.download_rendered(address, own_host=url_host(link), text_at=text_at)
