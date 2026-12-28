@@ -490,7 +490,7 @@ def download_rendered(url: str, *, own_host: str | None = None,
                     if hops and not refused:
                         target = hops[0]
                         continue
-                    if statuses and statuses[-1] >= 400:
+                    if statuses and statuses[-1] not in (200, 204, 205):  # 204, 205: no new page
                         raise FetchError(f"HTTP {statuses[-1]}")
                     final_url, html = page
                     break

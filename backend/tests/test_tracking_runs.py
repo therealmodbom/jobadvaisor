@@ -333,8 +333,8 @@ class LoginSite(BaseHTTPRequestHandler):
     its own query. A `/doc` page sends its `document.referrer` to `localhost` as
     `/report/<referrer>`. `server.extra` holds further headers of `/page`. `/relay` answers 307 to
     `/collect` of `localhost`. `/page` with `login=` in its query redirects to itself with a
-    session parameter, with `drop=` it gives no answer, with `gone=` a 404 and with `slow=`
-    after 1.5 s. `sent`
+    session parameter, with `drop=` it gives no answer, with `gone=<status>` that status and
+    with `slow=` after 1.5 s. `sent`
     records `(host, method, path, text)` of each request, with
     its address, headers and body as the text."""
 
@@ -356,7 +356,8 @@ class LoginSite(BaseHTTPRequestHandler):
         elif path == "/page" and "drop=" in self.path:
             self.close_connection = True  # no answer
         elif path == "/page" and "gone=" in self.path:
-            self._send(404, f"<main>{'Nicht gefunden. ' * 60}</main>")
+            self._send(int(self.path.split("gone=")[1]),
+                       f"<main>{'Nicht gefunden. ' * 60}</main>")
         elif path == "/page":
             if "slow=" in self.path:
                 time.sleep(1.5)
@@ -776,9 +777,11 @@ def test_a_login_page_that_moves_to_a_closed_redirect_during_the_wait_is_closed(
     assert str(error.value) == CLOSED_REDIRECT and login_site.launches == 1
 
 
-def test_a_login_page_that_moves_to_an_error_page_during_the_wait_yields_no_text(login_site):
-    with pytest.raises(FetchError, match="^HTTP 404$"):
-        login_text(login_site, late((0, "Aufgabe")) + moves("gone=1"))
+@pytest.mark.parametrize("status", [404, 201])
+def test_a_login_page_that_moves_to_an_error_page_during_the_wait_yields_no_text(
+        login_site, status):
+    with pytest.raises(FetchError, match=f"^HTTP {status}$"):
+        login_text(login_site, late((0, "Aufgabe")) + moves(f"gone={status}"))
 
 
 def test_a_navigation_that_fails_during_the_wait_leads_to_a_second_try(login_site):
