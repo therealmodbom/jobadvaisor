@@ -3,6 +3,7 @@ schema.org `JobPosting` JSON-LD, and Playwright Chromium for script-rendered pag
 
 import json
 import re
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -50,6 +51,10 @@ MIN_PAGE_TEXT = 600  # characters; less is a teaser, a portal entry, a cookie wa
 USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0 Safari/537.36")
 TIMEOUT_SECONDS = 20
+# A login read (`_late_content`): the longest wait for text after the network is idle, and how
+# long the text must stay the same.
+LATE_TEXT_SECONDS = 15
+STEADY_TEXT_SECONDS = 2
 SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg", "head", "nav", "header",
                 "footer", "label", "button", "select", "option", "textarea"}
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
@@ -317,7 +322,8 @@ def _download_plain(url: str, http: httpx.Client, retry: bool) -> "Download":
     raise AssertionError("unreachable")
 
 
-def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, str]:
+def download_rendered(url: str, *, own_host: str | None = None,
+                      text_at: Callable[[str, str], str | None] | None = None) -> tuple[str, str]:
     """The address after redirects and the HTML of `url` rendered in headless Chromium until
     the network is idle. A main-frame navigation that matches a closed rule's redirect marker
     is aborted before it is sent (`FetchError(CLOSED_REDIRECT)`), whatever the link. While
@@ -339,6 +345,12 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
     and a navigation whose request fails is `FetchError("browser failed")`,
     because Playwright's own message names the address.
 
+    With `text_at`, the page is read once its posting text is there and no longer grows
+    (`_late_content`), not as soon as the network is idle. A redirect of the page during that wait
+    is opened like one before it, and a refused navigation or an HTTP error then counts as above,
+    but a refusal other than a closed page or a failed request leaves the posting text that was
+    already there.
+
     Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
     as in the plain fetch. A `browser failed: <message>` can name `url`."""
     require_http(url)
@@ -347,7 +359,7 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
     _wait_for_host(url)
     from playwright.sync_api import Error, sync_playwright
 
-    refused, hops = [], []
+    refused, hops, statuses = [], [], []
     start, rules = guarded_link.get(), closed_rules.get()  # read here: the route callback
     # does not run in this context, so it would see the defaults
     hosts = excluded_hosts.get()
@@ -421,6 +433,7 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
             return
         location = response.headers.get("location")
         if not (300 <= response.status < 400 and location):
+            statuses.append(response.status)
             route.fulfill(response=response)
             return
         target = urljoin(request.url, location)
@@ -447,7 +460,7 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
                 if hosts:
                     tab.context.route_web_socket(lambda address: excluded(address, hosts),
                                                  lambda socket: None)
-                target = url
+                target, deadline = url, None
                 for _ in range(MAX_REDIRECTS + 1):
                     hops.clear()
                     try:
@@ -457,21 +470,74 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
                         if refused:
                             raise FetchError(refused[0]) from None
                         raise
-                    if not hops:
+                    if hops:
+                        target = hops[0]
+                        continue
+                    if refused:
+                        raise FetchError(refused[0])
+                    if response is not None and response.status != 200:  # like the plain fetch
+                        raise FetchError(f"HTTP {response.status}")
+                    if not text_at:
+                        html, final_url = tab.content(), tab.url
                         break
-                    target = hops[0]
+                    deadline = deadline or time.monotonic() + LATE_TEXT_SECONDS
+                    page = _late_content(tab, text_at, deadline, lambda: bool(hops or refused))
+                    for reason in (CLOSED_REDIRECT, "browser failed"):  # whatever was read before
+                        if reason in refused:
+                            raise FetchError(reason)
+                    if page is None and refused:
+                        raise FetchError(refused[0])
+                    if hops and not refused:
+                        target = hops[0]
+                        continue
+                    if statuses and statuses[-1] not in (200, 204, 205):  # 204, 205: no new page
+                        raise FetchError(f"HTTP {statuses[-1]}")
+                    final_url, html = page
+                    break
                 else:
                     raise FetchError("too many redirects")
-                if refused:
-                    raise FetchError(refused[0])
-                if response is not None and response.status != 200:  # like the plain fetch
-                    raise FetchError(f"HTTP {response.status}")
-                html, final_url = tab.content(), tab.url
             finally:
                 browser.close()
     except Error as error:
         raise FetchError(f"browser failed: {str(error).splitlines()[0]}") from None
     return final_url, html
+
+
+def _late_content(tab, text_at: Callable[[str, str], str | None], deadline: float,
+                  moved: Callable[[], bool]) -> tuple[str, str] | None:
+    """The address and the HTML of `tab` once its text has at least `MIN_PAGE_TEXT` characters and
+    has not changed for `STEADY_TEXT_SECONDS`: a page can compute for seconds without a request
+    before it shows its text, so an idle network does not mean a finished page. `text_at(address,
+    html)` gives that text, or `None` when the page needs no further wait. At the `deadline`
+    (`time.monotonic`) the page is returned as it is. A page that is just navigating has no
+    content and is asked again. When the route callback redirected or refused a navigation
+    (`moved`), the page is lost: the last one with enough text is returned, or `None`."""
+    from playwright.sync_api import Error
+
+    seen = last = None
+    steady_since = time.monotonic()
+    while True:
+        try:
+            # the HTML first: an address read before it could belong to the page before
+            html = tab.content()
+            page = tab.url, html
+            text = text_at(*page)
+        except Error:
+            if time.monotonic() >= deadline:
+                raise
+            page, text = None, ""
+        if moved():
+            return seen
+        now = time.monotonic()
+        if text != last:
+            last, steady_since = text, now
+        if text and len(text) >= MIN_PAGE_TEXT:
+            seen = page
+            if now - steady_since >= STEADY_TEXT_SECONDS:
+                return page
+        if page and (text is None or now >= deadline):
+            return page
+        tab.wait_for_timeout(500)
 
 
 def _names_the_page(request) -> bool:

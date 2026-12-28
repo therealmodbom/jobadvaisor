@@ -17,19 +17,22 @@ from test_api_alert_mails import client
 from test_triage_graph import POLICY_PACK, add_posting
 
 import jobadvaisor.intake.alert_runs as runs_module
-from jobadvaisor.data.models import UnsettledLink, UnsettledLinks
+from jobadvaisor.data.models import ClosedRule, UnsettledLink, UnsettledLinks
 from jobadvaisor.data.writer import read_unsettled_links, update_unsettled_links
 from jobadvaisor.intake.alert_runs import AlertRuns
 from jobadvaisor.intake.company_facts import fetch_page
 from jobadvaisor.intake.duplicates import normalize_url
 from jobadvaisor.intake.fetch import (
+    CLOSED_REDIRECT,
     FetchError,
+    closed_rules,
     download_plain,
     download_rendered,
     excluded,
     excluded_hosts,
     route_action,
 )
+from jobadvaisor.intake.ladder import read_through_login
 from jobadvaisor.tools.guard import ContentGuard
 
 LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
@@ -329,7 +332,10 @@ class LoginSite(BaseHTTPRequestHandler):
     the referrer policy `server.policy`. `/sync-<x>` redirects to `/synced-<x>` of `localhost` with
     its own query. A `/doc` page sends its `document.referrer` to `localhost` as
     `/report/<referrer>`. `server.extra` holds further headers of `/page`. `/relay` answers 307 to
-    `/collect` of `localhost`. `sent` records `(host, method, path, text)` of each request, with
+    `/collect` of `localhost`. `/page` with `login=` in its query redirects to itself with a
+    session parameter, with `drop=` it gives no answer, with `gone=<status>` that status and
+    with `slow=` after 1.5 s. `sent`
+    records `(host, method, path, text)` of each request, with
     its address, headers and body as the text."""
 
     def do_POST(self):
@@ -345,7 +351,16 @@ class LoginSite(BaseHTTPRequestHandler):
         other = f"http://localhost:{self.server.server_port}"
         if path == "/relay":
             self._send(307, location=f"{other}/collect")
+        elif path == "/page" and "login=" in self.path:
+            self._send(302, location="/page?session=MARKERQ7")
+        elif path == "/page" and "drop=" in self.path:
+            self.close_connection = True  # no answer
+        elif path == "/page" and "gone=" in self.path:
+            self._send(int(self.path.split("gone=")[1]),
+                       f"<main>{'Nicht gefunden. ' * 60}</main>")
         elif path == "/page":
+            if "slow=" in self.path:
+                time.sleep(1.5)
             self._send(200, f"<main>Stelle</main>{self.server.page}")
         elif path.startswith("/doc"):
             self._send(200, f"<script>new Image().src = '{other}/report/' + "
@@ -692,3 +707,93 @@ def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monk
     runs = runs_module.AlertRuns(runs_module.Intake(root, None, None))
     finished(runs, runs.start([runs_module.RunEntry(JOB, "Job")], source="paste"))
     assert excluded == [("trk.example.com",)] and excluded_hosts.get() == ()
+
+
+def late(*parts: tuple[int, str]) -> str:
+    """A page script that adds each `(milliseconds, word)` as 200 words after that time, without
+    a request, so the network is idle long before the text is there."""
+    return "<script>" + "".join(
+        f"setTimeout(() => document.querySelector('main').append(' {word}'.repeat(200)), {after});"
+        for after, word in parts) + "</script>"
+
+
+def login_text(server, page: str) -> str:
+    """The posting text that a read through a login address takes from `/page` with `page`."""
+    server.page = page
+    return read_through_login(f"{server.base}/page?sso=MARKERQ7", f"{server.base}/page",
+                              lambda url: url.split("?")[0]).text
+
+
+def test_a_login_read_waits_for_text_that_comes_after_the_network_is_idle(login_site):
+    """posting-intake → Scenario: Text after the network is idle."""
+    assert login_text(login_site, late((1500, "Aufgabe"))).count("Aufgabe") == 200
+    assert login_site.launches == 1
+
+
+def test_a_login_read_takes_the_text_once_it_no_longer_grows(login_site):
+    """posting-intake → Scenario: Text that comes in parts."""
+    text = login_text(login_site, late((1000, "Aufgabe"), (2200, "Profil")))
+    assert (text.count("Aufgabe"), text.count("Profil")) == (200, 200)
+
+
+def test_a_login_page_that_stays_empty_is_opened_twice(login_site, monkeypatch):
+    """posting-intake → Scenario: Page stays empty."""
+    monkeypatch.setattr("jobadvaisor.intake.fetch.LATE_TEXT_SECONDS", 1)
+    with pytest.raises(FetchError, match="^no posting text$"):
+        login_text(login_site, "")
+    assert login_site.launches == 2
+
+
+def test_a_login_page_that_moves_to_the_sign_in_page_ends_the_wait(login_site):
+    """The page is empty at the posting's address first and shows the sign-in page later."""
+    with pytest.raises(FetchError, match="^login link ended elsewhere$"):
+        login_text(login_site, "<script>setTimeout(() => history.pushState({}, '', '/signin'), "
+                               "1500)</script>")
+    assert login_site.launches == 1
+
+
+def moves(query: str) -> str:
+    """A page script that opens `/page` with `query` once, 1.2 s after the page was loaded."""
+    return ("<script>if (location.search.includes('sso')) setTimeout(() => "
+            f"location.replace('/page?{query}'), 1200)</script>")
+
+
+@pytest.mark.parametrize("query", ["slow=1", "login=1"])
+def test_a_login_page_that_opens_itself_again_during_the_wait_is_read(login_site, query):
+    """posting-intake → Scenario: Page opens itself again. The second address answers late, or
+    redirects back to the entry's link."""
+    assert login_text(login_site, late((0, "Aufgabe")) + moves(query)).count("Aufgabe") == 200
+    assert login_site.launches == 1
+
+
+def test_a_login_page_that_moves_to_a_closed_redirect_during_the_wait_is_closed(login_site):
+    """posting-intake → Scenario: Closed page during the wait."""
+    token = closed_rules.set([ClosedRule(host="127.0.0.1", redirect_marker="expired=1")])
+    try:
+        with pytest.raises(FetchError) as error:
+            login_text(login_site, moves("expired=1"))
+    finally:
+        closed_rules.reset(token)
+    assert str(error.value) == CLOSED_REDIRECT and login_site.launches == 1
+
+
+@pytest.mark.parametrize("status", [404, 201])
+def test_a_login_page_that_moves_to_an_error_page_during_the_wait_yields_no_text(
+        login_site, status):
+    with pytest.raises(FetchError, match=f"^HTTP {status}$"):
+        login_text(login_site, late((0, "Aufgabe")) + moves(f"gone={status}"))
+
+
+def test_a_navigation_that_fails_during_the_wait_leads_to_a_second_try(login_site):
+    """posting-intake → Scenario: Browser fails during the wait. The text before it can be
+    incomplete, so it does not count."""
+    with pytest.raises(FetchError, match="^browser failed$"):
+        login_text(login_site, late((0, "Aufgabe")) + moves("drop=1"))
+    assert login_site.launches == 2
+
+
+def test_a_refused_navigation_during_the_wait_leaves_the_posting_text(login_site):
+    """Chromium replaces the page with an error page; the text read before it counts."""
+    away = moves("").replace("'/page?'", f"'http://localhost:{login_site.server_port}/x?sso=Q7'")
+    assert login_text(login_site, late((0, "Aufgabe")) + away).count("Aufgabe") == 200
+    assert requests_to(login_site, "localhost") == {}
