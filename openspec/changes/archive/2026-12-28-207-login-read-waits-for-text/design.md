@@ -21,7 +21,7 @@
 `read_through_login` makes one more try after `no posting text` and `browser failed`. Each try starts a browser of its own. The other outcomes (another address, a closed page, a refused redirect, an HTTP status) are clear answers, and a second try would not change them.
 
 - The attempts list holds one attempt for the read, with the outcome of the last try.
-- The login address stays inside `read_through_login`. [ADR 0025](../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) names the second login that the platform can register.
+- The login address stays inside `read_through_login`. [ADR 0025](../../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md) names the second login that the platform can register.
 - Rejected: `page.reload()`. It keeps the browser whose connections or scripts failed.
 
 ## Risks
