@@ -1,15 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Posting with a mail text named in the pool
-Each pool row SHALL say whether the posting's text comes from an alert mail. The state filter "nur Mailtext" SHALL list every such posting, whatever its application status and availability.
+Each pool row SHALL say whether the posting's text comes from an alert mail. The state filter "nur Mailtext" SHALL list every such posting with any application status and any availability.
 
 #### Scenario: Closed and rejected postings
 - **WHEN** the pool holds three postings with a mail text, one of them set to closed by hand and one with the application status "abgelehnt", and the user picks "nur Mailtext"
-- **THEN** all three are listed, and no other posting
+- **THEN** the pool lists these three postings and no other
 
 #### Scenario: Text replaced
 - **WHEN** a run replaces the mail text of a posting with the full text
-- **THEN** "nur Mailtext" no longer lists it, and it has no score until the next scoring
+- **THEN** "nur Mailtext" no longer lists the posting, and the posting has no score until the next scoring
 
 ## MODIFIED Requirements
 
@@ -37,7 +37,7 @@ The pool SHALL be filterable by text in title or company and by state: "offen" (
 - **THEN** only the posting with the status "im Auswahlverfahren" is listed
 
 ### Requirement: What a check covers
-A check SHALL cover every posting whose application status is open or "in Arbeit" and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is, and SHALL NOT cover a posting with the source type "mail", because its link shows no posting text without the user's login.
+A check SHALL cover every posting whose application status is open or "in Arbeit" and that has at least one stored link on a public host that is not login-walled, whatever its availability and whoever set it. It SHALL leave every other posting as it is. It SHALL NOT cover a posting with the source type "mail", because the posting's page requires the user's login.
 
 #### Scenario: Applied posting not checked
 - **WHEN** a posting has the application status "wartet auf Antwort" and the user starts a check
@@ -61,7 +61,7 @@ A check SHALL cover every posting whose application status is open or "in Arbeit
 
 #### Scenario: Posting with a mail text not checked
 - **WHEN** a posting was stored from an alert mail's text, its link is on a public host that is not login-walled, and the user starts a check
-- **THEN** the check does not cover it, and it stays never checked
+- **THEN** the check does not cover the posting, and the pool still shows it as never checked
 
 #### Scenario: Login-walled link
 - **WHEN** a posting's only link is on a login-walled host

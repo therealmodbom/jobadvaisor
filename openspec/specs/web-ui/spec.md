@@ -1684,7 +1684,7 @@ The UI SHALL mark a posting whose text comes from an alert mail with „Nur Mail
 - **THEN** its row shows „Nur Mailtext“
 
 ### Requirement: Mail text on the posting page
-The page of a posting with a mail text SHALL head the text with „Text aus der Mail“ instead of „Anzeigentext“. A note there SHALL say that the posting's page could not be read, and that the app tries again and replaces the text when the posting comes in a later mail. The page SHALL keep the link to the original ad. Below a score, the page SHALL say that the score is based only on the short text from the mail.
+The page of a posting with a mail text SHALL head the text with „Text aus der Mail“ instead of „Anzeigentext“. The page SHALL show a note that the app could not read the posting's page. The note SHALL say that the app tries again and replaces the text when a later mail lists the posting. The page SHALL keep the link to the original ad. The page SHALL say below a score that the score is based only on the short text from the mail.
 
 #### Scenario: Scored posting with a mail text
 - **WHEN** the user opens the page of a scored posting with a mail text
@@ -1695,7 +1695,7 @@ The page of a posting with a mail text SHALL head the text with „Text aus der 
 - **THEN** the page does not show the sentence about the score
 
 ### Requirement: Stored mail text in the pick list
-The view SHALL let the user select an entry whose posting is stored with a mail text when the app holds a login address for it and the link is neither ambiguous nor settled by hand, and SHALL preselect it. Its row SHALL show „Nur Mailtext“, link the stored posting and say that the app tries once more to read the full text. The head of a pasted mail's pick list SHALL then name postings without a full text among the selected ones. Without a held login address the entry SHALL show as already stored and SHALL NOT be selectable.
+The view SHALL preselect an entry whose posting is stored with a mail text, and SHALL let the user change the selection. The view SHALL do so only when the app holds a login address for the entry and its link is neither ambiguous nor settled by hand. The entry's row SHALL show „Nur Mailtext“, link the stored posting and say that the app tries once more to read the full text. The head of a pasted mail's pick list SHALL then say that postings without a full text are selected too. The view SHALL show such an entry as already stored and not selectable when the app holds no login address for it.
 
 #### Scenario: Posting comes back
 - **WHEN** a mail lists a posting that is stored with a mail text, and the preview holds a login address for it
@@ -1710,7 +1710,7 @@ The view SHALL let the user select an entry whose posting is stored with a mail 
 - **THEN** the first mail's row is selectable, and the second mail's row is locked and names the first mail
 
 ### Requirement: Run row of a mail text
-A run row SHALL say what happened to an entry with a mail text. An entry stored from the mail text SHALL show „Hinzugefügt“, „Nur Mailtext“ and that the page could not be read. An entry whose text was replaced SHALL show „Voller Text ergänzt“, that the old score is deleted and that the rating stays. An entry that was read again without success SHALL show „Schon gespeichert“, „Nur Mailtext“ and that the text from the mail stays. Each row SHALL link the posting's page.
+A run row SHALL say what happened to an entry with a mail text. The row of an entry stored from the mail text SHALL show „Hinzugefügt“ and „Nur Mailtext“, and SHALL say that the app could not read the page. The row of an entry with a replaced text SHALL show „Voller Text ergänzt“, and SHALL say that the app deleted the old score and kept the rating. The row of an entry that the run read again without success SHALL show „Schon gespeichert“ and „Nur Mailtext“, and SHALL say that the app keeps the text from the mail. Each row SHALL link the posting's page.
 
 #### Scenario: Stored from the mail text
 - **WHEN** a run stores an entry from its mail text

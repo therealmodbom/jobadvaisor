@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Mail text of an entry
-The mail text of an entry is the lines of the mail that describe its posting. The intake model SHALL name these lines by number for each posting it picks. The app SHALL copy the named lines unchanged and in mail order from its own masked copy of the mail, the one the model reads. The mail text SHALL hold no text that the model writes. The model SHALL leave out lines that only address the user, only claim a fit with the user's profile, or belong to the sender's navigation or footer.
+The mail text of an entry consists of the lines of the mail that describe its posting. The intake model SHALL name the numbers of these lines for each posting it picks. The app SHALL copy the named lines unchanged and in mail order from the masked copy of the mail that the model reads. The app SHALL NOT put text that the model writes into the mail text. The model SHALL leave out lines that only address the user, only claim a fit with the user's profile, or belong to the sender's navigation or footer.
 
 #### Scenario: Two cards in one mail
 - **WHEN** a mail lists two postings, each with a company, a place and a salary line below its title, and the model names the lines of each card
@@ -31,7 +31,7 @@ The app SHALL drop a line number that the mail does not hold, and a line that th
 - **THEN** the entry has no mail text
 
 ### Requirement: Mail text held beside the login address
-The preview SHALL hand over an entry's mail text together with its login address, and only for an entry that has a login address. The app SHALL hold the mail text as long as the login address and drop both together. A mailbox check SHALL hold the longest mail text when several of its mails list one link with a login address.
+The preview SHALL hand over an entry's mail text together with its login address. The preview SHALL hand over no mail text for an entry without a login address. The app SHALL hold the mail text as long as the login address and drop both together. A mailbox check SHALL hold the longest mail text when several of its mails list one link with a login address.
 
 #### Scenario: Short digest after a longer mail
 - **WHEN** a check reads a mail with a long mail text for a link and then a later mail with a shorter one for the same link
@@ -42,14 +42,14 @@ The preview SHALL hand over an entry's mail text together with its login address
 - **THEN** the app holds no mail text for the link, and the retry reads the link as before
 
 ### Requirement: Mail text kept from other outputs
-The app SHALL store an entry's mail text only as the text of a posting. The app SHALL pass the text to the content guard and the intake model like any posting text, also to the trace store when tracing is configured. The app SHALL NOT put it into a preview answer, a check's state, a run's state, an attempt, a log record, an error, the record of how each mail was read or the list of unsettled links.
+The app SHALL store an entry's mail text only as the text of a posting. The app SHALL pass the text to the content guard and the intake model like any posting text. The app SHALL pass it to the trace store only when tracing is configured. The app SHALL NOT put it into a preview answer, a check's state, a run's state, an attempt, a log record, an error, the record of how each mail was read or the list of unsettled links.
 
 #### Scenario: Preview and run
-- **WHEN** a mail with a marker sentence in an entry's mail text is previewed and its run fails to store the entry
+- **WHEN** a mail with a marker sentence in an entry's mail text is previewed, and the run cannot store the entry
 - **THEN** no API answer, log record, preview record or row of „Offene Links“ holds the marker sentence
 
 ### Requirement: Posting stored from the mail text
-An alert run SHALL store an entry from its mail text when the read through the login address and the fetch ladder both yield no posting text. The run SHALL do this before the intake loop, so it starts no model-driven search for the entry. The posting SHALL have the source type "mail", the entry's cleaned link as its only link and the entry's title. The run SHALL screen the text and fill the missing fields as for any posting. The run SHALL report the entry as stored, marked as stored from the mail text, with its attempts.
+An alert run SHALL store an entry from its mail text when the read through the login address and the fetch ladder both yield no posting text. The run SHALL NOT start the intake loop for such an entry. The run SHALL give the posting the source type "mail", the entry's cleaned link as its only link and the entry's title. The run SHALL screen the text and fill the missing fields as for any posting. The run SHALL report the entry as stored from the mail text, with its attempts.
 
 #### Scenario: Page behind a login
 - **WHEN** the read through the login address ends on a sign-in page, the entry's host is login-walled, and the entry has a mail text
@@ -57,22 +57,22 @@ An alert run SHALL store an entry from its mail text when the read through the l
 
 #### Scenario: No usable mail text
 - **WHEN** both reads yield no posting text and the entry has a login address but no mail text
-- **THEN** the run goes on with the intake loop as for an entry without a login address
+- **THEN** the run starts the intake loop, as for an entry without a login address
 
 #### Scenario: Link leaves the list
-- **WHEN** a link in „Offene Links“ comes back in a new mail, and the run stores it from the mail text
-- **THEN** the link is no longer in „Offene Links“
+- **WHEN** a new mail lists a link that is in „Offene Links“, and the run stores the entry from the mail text
+- **THEN** the app removes the link from „Offene Links“
 
 ### Requirement: Failures that do not lead to the mail text
-An alert run SHALL NOT use the mail text for an entry whose link is gone or whose gone answer is disputed. Such an entry SHALL go on to the intake loop and end as without a mail text. An entry SHALL end as failed when the content guard, the intake model or the write fails while the run stores it.
+An alert run SHALL NOT use the mail text for an entry whose link is gone or whose gone answer is disputed. The run SHALL start the intake loop for such an entry and report the same outcome as for an entry without a mail text. The run SHALL report an entry as failed when the content guard, the intake model or the write fails while the run stores the mail text.
 
 #### Scenario: Closed link with a mail text
 - **WHEN** the entry's link answers HTTP 404, no attempt disputes it, and no other source holds the posting
-- **THEN** the entry ends closed, and nothing is stored
+- **THEN** the run reports the entry as closed and stores nothing
 
 #### Scenario: Model failure while storing
 - **WHEN** the intake model fails while it fills the fields of a mail text
-- **THEN** the entry ends failed with only the error's type as its reason, and nothing is stored
+- **THEN** the run reports the entry as failed with only the error's type as its reason, and stores nothing
 
 #### Scenario: Error that quotes the text
 - **WHEN** the intake model's answer cannot be parsed, and the error's message quotes a line of the mail text
@@ -83,29 +83,29 @@ The app SHALL look for a stored duplicate of a mail text by the entry's link onl
 
 #### Scenario: Two postings with equal mail texts
 - **WHEN** a run stores two entries with different links whose mail texts are equal
-- **THEN** both are stored as postings of their own
+- **THEN** the run stores both as separate postings
 
 ### Requirement: Posting with a mail text read again
-An alert run SHALL read an entry again when its link belongs to a stored posting with the source type "mail" and the run holds a login address for the entry. The run SHALL use the read through the login address and the fetch ladder, and SHALL start no intake loop. Without a held login address the entry SHALL end as a duplicate by link and nothing SHALL be fetched. A hand-settled link SHALL stay unfetched. No other way of adding a link SHALL read such a posting again.
+An alert run SHALL read an entry again when its link belongs to a stored posting with the source type "mail" and the run holds a login address for the entry. The run SHALL use the read through the login address and the fetch ladder, and SHALL NOT start the intake loop. The run SHALL fetch nothing and report a duplicate by link when it holds no login address for the entry. The run SHALL NOT fetch a hand-settled link. The app SHALL NOT read such a posting again when the user adds its link in any other way.
 
 #### Scenario: Read fails again
 - **WHEN** a run reads such an entry again and gets no posting text
-- **THEN** the stored posting stays unchanged, the entry ends as a duplicate by link, marked as still holding the mail text, with its attempts, and „Offene Links“ gets no row for it
+- **THEN** the app keeps the stored posting unchanged and adds no row to „Offene Links“, and the run reports a duplicate by link that still holds the mail text, with its attempts
 
 #### Scenario: Link gone
 - **WHEN** a run reads such an entry again and the link answers HTTP 404
-- **THEN** the stored posting stays unchanged, and the entry ends as when the read fails again
+- **THEN** the app keeps the stored posting unchanged, and the run reports the same outcome as in „Read fails again“
 
 #### Scenario: Full text not stored
 - **WHEN** a run reads the page, and the content guard, the intake model or the write then fails
-- **THEN** the stored posting and its score stay unchanged, the entry ends as when the read fails again, an attempt names only the error's type, and „Offene Links“ gets no row for it
+- **THEN** the app keeps the stored posting and its score unchanged and adds no row to „Offene Links“, and the run reports the same outcome as in „Read fails again“ with one more attempt that names only the error's type
 
 #### Scenario: Link pasted by hand
 - **WHEN** the user adds the link of such a posting as one link
-- **THEN** nothing is fetched, and the answer names the stored posting
+- **THEN** the app fetches nothing, and its answer names the stored posting
 
 ### Requirement: Mail text replaced by the full text
-The app SHALL replace the text of a stored posting with the source type "mail" with the page's text, and set the source type "url", when a run reads the posting's page. The app SHALL delete the posting's score. The run SHALL report the entry as completed, and the entry SHALL count as done.
+The app SHALL replace the mail text of a stored posting with the page's text when a run reads the posting's page. The app SHALL then set the source type "url" and delete the posting's score. The run SHALL report the entry as completed and count it as done.
 
 #### Scenario: Full text in a later mail
 - **WHEN** a posting stored from a mail text is rated and scored, and a later mail's login address leads to its page
@@ -117,21 +117,21 @@ The app SHALL replace the text of a stored posting with the source type "mail" w
 
 #### Scenario: Deleted and added again during the read
 - **WHEN** the user deletes the posting and adds its link again while the run reads its page
-- **THEN** the run stores no second posting, and the entry ends as a duplicate by link
+- **THEN** the run stores no second posting and reports a duplicate by link
 
 ### Requirement: Fields of a posting with a replaced text
-The app SHALL screen the full text that replaces a mail text, and the result SHALL replace the earlier one together with a release by the user. The app SHALL fill the title, company and place only where the stored value is "unknown". The app SHALL set the availability as for a posting read from a link. The posting's rating, application status, date and ID SHALL stay.
+The app SHALL screen the full text that replaces a mail text. The app SHALL replace the earlier screening result with the new one and drop an earlier release by the user. The app SHALL fill the title, company and place only where the stored value is "unknown". The app SHALL set the availability as for a posting read from a link. The app SHALL keep the posting's rating, application status, date and ID.
 
 #### Scenario: Corrected company
 - **WHEN** the user corrected the company of such a posting and its place is "unknown", and a run replaces its text
-- **THEN** the corrected company stays, and the place is filled from the page
+- **THEN** the app keeps the corrected company and fills the place from the page
 
 #### Scenario: Flagged full text
 - **WHEN** the content guard flags the new text
-- **THEN** the posting holds the new text and is flagged, also when the user had released the mail text
+- **THEN** the app stores the new text and flags the posting, also when the user had released the mail text
 
 ### Requirement: Eval of the mail lines
-The alert mail eval SHALL measure, for each model, the share of the expected lines that the model names and the share of the named lines that are expected. It SHALL compare the lines per posting, and SHALL count every line that the model names, also one that the app drops. Its fixtures SHALL be fictional and SHALL cover cards in a digest, a single card and a text notification that mixes facts with sentences about the user.
+The alert mail eval SHALL measure, for each model, the share of the expected lines that the model names and the share of the named lines that are expected. The eval SHALL compare the lines per posting. The eval SHALL count every line that the model names, also one that the app drops. The eval SHALL use fictional fixtures that cover cards in a digest, a single card and a text notification that mixes facts with sentences about the user.
 
 #### Scenario: Footer line named
 - **WHEN** a model names the four expected lines of a posting and one footer line
@@ -139,7 +139,7 @@ The alert mail eval SHALL measure, for each model, the share of the expected lin
 
 #### Scenario: Line of another card
 - **WHEN** a model names a line of the first card for the second card too
-- **THEN** the line counts as a wrong line of the second card
+- **THEN** the eval counts the line as a wrong line of the second card
 
 #### Scenario: No line named
 - **WHEN** a model names no line for a posting that has expected lines
