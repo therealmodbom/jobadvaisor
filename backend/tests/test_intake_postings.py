@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
@@ -305,8 +306,9 @@ CUT_RULES = [{"host": "example.com", "start": "Dein Profil passt", "end": "Ende 
 
 class LoginIntake:
     """An intake over `root` whose browser is `answer`: what a read through the login address
-    gives, `(final address, HTML)` or an exception. `reads` records `(address, own_host)` of each
-    browser read, `plain` the links the ladder's plain fetch got, which answers `plain_outcome`."""
+    gives, `(final address, HTML)` or an exception, or a list of these, one per read. `reads`
+    records `(address, own_host)` of each browser read, `plain` the links the ladder's plain fetch
+    got, which answers `plain_outcome`."""
 
     def __init__(self, root, monkeypatch, answer, plain_outcome="no posting text", **pack):
         write_json(root / "policy-pack.json", POLICY_PACK | pack)
@@ -317,13 +319,14 @@ class LoginIntake:
                              ContentGuard(self.classifier, self.classifier.thresholds),
                              loop_model=self.loop)
 
-        def rendered(url, *, own_host=None):
+        def rendered(url, *, own_host=None, text_at=None):
             self.reads.append((url, own_host))
             if own_host is None:
                 raise FetchError("no posting text")
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
+            given = answer.pop(0) if isinstance(answer, list) else answer
+            if isinstance(given, Exception):
+                raise given
+            return given
 
         def plain(url):
             self.plain.append(url)
@@ -439,6 +442,24 @@ def test_the_outcome_of_a_login_read_never_names_the_address(root, monkeypatch, 
     with pytest.raises(FetchError) as error:
         ladder_module.read_through_login(ADDRESS, LINK, clean_link)
     assert error.value.__context__ is None and error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("first", [(FINAL, "<main></main>"), FetchError("browser failed: gone")])
+def test_a_login_read_without_text_is_tried_a_second_time(root, monkeypatch, first):
+    """posting-intake → Scenario: Second try succeeds. The attempts name the read once."""
+    made = LoginIntake(root, monkeypatch, [first, (FINAL, PAGE)])
+    assert made.add()[3] == [{"step": "login", "url": LINK, "outcome": "ok"}]
+    assert made.reads == [LOGIN_READ] * 2 and made.plain == []
+
+
+@pytest.mark.parametrize("outcome", [
+    CLOSED_REDIRECT, "HTTP 404", "redirect with personal parameters"])
+def test_a_login_read_with_a_clear_answer_is_not_tried_again(root, monkeypatch, outcome):
+    """posting-intake → Scenario: No second try after a clear answer."""
+    made = LoginIntake(root, monkeypatch, [FetchError(outcome)])
+    with pytest.raises(FetchError, match=re.escape(outcome)):
+        ladder_module.read_through_login(ADDRESS, LINK, clean_link)
+    assert made.reads == [LOGIN_READ]
 
 
 def test_the_repr_of_a_login_read_hides_the_address():

@@ -30,6 +30,7 @@ from jobadvaisor.intake.fetch import (
     excluded_hosts,
     route_action,
 )
+from jobadvaisor.intake.ladder import read_through_login
 from jobadvaisor.tools.guard import ContentGuard
 
 LISTED = "https://trk.example.com/ls/click?upn=MARKER-RUN"
@@ -692,3 +693,46 @@ def test_a_run_excludes_its_tracking_hosts_from_the_fetches(tmp_path, root, monk
     runs = runs_module.AlertRuns(runs_module.Intake(root, None, None))
     finished(runs, runs.start([runs_module.RunEntry(JOB, "Job")], source="paste"))
     assert excluded == [("trk.example.com",)] and excluded_hosts.get() == ()
+
+
+def late(*parts: tuple[int, str]) -> str:
+    """A page script that adds each `(milliseconds, word)` as 200 words after that time, without
+    a request, so the network is idle long before the text is there."""
+    return "<script>" + "".join(
+        f"setTimeout(() => document.querySelector('main').append(' {word}'.repeat(200)), {after});"
+        for after, word in parts) + "</script>"
+
+
+def login_text(server, page: str) -> str:
+    """The posting text that a read through a login address takes from `/page` with `page`."""
+    server.page = page
+    return read_through_login(f"{server.base}/page?sso=MARKERQ7", f"{server.base}/page",
+                              lambda url: url.split("?")[0]).text
+
+
+def test_a_login_read_waits_for_text_that_comes_after_the_network_is_idle(login_site):
+    """posting-intake → Scenario: Text after the network is idle."""
+    assert login_text(login_site, late((1500, "Aufgabe"))).count("Aufgabe") == 200
+    assert login_site.launches == 1
+
+
+def test_a_login_read_takes_the_text_once_it_no_longer_grows(login_site):
+    """posting-intake → Scenario: Text that comes in parts."""
+    text = login_text(login_site, late((1000, "Aufgabe"), (2200, "Profil")))
+    assert (text.count("Aufgabe"), text.count("Profil")) == (200, 200)
+
+
+def test_a_login_page_that_stays_empty_is_opened_twice(login_site, monkeypatch):
+    """posting-intake → Scenario: Page stays empty."""
+    monkeypatch.setattr("jobadvaisor.intake.fetch.LATE_TEXT_SECONDS", 1)
+    with pytest.raises(FetchError, match="^no posting text$"):
+        login_text(login_site, "")
+    assert login_site.launches == 2
+
+
+def test_a_login_page_that_moves_to_the_sign_in_page_ends_the_wait(login_site):
+    """The page is empty at the posting's address first and shows the sign-in page later."""
+    with pytest.raises(FetchError, match="^login link ended elsewhere$"):
+        login_text(login_site, "<script>setTimeout(() => history.pushState({}, '', '/signin'), "
+                               "1500)</script>")
+    assert login_site.launches == 1

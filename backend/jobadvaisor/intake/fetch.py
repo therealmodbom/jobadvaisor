@@ -3,6 +3,7 @@ schema.org `JobPosting` JSON-LD, and Playwright Chromium for script-rendered pag
 
 import json
 import re
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -50,6 +51,10 @@ MIN_PAGE_TEXT = 600  # characters; less is a teaser, a portal entry, a cookie wa
 USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/140.0 Safari/537.36")
 TIMEOUT_SECONDS = 20
+# A login read (`_late_content`): the longest wait for text after the network is idle, and how
+# long the text must stay the same.
+LATE_TEXT_SECONDS = 15
+STEADY_TEXT_SECONDS = 2
 SKIPPED_TAGS = {"script", "style", "noscript", "template", "svg", "head", "nav", "header",
                 "footer", "label", "button", "select", "option", "textarea"}
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
@@ -317,7 +322,8 @@ def _download_plain(url: str, http: httpx.Client, retry: bool) -> "Download":
     raise AssertionError("unreachable")
 
 
-def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, str]:
+def download_rendered(url: str, *, own_host: str | None = None,
+                      text_at: Callable[[str, str], str | None] | None = None) -> tuple[str, str]:
     """The address after redirects and the HTML of `url` rendered in headless Chromium until
     the network is idle. A main-frame navigation that matches a closed rule's redirect marker
     is aborted before it is sent (`FetchError(CLOSED_REDIRECT)`), whatever the link. While
@@ -338,6 +344,9 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
     aborted, and a page that leaves for another host is reopened there. No service worker starts,
     and a navigation whose request fails is `FetchError("browser failed")`,
     because Playwright's own message names the address.
+
+    With `text_at`, the page is read once its posting text is there and no longer grows
+    (`_late_content`), not as soon as the network is idle.
 
     Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
     as in the plain fetch. A `browser failed: <message>` can name `url`."""
@@ -466,12 +475,35 @@ def download_rendered(url: str, *, own_host: str | None = None) -> tuple[str, st
                     raise FetchError(refused[0])
                 if response is not None and response.status != 200:  # like the plain fetch
                     raise FetchError(f"HTTP {response.status}")
-                html, final_url = tab.content(), tab.url
+                if text_at:
+                    final_url, html = _late_content(tab, text_at)
+                else:
+                    html, final_url = tab.content(), tab.url
             finally:
                 browser.close()
     except Error as error:
         raise FetchError(f"browser failed: {str(error).splitlines()[0]}") from None
     return final_url, html
+
+
+def _late_content(tab, text_at: Callable[[str, str], str | None]) -> tuple[str, str]:
+    """The address and the HTML of `tab` once its text has at least `MIN_PAGE_TEXT` characters and
+    has not changed for `STEADY_TEXT_SECONDS`: a page can compute for seconds without a request
+    before it shows its text, so an idle network does not mean a finished page. `text_at(address,
+    html)` gives that text, or `None` when the page is not the wanted one, which ends the wait.
+    After `LATE_TEXT_SECONDS` the page is returned as it is."""
+    began = steady_since = time.monotonic()
+    last = None
+    while True:
+        address, html = tab.url, tab.content()
+        text, now = text_at(address, html), time.monotonic()
+        if text != last:
+            last, steady_since = text, now
+        steady = now - steady_since >= STEADY_TEXT_SECONDS
+        if (text is None or (steady and len(text) >= MIN_PAGE_TEXT)
+                or now - began >= LATE_TEXT_SECONDS):
+            return address, html
+        tab.wait_for_timeout(500)
 
 
 def _names_the_page(request) -> bool:

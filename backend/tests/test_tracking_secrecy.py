@@ -336,7 +336,8 @@ def test_a_read_through_a_login_address_leaves_no_trace_of_the_chain(
               *classifier.texts, *reprs)
 
     asked = [(url, browser) for url, _, browser in internet.requests]
-    assert asked.count((LOGIN, True)) == asked.count((SESSION, True)) == 1  # the chain was real
+    tries = 2 if failure else 1  # a read whose browser fails is tried once more
+    assert asked.count((LOGIN, True)) == asked.count((SESSION, True)) == tries
     assert not any(MARKER in url for url, browser in asked
                    if not browser and "trk.example.com" not in url)  # no plain request held it
     assert [url for url, _ in asked if "trk.example.com" in url] == [
