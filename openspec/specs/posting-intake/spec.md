@@ -1372,6 +1372,10 @@ The run SHALL follow a navigation of the page during the wait for late text by t
 - **WHEN** the page read through a login address navigates during the wait to an address that a closed rule's redirect marker matches
 - **THEN** the run does not request that address, and the attempt reports a closed page
 
+#### Scenario: Browser fails during the wait
+- **WHEN** a navigation of the page read through a login address fails during the wait, after the page showed posting text
+- **THEN** the run does not take that text and makes the second try
+
 ### Requirement: Second try of the read through the login address
 The run SHALL try a read through a login address a second time, in a new browser, when the first try yields no posting text or the browser fails. The run SHALL make no second try after any other outcome. The run SHALL record both tries as one attempt with the outcome of the last try.
 

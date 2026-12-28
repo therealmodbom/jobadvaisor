@@ -348,7 +348,8 @@ def download_rendered(url: str, *, own_host: str | None = None,
     With `text_at`, the page is read once its posting text is there and no longer grows
     (`_late_content`), not as soon as the network is idle. A redirect of the page during that wait
     is opened like one before it, and a refused navigation or an HTTP error then counts as above,
-    but a refusal other than a closed page leaves the posting text that was already there.
+    but a refusal other than a closed page or a failed request leaves the posting text that was
+    already there.
 
     Raises `FetchError` naming the failure; a main-frame answer other than 200 is `HTTP <status>`,
     as in the plain fetch. A `browser failed: <message>` can name `url`."""
@@ -481,8 +482,9 @@ def download_rendered(url: str, *, own_host: str | None = None,
                         break
                     deadline = deadline or time.monotonic() + LATE_TEXT_SECONDS
                     page = _late_content(tab, text_at, deadline, lambda: bool(hops or refused))
-                    if CLOSED_REDIRECT in refused:
-                        raise FetchError(CLOSED_REDIRECT)
+                    for reason in (CLOSED_REDIRECT, "browser failed"):  # whatever was read before
+                        if reason in refused:
+                            raise FetchError(reason)
                     if page is None and refused:
                         raise FetchError(refused[0])
                     if hops and not refused:
