@@ -40,6 +40,7 @@ class Attempt:
 GONE_OUTCOMES = {"HTTP 404", "HTTP 410", CLOSED_REDIRECT, CLOSED_TEXT}
 CLOSED_OUTCOMES = (CLOSED_REDIRECT, CLOSED_TEXT)  # a closed page: no further step is tried
 LOGIN_ELSEWHERE = "login link ended elsewhere"
+LOGIN_RETRIED = ("no posting text", "browser failed")  # a second try can end otherwise
 
 
 def disputed(outcome: str) -> bool:
@@ -121,19 +122,41 @@ def read_through_login(address: str, link: str, clean: Callable[[str], str]) -> 
     """The posting behind `link`, read in a browser of its own through `address`, its login
     address (ADR 0025). The page counts only when its final address, cleaned with `clean`, is
     `link` (`normalize_url`), and it is read as the page of `link`, so the `Page` never holds the
-    address. Raises `FetchError` with a fixed text and without the original error, because a
+    address. The read waits for text that comes late (`fetch.download_rendered`, `text_at`), and a
+    try that ends as one of `LOGIN_RETRIED` is made once more, in a new browser. Raises
+    `FetchError` for the last try, with a fixed text and without the original error, because a
     browser's message can name the address: `LOGIN_ELSEWHERE`, `browser failed`, `fetch failed:
     <type name>` for an unexpected error, or the fetch's own reason."""
+    page, reason = _login_try(address, link, clean)
+    if reason in LOGIN_RETRIED:
+        page, reason = _login_try(address, link, clean)
+    if page is None:
+        raise FetchError(reason)
+    return page
+
+
+def _login_try(address: str, link: str, clean: Callable[[str], str]) -> tuple[Page | None, str]:
+    """One try of `read_through_login`: the page and "", or `None` and the fixed reason."""
+    def text_at(at: str, html: str) -> str | None:
+        """The posting text of `html`, "" without one, or `None` when `at` is not the link or
+        the page is closed: neither gets better by waiting."""
+        if normalize_url(clean(at)) != normalize_url(link):
+            return None
+        try:
+            return page_from_html(link, html).text
+        except FetchError as error:
+            return None if str(error) == CLOSED_TEXT else ""
+
     try:
-        final, html = fetch.download_rendered(address, own_host=url_host(link))
+        final, html = fetch.download_rendered(address, own_host=url_host(link), text_at=text_at)
         if normalize_url(clean(final)) != normalize_url(link):
-            raise FetchError(LOGIN_ELSEWHERE)
-        return page_from_html(link, html)
+            return None, LOGIN_ELSEWHERE
+        return page_from_html(link, html), ""
     except FetchError as error:
         reason = "browser failed" if str(error).startswith("browser failed") else str(error)
     except Exception as error:
         reason = f"fetch failed: {type(error).__name__}"
-    raise FetchError(reason)  # outside the `except`, so it carries no reference to the original
+    return None, reason
 
 
 def fetch_posting(url: str, walled_hosts: list[str], *,
