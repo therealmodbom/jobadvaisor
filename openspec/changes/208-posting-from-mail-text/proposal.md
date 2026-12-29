@@ -11,7 +11,8 @@ A tracking link in an alert mail can lead to a page that requires a login. The r
 - The UI marks such a posting with „Nur Mailtext“. The pool gets a filter with the same name.
 - An alert run reads the page of such a posting again when a later mail lists the posting with a new tracking link. The app finds the stored posting by its cleaned link, which is the same in both mails. The source type "mail" tells the app that the stored text comes from a mail. The app replaces this text only when the run reads a posting text from the page. The source type then changes to "url", so the app does not replace the text a second time.
 - **User action with a side effect:** the user adds such an entry again, and the app deletes the posting's score when it replaces the mail text. The app keeps the rating. The run row states both after the run.
-- An alert run saves a paid search. Today the run lets the model search the web for the posting when it cannot read the posting's page. The run now stores the mail text instead and skips this search. The run still searches in two cases:
+- An alert run saves a paid search. Today the run lets the model search the web for the posting when it cannot read the posting's page. The run now stores the mail text instead and skips this search. The run still searches for a new posting in three cases:
+  - The app has no usable mail text for the entry. Examples are an entry without a login address, a mail that states only the title, and a text of more than 3,000 characters.
   - The page says that the posting is closed or no longer exists.
   - One attempt reports that the page does not exist, and another attempt fails for a different reason, such as a server error.
 
