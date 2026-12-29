@@ -15,7 +15,7 @@ An alert run stores the posting from the mail's text when it cannot read the pag
 3. **Later mail, no new text.** The page is not readable or gone, or the app cannot store its text. The app keeps the posting, its text and its score, does not set it to closed, and says so in the row.
 4. **Closed posting.** The page of a new entry says that the posting is closed, or the attempts disagree about it. The run searches the web, as today, and does not store the mail text.
 5. **No usable mail text.** The mail states only the title, or the lines exceed 3,000 characters. The run searches the web for the posting, as today.
-6. **Error while storing.** The content guard or the model fails. The run reports the entry as not read, and the link stays in „Offene Links“. A retry from there has no mail text.
+6. **Error while storing.** The content guard or the model fails. The run reports the entry as not read with the error's type, and the link stays in „Offene Links“. A retry from there has no mail text.
 7. **Link added by hand.** The user pastes the link of such a posting. The app only names the stored posting.
 8. **Scoring during a replacement.** A run replaces the text while the app scores the old one. The app discards that score and reports it as failed. The user or the next pass scores again.
 
@@ -27,7 +27,7 @@ An alert run stores the posting from the mail's text when it cannot read the pag
 
 ### Stored data, privacy and cost
 
-- **Replacement:** the app also replaces the screening result, drops the user's release of a flagged posting and can flag it again. It fills title, company and place only where they are unknown. It keeps status, date and corrections. The posting then loses the mark, and the availability check covers it. The app stores a new posting when the user deletes the old one during the read.
+- **Replacement:** the app also replaces the screening result, drops the user's release of a flagged posting and can flag it again. It fills title, company and place only where they are unknown. It keeps status, date and corrections. It sets the availability from the page, also over a value that the user set. The posting then loses the mark, and the availability check covers it under the usual rules for status and link. The user can delete the posting during the read. The app then stores the page as a new posting, or reports a duplicate when the user has already added the link again.
 - **Memory:** the app holds the mail text beside the login address and drops both together. It keeps the longest text when several mails of a check list the posting.
 - **Recipients:** the content guard, the intake model and the scoring model get the stored text like any posting text, and the trace store gets it when tracing is on. No log and no list of links holds it. The text can hold a sentence about the user when that sentence also states a fact.
 - **Cost:** the run skips the paid web search when it stores the mail text. The model's answer per mail gets longer.
@@ -39,7 +39,7 @@ An alert run stores the posting from the mail's text when it cannot read the pag
 - **The model names line numbers, and the app copies the lines** ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)), so the model cannot change a fact. Rejected: a text that the model writes, and a fixed rule around the link.
 - **Only a run with a new login address reads the page again**, because other reads mostly reach the sign-in page. Rejected: a read for every added link.
 - **The app deletes the score at the replacement**, because the score describes the old text. Rejected: keeping it until the next scoring.
-- **The app stores a text of any length beyond the title**, because a short card can state company and salary. Rejected: a minimum length.
+- **The app sets no minimum length for a text that holds more than the title**, because a short card can state company and salary. Rejected: a minimum length. The maximum is 3,000 characters.
 - **The availability check leaves these postings out** („nicht geprüft“), because a sign-in page would count as available. Rejected: checking the link.
 - **The app compares these postings by link only**, because short texts are too similar. Rejected: the usual text comparison.
 - **The eval requires 0.9 as the mean over five kinds of mail**, for the lines found and for the lines correct. Rejected: invented mails, because they show only layouts that the author imagines.
@@ -50,6 +50,7 @@ An alert run stores the posting from the mail's text when it cannot read the pag
 - The model can assign a wrong line to a posting. The eval figures hold for one job board only.
 - A temporary error, such as HTTP 429, also leads to the mail text. Only a later mail leads to another try.
 - A run can replace a flagged text while the user has it open. The user then releases a text that they have not read.
+- A crash of the app during a replacement can delete the score although the mail text stays. The user or the next pass scores again.
 - A personal value that the anonymization misses stays public after the push.
 
 ## Non-goals
