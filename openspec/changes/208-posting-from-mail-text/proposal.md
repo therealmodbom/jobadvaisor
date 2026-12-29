@@ -9,9 +9,11 @@ A tracking link in an alert mail can lead to a page that requires a login. The r
 - The intake model names the lines of the mail that describe a posting, by number, for each posting it picks. The app copies these lines from its own copy of the mail ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)).
 - An alert run stores a posting from this mail text when neither the login address nor the cleaned link returns a posting text. The posting has the new source type "mail".
 - The UI marks such a posting with „Nur Mailtext“. The pool gets a filter with the same name.
-- An alert run reads the page of such a posting again when a later mail lists the posting with a new tracking link. The app then replaces the mail text with the full text.
+- An alert run reads the page of such a posting again when a later mail lists the posting with a new tracking link. The app finds the stored posting by its cleaned link, which is the same in both mails. The source type "mail" tells the app that the stored text comes from a mail. The app replaces this text only when the run reads a posting text from the page. The source type then changes to "url", so the app does not replace the text a second time.
 - **User action with a side effect:** the user adds such an entry again, and the app deletes the posting's score when it replaces the mail text. The app keeps the rating. The run row states both after the run.
-- An alert run does not start the intake loop for an entry with a mail text. It still starts the loop when the entry's link is gone or when an attempt disputes that the link is gone.
+- An alert run saves a paid search. Today the run lets the model search the web for the posting when it cannot read the posting's page. The run now stores the mail text instead and skips this search. The run still searches in two cases:
+  - The page says that the posting is closed or no longer exists.
+  - One attempt reports that the page does not exist, and another attempt fails for a different reason, such as a server error.
 
 ## Capabilities
 
@@ -23,7 +25,7 @@ None.
 
 - `posting-intake`: the app takes the mail text from the mail, stores it, reads the page of such a posting again and replaces the text.
 - `data-repository`: the format accepts the source type "mail". The app does not store a score or a screening result that belongs to an earlier text.
-- `posting-pool`: the pool names and filters postings with a mail text. The availability check does not cover them.
+- `posting-pool`: the pool names and filters postings with a mail text. The availability check does not cover them, because their page requires a login. The job board answers the check with a sign-in page and HTTP 200, and the check would report a closed posting as available.
 - `web-ui`: the UI shows the mark, the posting page, the pick list, the run rows and both filters.
 
 ## Non-goals
