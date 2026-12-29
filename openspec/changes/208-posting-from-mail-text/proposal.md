@@ -2,24 +2,61 @@
 
 ## Why
 
-A tracking link in an alert mail can lead to a page that requires a login. The run reads such a page through the entry's login address ([ADR 0025](../../../docs/decisions/0025-a-run-reads-through-the-first-redirect-address-of-a-tracking-link.md)). This read fails when the job board no longer accepts the address. The run then reads the cleaned link and gets only a sign-in page. The app lists the link in „Offene Links“ and stores no posting. The user cannot rate or score the posting, although the mail states its title, company, place and other facts.
+An alert mail's link can lead to a page behind a login. The run then opens the page through the mail's login address. This fails when the job board no longer accepts the address. The app then stores no posting, although the mail states title, company, place and other facts.
 
 ## What Changes
 
-- The intake model names the lines of the mail that describe a posting, by number, for each posting it picks. The app copies these lines from its own copy of the mail ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)).
-- An alert run stores a posting from this mail text when neither the login address nor the cleaned link returns a posting text. The posting has the new source type "mail".
-- The UI marks such a posting with „Nur Mailtext“. The pool gets a filter with the same name.
-- The app can replace the mail text with the full text later. The user starts this with a new mail. The app has no background job, and it does not search for mails on its own:
-  1. The user presses „Postfach prüfen“ or pastes a mail. The app reads the new mails and lists their postings.
-  2. The app compares the cleaned link of each listed posting with the stored postings. The cleaned link of a posting is the same in every mail. The source type "mail" tells the app that a stored posting holds only the mail text.
-  3. The pick list shows such a posting as selected and says that the app tries again to read the full text. This needs a new login address from the mail. The user can deselect the posting.
-  4. The user starts the run. The run reads the page through the new login address.
-  5. The app replaces the mail text only when the run reads a posting text from the page. The source type then changes to "url", so the app does not replace the text a second time. The posting stays unchanged when the run reads no posting text, and the next mail gives a new chance.
-- **User action with a side effect:** the user adds such an entry again, and the app deletes the posting's score when it replaces the mail text. The app keeps the rating. The run row states both after the run.
-- An alert run saves a paid search. Today the run lets the model search the web for the posting when it cannot read the posting's page. The run now stores the mail text instead and skips this search. The run still searches for a new posting in three cases:
-  - The app has no usable mail text for the entry. Examples are an entry without a login address, a mail that states only the title, and a text of more than 3,000 characters.
-  - The page says that the posting is closed or no longer exists.
-  - One attempt reports that the page does not exist, and another attempt fails for a different reason, such as a server error.
+An alert run stores the posting from the mail's text when it cannot read the page. The app marks the posting with „Nur Mailtext“ and replaces the text when a later mail makes the page readable.
+
+### Examples
+
+1. **Page not readable.** The user adds an entry, and the run gets only the sign-in page. The app stores the lines of the mail that describe the posting. The run row shows „Hinzugefügt“, „Nur Mailtext“ and the attempts. The link leaves „Offene Links“.
+2. **Later mail, page readable.** The user presses „Postfach prüfen“ or pastes a mail. The app finds a stored posting with the same cleaned link and the source type "mail", and preselects its row. The user starts the run. The app **replaces the mail text, deletes the score and keeps the rating**. The row shows „Voller Text ergänzt“. The app has no background job for this.
+3. **Later mail, no new text.** The page is not readable or gone, or the app cannot store its text. The app keeps the posting, its text and its score, does not set it to closed, and says so in the row.
+4. **Closed posting.** The page of a new entry says that the posting is closed, or the attempts disagree about it. The run searches the web, as today, and does not store the mail text.
+5. **No usable mail text.** The mail states only the title, or the lines exceed 3,000 characters. The run searches the web for the posting, as today.
+6. **Error while storing.** The content guard or the model fails. The run reports the entry as not read, and the link stays in „Offene Links“. A retry from there has no mail text.
+7. **Link added by hand.** The user pastes the link of such a posting. The app only names the stored posting.
+8. **Scoring during a replacement.** A run replaces the text while the app scores the old one. The app discards that score and reports it as failed. The user or the next pass scores again.
+
+### What the user sees
+
+- „Nur Mailtext“ appears on the posting page, in the pool, in the pick list and in the run. The pool filter „Nur Mailtext“ lists these postings with any status and availability. The run gets the filter „ergänzt“.
+- The posting page heads the text with „Text aus der Mail“, explains it, links the original ad and says that a score is based only on the short text.
+- The pick list preselects such a posting only when the new mail supplies a login address. The list locks the entry otherwise. It also locks an ambiguous link, a link settled by hand and the same posting in a second mail of the check.
+
+### Stored data, privacy and cost
+
+- **Replacement:** the app also replaces the screening result, drops the user's release of a flagged posting and can flag it again. It fills title, company and place only where they are unknown. It keeps status, date and corrections. The posting then loses the mark, and the availability check covers it. The app stores a new posting when the user deletes the old one during the read.
+- **Memory:** the app holds the mail text beside the login address and drops both together. It keeps the longest text when several mails of a check list the posting.
+- **Recipients:** the content guard, the intake model and the scoring model get the stored text like any posting text, and the trace store gets it when tracing is on. No log and no list of links holds it. The text can hold a sentence about the user when that sentence also states a fact.
+- **Cost:** the run skips the paid web search when it stores the mail text. The model's answer per mail gets longer.
+- **Update:** an older app version cannot load the data once it holds such a posting. The user updates every instance first.
+- **Public test data:** the eval uses twelve anonymized real mails of one job board. The user reads them before the first push. Each of the two paid eval runs needs a separate yes.
+
+## Decisions
+
+- **The model names line numbers, and the app copies the lines** ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)), so the model cannot change a fact. Rejected: a text that the model writes, and a fixed rule around the link.
+- **Only a run with a new login address reads the page again**, because other reads mostly reach the sign-in page. Rejected: a read for every added link.
+- **The app deletes the score at the replacement**, because the score describes the old text. Rejected: keeping it until the next scoring.
+- **The app stores a text of any length beyond the title**, because a short card can state company and salary. Rejected: a minimum length.
+- **The availability check leaves these postings out** („nicht geprüft“), because a sign-in page would count as available. Rejected: checking the link.
+- **The app compares these postings by link only**, because short texts are too similar. Rejected: the usual text comparison.
+- **The eval requires 0.9 as the mean over five kinds of mail**, for the lines found and for the lines correct. Rejected: invented mails, because they show only layouts that the author imagines.
+
+## Accepted risks
+
+- The pool can list a posting twice when the app also stored it from another source.
+- The model can assign a wrong line to a posting. The eval figures hold for one job board only.
+- A temporary error, such as HTTP 429, also leads to the mail text. Only a later mail leads to another try.
+- A run can replace a flagged text while the user has it open. The user then releases a text that they have not read.
+- A personal value that the anonymization misses stays public after the push.
+
+## Non-goals
+
+- Replacing or correcting a stored text by hand (#217), reading without a new mail (#183), and keeping the user's login session (#214).
+- A mail text for an entry without a login address.
+- A different scoring of short texts.
 
 ## Capabilities
 
@@ -29,25 +66,11 @@ None.
 
 ### Modified Capabilities
 
-- `posting-intake`: the app takes the mail text from the mail, stores it, reads the page of such a posting again and replaces the text.
-- `data-repository`: the format accepts the source type "mail". The app does not store a score or a screening result that belongs to an earlier text.
-- `posting-pool`: the pool names and filters postings with a mail text. The availability check does not cover them, because their page requires a login. The job board answers the check with a sign-in page and HTTP 200, and the check would report a closed posting as available.
-- `web-ui`: the UI shows the mark, the posting page, the pick list, the run rows and both filters.
-
-## Non-goals
-
-- The user cannot replace a mail text by pasting the full text, and cannot correct a stored text (#217).
-- The app does not read a posting with a mail text again without a new mail, neither from a link that the user adds by hand nor on a schedule (#183).
-- The app does not keep a session of the user's own login (#214).
-- The app takes no mail text for an entry without a login address, such as an entry of a mail that a fixed rule reads.
-- The app does not set a stored posting to closed when the read for the full text finds that the link is gone.
-- The app does not score short texts differently. The judge gets the mail text like any posting text.
-- This change does not repair the read through the login address.
+- `posting-intake`: mail text, second read, replacement and eval.
+- `data-repository`: source type "mail", no result of an earlier text.
+- `posting-pool`: row field, filter and availability check.
+- `web-ui`: mark, posting page, pick list, run rows and filters.
 
 ## Impact
 
-- Backend: `intake/alert_mail.py`, `alert_runs.py`, `mailbox_checks.py`, `postings.py`, `availability.py`, `pool.py`, `triage/graph.py`, `tools/guard.py`, `data/models.py`, `data/writer.py`, `data/fill_company_facts.py`, `evals/alert_mail.py` and the generated posting schema.
-- Frontend: `api.ts`, `lib/alert.ts`, `lib/alert-run.ts`, `components/alert-pick.tsx`, `alert-run.tsx`, `posting.tsx`, `views/PostingPage.tsx`, `PoolView.tsx`, `AlertMailView.tsx`.
-- API: the preview, the run state and the pool row get new fields. The run state gets the new value `completed`. The change removes no field.
-- Data: an older app version cannot load a data repository that holds a posting with the source type "mail".
-- Eval: the finder's prompt and answer change, so the alert mail eval gets new metrics and fixtures.
+Backend: intake, scoring, screening and data modules. Frontend: add, pool and posting views. API: new fields and the run state `completed`.

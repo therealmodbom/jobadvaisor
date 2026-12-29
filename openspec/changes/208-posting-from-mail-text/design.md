@@ -21,7 +21,7 @@ Non-goals: the [proposal](proposal.md) lists them.
 
 **View.** `model_view` splits each text block into sentences with the pattern `(?<=[.!?])\s+(?=[A-ZÄÖÜ])`. It writes every line as `L<n> <text>`. It writes a link as one line, `L<n> [text](#N host/path)`. It returns the masked text of each line, the view and the numbered links. The pattern also splits after some abbreviations, such as „& Co.“. The app joins the two parts again when the model names both. The eval measures how often the model names only one. `MAX_MODEL_TEXT` keeps its value, and the line numbers count towards it.
 
-**Answer.** `_Pick` gets the field `lines: list[int]`. The instructions ask for the lines that state facts about the posting: title, company, place, salary, tasks, skills and contract. The instructions exclude lines that only address the reader or claim a fit, and the sender's navigation and footer.
+**Answer.** `_Pick` gets the field `lines: list[int]`. The instructions ask for the lines that state facts about the posting: title, company, place, salary, work model, tasks, skills, contract and benefits. The instructions exclude lines that only address the reader or claim a fit, and the sender's navigation and footer.
 
 **Copy.** `_model_path` builds one text per group. A group holds all picks with the same cleaned link. The text consists of the valid lines that the group's picks name, in mail order. `_model_path` joins sentences of one block with a space and blocks with a line break. It drops these numbers:
 
@@ -33,6 +33,8 @@ Non-goals: the [proposal](proposal.md) lists them.
 - The group is ambiguous.
 - The text is longer than `MAX_MAIL_TEXT` = 3,000 characters.
 - The lines hold only the title (`title_key`).
+
+Rejected: a minimum length, because a short card can state company, place and salary.
 
 **Entry.** `Entry` gets two fields with `repr=False`. `mail_text` holds the usable text or an empty string. `named_lines` holds the text of every line that the model named for the entry, including the dropped ones. It holds an empty string for a number that the view does not hold. Only the eval reads `named_lines`.
 
@@ -52,7 +54,7 @@ Rejected: a separate store for the mail text. It would need the same locks and t
 
 **Store.** `add_from_url` stores `Submission(mail_text, "mail", [url], {"title": title})` through `add_submission`. It calls `look_up` for the company, as for a link. `_prepare` screens the text, fills the missing fields and sets no availability.
 
-**Duplicates.** `add_submission` and `_recheck` pass no text to `duplicate_of` for a `mail` submission. They do not use `allow_text_duplicate`, because that flag also limits the link comparison to `stored_with` and detaches links.
+**Duplicates.** `add_submission` and `_recheck` pass no text to `duplicate_of` for a `mail` submission. They do not use `allow_text_duplicate`, because that flag also limits the link comparison to `stored_with` and detaches links. Rejected: the usual comparison by text, because the short texts of two different postings can be nearly equal.
 
 **Answer.** `add_entry` returns `{state: "stored", posting_id, mail_text: true, attempts}`. It reports the entry as `failed` when the guard, the model or the write raises. The reason is always `type(error).__name__` in this case. Today `add_entry` returns the message of a `ValueError`. A parser's message quotes the model's answer, and that answer can hold lines of the mail.
 
@@ -98,6 +100,8 @@ Rejected: a second read on every path. The read mostly returns the sign-in page 
 3. It removes the renamed score.
 
 `replace_text` renames the score back and raises the error again when writing the posting raises. The posting then keeps the mail text and its score. A process crash between these steps leaves the mail text without a score, which is a valid state.
+
+Rejected: keeping the old score until the next scoring, because the user would read it as a score of the full text.
 
 Rejected: writing the posting first and deleting the score afterwards. A crash or a failed delete would leave the old score on the full text.
 
@@ -156,16 +160,39 @@ The finder is the only LLM-backed behavior that changes. The eval `alert_mail` m
 - `lines_found`: the share of the expected lines that the model named.
 - `lines_correct`: the share of the named lines that are expected.
 
-The eval finds the expected lines of a posting by the posting's link and compares them with `named_lines`. A line that the app drops therefore still counts as wrong. The eval compares lines by their text. It gives a posting 0 in both metrics when the model names no line for it. It leaves a case without expected lines (held, empty, ambiguous) out of both averages. A case can list `optional` lines, such as a sentence that mixes a fact with a statement about the user. The eval counts them in neither metric.
+The eval finds the expected lines of a posting by the posting's link and compares them with `named_lines`. A line that the app drops therefore still counts as wrong. The eval compares lines by their text and counts equal lines of one posting once. It gives a posting 0 in both metrics when the model does not pick it or names no line for it. A mail can list `optional` lines, such as a sentence that mixes a fact with a statement about the user. The eval counts them in neither metric.
 
-**Data.** The model-read fixtures in `fixtures/intake/alert-mails/` get the expected lines per posting. The change adds four fictional fixtures:
+A mail's figure is the mean over its postings. A kind's figure is the mean over its mails. The report holds both metrics per kind and their mean over the kinds, so a kind with many postings or mails does not decide the result. The eval leaves a mail without expected lines out of both metrics.
 
-- a digest of cards whose last card is followed by a footer with a company address
-- a single card
-- a text notification that mixes facts with sentences about the reader
-- a notification that states the facts after its only link
+**Data.** The change adds twelve anonymized real mails of one job board to `fixtures/intake/alert-mails/`. The board routes every link through a tracking host. Each fixture is an `.html` file with the HTML part of the mail only, without the mail's headers.
 
-**Bar.** `lines_found` and `lines_correct` reach 0.9 on average with the configured intake model. `postings_found` and `links_correct` are not lower than before the prompt change, measured with the same model on the same existing fixtures.
+| Kind | Mails | What the kind tests |
+|---|---|---|
+| `digest` | 2 | several cards with skills; one mail has a label above each card, and a footer with a company address follows the last card |
+| `compact` | 2 | several cards without skills; one mail puts place, salary and work model into one line |
+| `single` | 2 | one card; one mail adds a list of benefits, the other a closing sentence about the company |
+| `assessment` | 2 | one card and a generated text that compares the posting with the user's profile, partly after the last link |
+| `notification` | 2 | sentences that mix facts with statements about the user, and one link |
+| `none` | 2 | no posting; one mail lists the user's own job preferences, which look like a posting |
+
+The mails of the kind `none` count only in `postings_found` and `links_correct`.
+
+The rules of the change [`2026-11-16-alert-mail-intake`](../archive/2026-11-16-alert-mail-intake/design.md) apply to the anonymization. The author keeps the markup and the sentence patterns. The author replaces these values with invented ones:
+
+- the name of the job board, its hosts, its address, its register numbers and the names of its staff
+- the user's name, preferences, skills and work history, and every sentence that states one of them
+- employers, titles, places, salaries, skills and dates of the postings
+- IDs and tokens, in links, image addresses and attributes
+
+The cards of one mail get different values, so a line of another card never equals an expected line. The original mails, the mapping and the deny-list stay outside the repository. The author checks each fixture against the deny-list. The user reads the anonymized mails and their expected lines locally before the first push, because a pushed file stays public.
+
+**Links.** All links of these mails have the same host and path and differ only in their token. The `.json` of such a mail is an object with `kind`, `postings` and `redirects`, the redirect target of each token. The older forms, a list and `{"held": true}`, stay valid. `find_postings` gets the optional argument `transport`. The eval passes the fixtures' tracking host as `tracking_hosts` and a transport that answers from `redirects`. The finder then gives each posting its own link, and the eval sends no request.
+
+**Existing fixtures.** The model-read fixtures get no expected lines. They come from other senders, and their lines would enter a mean that describes one sender. They measure `postings_found` and `links_correct` as before.
+
+**Limit.** The line figures hold for this one sender. They say nothing about the mails of other senders. A mail of a new sender becomes a new case later.
+
+**Bar.** The means of `lines_found` and `lines_correct` over the five kinds with postings reach 0.9 with the configured intake model. `postings_found` and `links_correct` are not lower than before the prompt change, measured with the same model on the same mails, the new ones included.
 
 **Cost.** The eval needs two paid runs, one before and one after the prompt change. The agent names the price before each run and waits for the user's yes.
 
@@ -175,6 +202,8 @@ The default `pytest` covers the line numbering, the copy, the dropped numbers an
 
 - **The model names a line of another posting.** The app drops a line that the model names for two postings, the eval measures the other wrong lines, and the mark tells the user where the text comes from.
 - **A sentence mixes a fact with a statement about the user.** The app can then store this statement, and the judge reads it. The data repository is private, and the judge already gets the user's profile.
+- **The line eval covers one sender.** The model can select lines of another sender's mails worse than the figures say. The mark and the text on the posting page show the user what the app took.
+- **An anonymized mail stays public.** A value that the author misses cannot be taken back after the push. The deny-list check and the user's reading before the push reduce this risk.
 - **A score of a short text says less than a score of a full text.** The posting page says so, and the pool filter lists these postings. The app deletes the score when it replaces the text.
 - **The pool can list one posting twice** when the app also stored it from another source. The mail text is too short for a comparison, and the app does not compare the full text either. The app would have to choose between two ratings to merge two postings. The user deletes one of them.
 - **The ladder fails temporarily**, for example with HTTP 429. The app then stores the mail text, and the user cannot retry the link from „Offene Links“. The app reads the page again only when a later mail lists the posting.

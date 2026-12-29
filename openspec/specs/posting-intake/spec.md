@@ -1612,7 +1612,7 @@ The app SHALL screen the full text that replaces a mail text. The app SHALL repl
 - **THEN** the app stores the new text and flags the posting, also when the user had released the mail text
 
 ### Requirement: Eval of the mail lines
-The alert mail eval SHALL measure, for each model, the share of the expected lines that the model names and the share of the named lines that are expected. The eval SHALL compare the lines per posting. The eval SHALL count every line that the model names, also one that the app drops. The eval SHALL use fictional fixtures that cover cards in a digest, a single card and a text notification that mixes facts with sentences about the user.
+The alert mail eval SHALL measure, for each model, the share of the expected lines that the model names and the share of the named lines that are expected. The eval SHALL compare the lines per posting. The eval SHALL count every line that the model names, also one that the app drops.
 
 #### Scenario: Footer line named
 - **WHEN** a model names the four expected lines of a posting and one footer line
@@ -1625,3 +1625,14 @@ The alert mail eval SHALL measure, for each model, the share of the expected lin
 #### Scenario: No line named
 - **WHEN** a model names no line for a posting that has expected lines
 - **THEN** the posting scores 0.0 for lines found and for lines correct
+
+### Requirement: Mails of the line eval
+The alert mail eval SHALL measure the named lines on anonymized real mails. These mails SHALL cover digests of cards, single cards, a card with a text about the user, and notifications in sentences. The eval SHALL report both shares per kind of mail and their mean over the kinds. The eval SHALL send no request for a link of these mails.
+
+#### Scenario: Frequent kind
+- **WHEN** the two mails of one kind score 1.0 for lines found and the only mail of another kind scores 0.5
+- **THEN** the eval reports 1.0 and 0.5 for the two kinds and a mean of 0.75
+
+#### Scenario: Tracking link in an eval mail
+- **WHEN** a model picks a tracking link of an eval mail
+- **THEN** the eval takes the redirect target from the mail's expectation file and sends no request

@@ -1,13 +1,18 @@
 # Tasks
 
-The developer starts each task with a failing test. „Test first“ names the files and the scenarios of the delta specs that the tests cover. All fixtures are fictional and use `example.com` hosts.
+The developer starts each task with a failing test. „Test first“ names the files and the scenarios of the delta specs that the tests cover. The mails of the line eval are anonymized real mails (design.md → Eval). All other test data is fictional. All new test data uses `example.com` hosts.
 
 ## 1. Eval baseline and data (Eval)
 
-- [ ] 1.1 Add the expected and optional lines to every model-read case in `fixtures/intake/alert-mails/`, and add the four new cases of design.md → Eval. Add the metrics `lines_found` and `lines_correct` to `evals/alert_mail.py`. The eval reports both as absent while the finder returns no lines.
-  - Test first in `tests/test_eval_alert_mail.py` with fixed answers: the scenarios of „Eval of the mail lines“.
-  - Also test that an optional line counts in neither metric, and that the eval leaves out a case without expected lines.
-- [ ] 1.2 Name the price of one eval run with the configured intake model and ask the user. Run the eval after the user's yes and before any prompt change. Keep the report outside the repository.
+- [ ] 1.1 Add the metrics `lines_found` and `lines_correct`, the kinds and the redirect targets to `evals/alert_mail.py`, and the argument `transport` to `find_postings`. Read the new form of the `.json` in `load_cases` and `scores`, which treats every object as `held` today. The eval reports both metrics as absent while the finder returns no lines.
+  - Test first in `tests/test_eval_alert_mail.py` with fixed answers: the scenarios of „Eval of the mail lines“ and „Mails of the line eval“.
+  - Also test that an optional line counts in neither metric, that equal lines count once, and that the eval leaves out a mail without expected lines.
+- [ ] 1.2 Create the twelve anonymized mails and their `.json` with a local script, as design.md → Eval describes. Open no link of the original mails, and run neither `preview` nor `find_postings` with a tracking host on them, because both request the link.
+  - Add the new cases to `MODEL_CASES` in `tests/test_eval_alert_mail.py` and `test_alert_mail_regression.py`.
+  - Extend `tests/test_alert_mail_fixtures.py` to the new form of the `.json`: the text that the model reads contains every expected and optional line, and every redirect target is on an `example.*` host.
+  - Run the deny-list check on every new file, and name its result in the PR without the values.
+  - Show the user the mails and the expected lines locally. Commit the files only after the user agrees.
+- [ ] 1.3 Name the price of one eval run with the configured intake model and ask the user. Run the eval after the user's yes and before any prompt change. Keep the report outside the repository.
 
 ## 2. Mail text from the finder (D1)
 
