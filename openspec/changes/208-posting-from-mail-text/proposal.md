@@ -28,15 +28,16 @@ An alert run stores the posting from the mail's text when it cannot read the pag
 ### Stored data, privacy and cost
 
 - **Replacement:** the app also replaces the screening result, drops the user's release of a flagged posting and can flag it again. It fills title, company and place only where they are unknown. It keeps status, date and corrections. It sets the availability from the page, also over a value that the user set. The posting then loses the mark, and the availability check covers it under the usual rules for status and link. The user can delete the posting during the read. The app then stores the page as a new posting, or reports a duplicate when the user has already added the link again.
-- **Memory:** the app holds the mail text beside the login address and drops both together. It keeps the longest text when several mails of a check list the posting.
-- **Recipients:** the content guard, the intake model and the scoring model get the stored text like any posting text, and the trace store gets it when tracing is on. No log and no list of links holds it. The text can hold a sentence about the user when that sentence also states a fact.
+- **Memory:** the app holds the mail text beside the login address and drops both together, by today's rules for the address. Several mails of a check can list the same posting. The app then keeps the address of the mail received last and the longest text among the mails that gave the link a login address. It does not keep a longer text from a mail without such an address.
+- **Recipients:** the content guard, the intake model and the scoring model get the stored text like any posting text, and the trace store gets it when tracing is on. The text can hold a sentence about the user when that sentence also states a fact.
+- **Places without the text:** the app stores the mail text only as the text of a posting. The app does not put it into a preview answer, the state of a check or a run, an attempt, a log, an error message, the record of how each mail was read or „Offene Links“. The pick list therefore does not show the text before the run.
 - **Cost:** the run skips the paid web search when it stores the mail text. The model's answer per mail gets longer.
 - **Update:** an older app version cannot load the data once it holds such a posting. The user updates every instance first.
 - **Public test data:** the eval uses twelve anonymized real mails of one job board. The user reads them before the first push. Each of the two paid eval runs needs a separate yes.
 
 ## Decisions
 
-- **The model names line numbers, and the app copies the lines** ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)), so the model cannot change a fact. Rejected: a text that the model writes, and a fixed rule around the link.
+- **The model names line numbers, and the app copies the lines** ([ADR 0026](../../../docs/decisions/0026-the-model-names-the-mail-lines-of-a-posting.md)), so the model cannot change a fact. The app drops a line that the model names for two postings. Rejected: a text that the model writes, and a fixed rule around the link.
 - **Only a run with a new login address reads the page again**, because other reads mostly reach the sign-in page. Rejected: a read for every added link.
 - **The app deletes the score at the replacement**, because the score describes the old text. Rejected: keeping it until the next scoring.
 - **The app sets no minimum length for a text that holds more than the title**, because a short card can state company and salary. Rejected: a minimum length. The maximum is 3,000 characters.
